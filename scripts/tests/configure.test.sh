@@ -507,5 +507,40 @@ out=$("$R8/scripts/configure" --set term.freeze.drafts=save 2>&1)
 check "term keys: drafts=save named as waiting for approval" grep -q "waits for the owner's approval" <<<"$out"
 check "term keys: refusals wrote nothing" [ "$(shasum "$R8/.local/config")" = "$lc" ]
 
+# 10. a configured home (home.config committed) runs configure again: nothing written by hand is lost
+R9="$W/h9"; cp -R "$R" "$R9"
+git -C "$R9" add -A >/dev/null 2>&1; git -C "$R9" commit -qm configured --no-verify
+mkdir -p "$R9/openspec"; printf 'mine\n' > "$R9/openspec/mine.md"
+printf '\n- A rule added by hand.\n\n### Our own heading\n\n- Under our own heading.\n' >> "$R9/CLAUDE.md"
+printf 'units.dir=units\nguard.extra=dropdb orchard\n' >> "$R9/home.config"
+sed -i.bak 's/^term.close_on_read=on$/term.close_on_read=off/; s/^sweep.stale_hours=6$/sweep.stale_hours=12/' "$R9/home.config"; rm -f "$R9/home.config.bak"
+git -C "$R9" add -A >/dev/null 2>&1; git -C "$R9" commit -qm hand --no-verify
+out=$("$R9/scripts/configure" --answers "$A" 2>&1); rc=$?
+[ "$rc" = 0 ] || printf '%s\n' "$out"
+check "configured home: exits 0" [ "$rc" = 0 ]
+check "configured home: its own openspec/ kept" [ -f "$R9/openspec/mine.md" ]
+check "configured home: openspec/ still tracked" [ -n "$(git -C "$R9" ls-files openspec)" ]
+check "configured home: kept base-only path named" grep -q 'configure: kept openspec/' <<<"$out"
+check "configured home: hand rule kept" grep -qx -- '- A rule added by hand.' "$R9/CLAUDE.md"
+check "configured home: hand rule stays under the owner's rules" [ "$(awk '/^### / { h = $0 } $0 == "- A rule added by hand." { print h }' "$R9/CLAUDE.md")" = "### The owner's rules" ]
+check "configured home: own heading and its line kept" [ "$(awk '/^### / { h = $0 } $0 == "- Under our own heading." { print h }' "$R9/CLAUDE.md")" = "### Our own heading" ]
+check "configured home: kept section line named" grep -qF 'configure: kept a line of the home section: - A rule added by hand.' <<<"$out"
+check "configured home: units.dir kept" grep -qx 'units.dir=units' "$R9/home.config"
+check "configured home: hand guard.extra kept" grep -qx 'guard.extra=dropdb orchard' "$R9/home.config"
+check "configured home: answered guard.extra kept once" [ "$(grep -c '^guard.extra=docker' "$R9/home.config")" = 1 ]
+check "configured home: template key keeps its hand value" grep -qx 'term.close_on_read=off' "$R9/home.config"
+check "configured home: unanswered key keeps its hand value" grep -qx 'sweep.stale_hours=12' "$R9/home.config"
+check "configured home: answered key follows the answers" grep -qx 'repo=example-org/orchard-home' "$R9/home.config"
+check "configured home: kept home.config line named" grep -qF 'configure: kept home.config line the answers do not set: units.dir=units' <<<"$out"
+lines_of() { git -C "$R9" show "HEAD:$1" | grep -v '^[[:space:]]*$' | LC_ALL=C sort -u; }
+check "configured home: no home.config line lost" [ -z "$(LC_ALL=C comm -23 <(lines_of home.config | grep -v '^#') <(grep -v '^#' "$R9/home.config" | LC_ALL=C sort -u))" ]
+check "configured home: no line of the home section lost" [ -z "$(LC_ALL=C comm -23 <(lines_of CLAUDE.md) <(LC_ALL=C sort -u "$R9/CLAUDE.md"))" ]
+s9=$(cd "$R9" && shasum home.config CLAUDE.md)
+out=$("$R9/scripts/configure" --answers "$A" 2>&1)
+check "configured home: a third run writes nothing" sh -c "! grep -q 'configure: wrote' <<'X'
+$out
+X"
+check "configured home: a third run changes nothing" [ "$s9" = "$(cd "$R9" && shasum home.config CLAUDE.md)" ]
+
 echo "configure.test: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

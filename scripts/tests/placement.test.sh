@@ -94,7 +94,7 @@ t3=$(opened "$HT" "$HT" --issue 317)
 check "t2: the first top worker opens a window of its own" [ "$(win_of "$t3")" != w2 ]
 t4=$(opened "$HT" "$HT" --issue 320)
 check "t2: the next top worker joins the general window, not the window with more 'general' tags" [ "$(win_of "$t4")" = "$(win_of "$t3")" ]
-check "t2: survey: another home's tab in its own folder, tagged plainly 'general': brands by folder, but not sure here" [ "$(at "$HT" survey --json 2>/dev/null | jq -r 'select(.tty == "ttya") | .place + " " + (.sure | tostring)')" = "brands false" ]
+check "t2: survey: another home's tab tagged plainly 'general' in a brands folder is brands" [ "$(at "$HT" survey --json 2>/dev/null | jq -r 'select(.tty == "ttya") | .place + " " + (.sure | tostring)')" = "brands true" ]
 
 # ---------------------------------------------------------------- trust order of tags
 reset; machine
@@ -147,11 +147,45 @@ printf '%s' "$(win_of "$fa")" > "$(tabdir "$(opened "$HT" "$HT" --issue 6)")/win
 rc_of at "$HT" names >/dev/null
 check "names: the brands window keeps its name" [ "$(cat "$TERM_FAKE_DIR/wtitle/$(win_of "$fa")")" = Brands ]
 
-# ---------------------------------------------------------------- freeze records of a group shared by homes
-reset; machine "term.group.brands.home=test/art"
+# ---------------------------------------------------------------- freeze records follow term.group.<g>.home
+reset; machine "term.group.brands.home=self"
 fz=$(opened "$HF" "$HF" --issue 7)
 rc_of at "$HF" freeze "$fz" --hard >/dev/null
-check "freeze record: a group shared by homes records in the home that froze it" [ -d "$GH_STUB_DIR/test__fam" ] && [ ! -d "$GH_STUB_DIR/test__art" ]
+check "freeze record: home=self records in the home that froze it" [ -d "$GH_STUB_DIR/test__fam" ] && [ ! -d "$GH_STUB_DIR/test__art" ]
+reset; machine "term.group.brands.home=test/art"
+fz=$(opened "$HF" "$HF" --issue 8)
+rc_of at "$HF" freeze "$fz" --hard >/dev/null
+check "freeze record: home=<owner>/<repo> records in that repo" [ -d "$GH_STUB_DIR/test__art" ] && [ ! -d "$GH_STUB_DIR/test__fam" ]
+
+# ---------------------------------------------------------------- orchestrators of other homes
+# top's orchestrator was adopted (no tag) and sits in the orchestrators' window; the general group covers its folder.
+# fam's worker sits in the orchestrators' window by mistake. Every home plans the same: only fam's worker moves.
+reset; machine
+of=$(opened "$HF" "$HF" --role orchestrator)
+hand_tab ttyo 960 "$HT" "$(win_of "$of")"
+mkdir -p "$TERM_FAKE_DIR/profiles/w/sessions"
+jq -n '{pid: 960, sessionId: "00000000-0000-4000-8000-000000000960", cwd: "'"$HT"'", name: "o", status: "idle"}' > "$TERM_FAKE_DIR/profiles/w/sessions/960.json"
+at "$HT" adopt ttyo >/dev/null 2>&1
+jq 'map(if .tty == "ttyo" then .role = "orchestrator" else . end)' "$HT/.local/registry.json" > "$T/r.x" && mv "$T/r.x" "$HT/.local/registry.json"
+rm -f "$(tabdir ttyo)/place"   # adopt tags nothing: the tab stays untagged
+fw=$(opened "$HF" "$HF" --issue 9)
+printf '%s' "$(win_of "$of")" > "$(tabdir "$fw")/window"
+p1=$(rc_of at "$HT" regroup --all --dry-run; moves); p2=$(rc_of at "$HF" regroup --all --dry-run; moves); p3=$(rc_of at "$HA" regroup --all --dry-run; moves)
+check "orchestrators: no home moves the untagged orchestrator of another home" not in_plan "$p1$p2$p3" "^ttyo "
+check "orchestrators: the stray worker moves out, the same from every home" in_plan "$p2" "^$fw " && [ "$p1" = "$p2" ] && [ "$p3" = "$p2" ]
+
+# ---------------------------------------------------------------- a role's window belongs to the role
+# one orchestrator and one group worker share a window (a 1-1 tie): the worker leaves, the orchestrator stays; a new
+# worker of that group never joins the orchestrators' window
+reset; machine
+ot=$(opened "$HT" "$HT" --role orchestrator)
+xw=$(opened "$HT" "$WX" --issue 10)
+printf '%s' "$(win_of "$ot")" > "$(tabdir "$xw")/window"
+pr=$(rc_of at "$HT" regroup --dry-run; moves)
+check "role window: the group worker leaves it" in_plan "$pr" "^$xw new$"
+check "role window: the orchestrator stays" not in_plan "$pr" "^$ot "
+x2=$(opened "$HT" "$WX" --issue 11)
+check "role window: a new worker of that group opens elsewhere" [ "$(win_of "$x2")" != "$(win_of "$ot")" ]
 
 echo "placement: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

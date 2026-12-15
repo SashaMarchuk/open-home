@@ -508,19 +508,21 @@ cmd_regroup() {
   # The group's window: the one holding most of those tabs (as open and thaw pick it). A window shared with live
   # sessions of another group or place that stay there (a tab planned to leave does not count) is no group's
   # window: the tabs go to a new window ("-> new").
-  plan=$(printf '%s\n' "$rows" | jq -sr --argjson all "$all" '
+  plan=$(printf '%s\n' "$rows" | jq -sr --argjson all "$all" --arg roles "$(role_windows | paste -sd, -)" '
     map(select((.window // "") | tostring | startswith("tmux:") | not))   # tmux panes have no window to move to
     # a tab is placed for sure by this home'"'"'s entry, a place tag or a folder a group names; a tab that is general only
     # because no group names its folder is neither moved nor counted (another home may know it)
     # (sure comes from tab_json: with the machine layout file a plain tag no longer makes a tab sure)
-    | map(. + {sure: (.sure // ((.registered and (.registry_stale | not)) or .tag != null or .group_from == "cwd" or .group_from == "explicit" or .group_from == "classify" or .folder_group != null))})
+    | map(. + {sure: (if .sure != null then .sure else ((.registered and (.registry_stale | not)) or .tag != null or .group_from == "cwd" or .group_from == "explicit" or .group_from == "classify" or .folder_group != null) end)})
     | [.[] | select((.place // .group // .folder_group) != null and .kind != "shell"
         and ((.registered and (.registry_stale | not)) or ($all == 1 and .sure))) | . + {k: (.place // .group // .folder_group)}] as $t
-    # the owner of a window: the place with a strict majority of its sure tabs (a tie: none). A place keeps the window
+    # the owner of a window: a role (the orchestrators) when its tabs are there, else the place with a strict majority
+    # of its sure tabs (a tie: none). A place keeps the window
     # it owns; else the window with most of its tabs, a tie to the lowest window id (every home picks the same)
     | ([.[] | select(.kind != "shell" and .sure and (.place // .group // .folder_group) != null) | . + {k: (.place // .group // .folder_group)}]
         | group_by(.window) | map({key: (.[0].window | tostring), value: (group_by(.k) | map({k: .[0].k, n: length}) | sort_by(-.n)
-          | if length > 1 and .[0].n == .[1].n then null else .[0].k end)}) | from_entries) as $owner
+          | (map(select(.k as $k | ($roles | split(",")) | index($k)))) as $role
+          | if ($role | length) == 1 then $role[0].k elif length > 1 and .[0].n == .[1].n then null else .[0].k end)}) | from_entries) as $owner
     | ($t | group_by(.k) | map({key: .[0].k, value: (group_by(.window) | map({w: .[0].window, n: length, own: ($owner[.[0].window | tostring] == .[0].k)})
         | sort_by((if .own then 0 else 1 end), -.n, ((.w | tostring | tonumber?) // 1e18), (.w | tostring)) | .[0].w)}) | from_entries) as $win
     | [$t[] | select(.window != $win[.k]) | .tty] as $leaving

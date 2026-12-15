@@ -22,11 +22,15 @@ Every home SHALL place a live tab by the same order: its own registry entry; els
 - **THEN** a new home worker joins that worker's window
 
 ### Requirement: HOME-563 Every home plans the same moves
-`regroup` SHALL send each place's tabs to the window where that place holds a strict majority of the sure tabs, else to the window with most of its tabs, a tie to the lowest window id; a tab of a place that does not own its target window SHALL go to a new window. Run from any home with the same machine file, `regroup --all --dry-run` SHALL print the same moves.
+A window that holds a sure tab of a role's window (the orchestrators') SHALL belong to that role: no group's tab SHALL open in it or stay in it. `regroup` SHALL send each place's tabs to the window where that place holds a strict majority of the sure tabs, else to the window with most of its tabs, a tie to the lowest window id; a tab of a place that does not own its target window SHALL go to a new window. Run from any home with the same machine file, `regroup --all --dry-run` SHALL print the same moves.
 
 #### Scenario: Three homes, one stray tab
 - **WHEN** a family worker sits in the general window among two home workers
 - **THEN** regroup from the home, from family-home and from a third home each plans only that worker's move, back to the brands window
+
+#### Scenario: A worker in the orchestrators' window
+- **WHEN** one orchestrator and one worker of a group share a window
+- **THEN** regroup moves the worker out, the orchestrator stays, and a new worker of that group opens elsewhere
 
 ### Requirement: HOME-564 A misplaced tab never renames a window
 A launch and `term.sh names` SHALL never set a window's title after a place when that window holds sure tabs of another place.

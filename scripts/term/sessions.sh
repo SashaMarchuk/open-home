@@ -315,10 +315,9 @@ role_windows() { local r; for r in orchestrator worker; do role_window "$r"; don
 
 group_repo() { # group_repo <group> -> the repo its freeze record goes to (empty when its home is unknown)
   local h
-  # with the machine's layout file a group can hold several homes' sessions: the record goes to the home that froze it
-  machine_on && { printf '%s\n' "$HOME_REPO"; return 0; }
+  # the machine's layout file may name the repo itself (<owner>/<repo>); "self" is the home that froze the session
   h=$(local_cfg "term.group.$1.home" self)
-  if [ "$h" = self ]; then printf '%s\n' "$HOME_REPO"; else cfg "homes.$h.repo"; fi
+  case "$h" in self) printf '%s\n' "$HOME_REPO" ;; */*) printf '%s\n' "$h" ;; *) cfg "homes.$h.repo" ;; esac
 }
 
 WINDOWS="$LOCAL_DIR/windows.json"
@@ -326,8 +325,12 @@ WINDOWS="$LOCAL_DIR/windows.json"
 window_for_group() { # window_for_group <group or role window> <survey --json lines> -> a window id, or "new"
   local g=$1 w cached
   # a tmux pane's "window" (tmux:<session id>) is never a group's window: only iTerm2 windows are picked
-  # only tabs whose place is sure count (sure in tab_json); a tie goes to the lowest window id, so every home picks the same
-  w=$(printf '%s\n' "$2" | jq -rs --arg g "$g" '[.[] | select((.sure // true) and (.place // .group) == $g and ((.window // "") | tostring | startswith("tmux:") | not))] | group_by(.window)
+  # only tabs whose place is sure count (sure in tab_json); a tie goes to the lowest window id, so every home picks the same.
+  # A window that holds a role's tab (the orchestrators') is that role's: no group's tab joins it.
+  w=$(printf '%s\n' "$2" | jq -rs --arg g "$g" --arg roles "$(role_windows | paste -sd, -)" '($roles | split(",")) as $r
+    | ([.[] | select((.sure != false) and ((.place // .group) as $p | $r | index($p)) and (.place // .group) != $g) | .window | tostring] | unique) as $taken
+    | [.[] | select((.sure != false) and (.place // .group) == $g and ((.window // "") | tostring | startswith("tmux:") | not)
+        and ((.window | tostring) as $w | $taken | index($w) | not))] | group_by(.window)
     | map({w: .[0].window, n: length}) | sort_by(-.n, ((.w | tostring | tonumber?) // 1e18), (.w | tostring)) | .[0].w // empty' 2>/dev/null)
   [ -n "$w" ] && { echo "$w"; return 0; }
   cached=$(jq -r --arg g "$g" '[.[] | select(.group == $g)] | last | .window // empty' "$WINDOWS" 2>/dev/null)
@@ -583,7 +586,7 @@ names_pass() { # names_pass <survey --json rows> [dry]: name every live tab this
 $(printf '%s\n' "$rows" | jq -sr '
     map(select((.window // "") | tostring | startswith("tmux:") | not) | . + {k: (.place // .group // .folder_group)})
     | . as $all
-    | ($all | map(select(.kind != "shell" and .k != null and (.sure // true))) | group_by(.window)
+    | ($all | map(select(.kind != "shell" and .k != null and (.sure != false))) | group_by(.window)
         | map({key: (.[0].window | tostring), value: ([.[].k] | unique | length)}) | from_entries) as $n
     | $all[] | select(.registered and (.registry_stale | not) and .kind != "shell")
     | [.tty, .tab, (.session_id // ""), (.k // ""), (if $n[.window | tostring] == 1 then "1" else "0" end)] | join("\u001f")')
@@ -799,8 +802,8 @@ EOF
   # a tab that is general only because nothing names its folder is not sure (another home may know it)
   [ "$reg" = true ] && [ "$stale" = false ] && sure=true
   case "$gfrom" in cwd|explicit|classify|home) sure=true ;; esac
-  # another home's tab in a home's own folder (an orchestrator, a worker of that home): only that home knows its place
-  if [ "$sure" = true ] && [ "$reg" = false ] && [ -z "$place" ] && machine_on && [ -n "$cwd" ] &&
+  # another home's untagged tab in a home's own folder (an adopted orchestrator): only that home knows its place
+  if [ "$sure" = true ] && [ "$reg" = false ] && [ -z "$tag" ] && machine_on && [ -n "$cwd" ] &&
      [ -f "$cwd/home.config" ] && [ "$(real_dir "$cwd")" != "$(real_dir "$HOME_ROOT")" ]; then sure=false; fi
   [ -n "$fgroup" ] && sure=true
   [ "$kind" = shell ] && sure=false

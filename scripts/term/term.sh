@@ -33,6 +33,14 @@
 #   term.sh survey [--cwd DIR]       -> "<tty> <pid|-> <claude|codex|shell> <session_id|-> <cwd>" per live tab; the id
 #                                       is the registry's only while its entry names that tab and that process, else -;
 #                                       codex only for a Codex tab whose registry entry names its one codex process
+#   term.sh orchestrator [--claim]   -> "<tty> <pid> <session_id> <title>" per live session of this home's
+#                                       orchestrator (an open registry entry with role orchestrator and this home's
+#                                       folder, joined on the session id, so a session resumed by hand in another
+#                                       tab is found); none live: "none", then "unregistered <tty> <pid> <id|-> <title>"
+#                                       per live session in this folder that no entry names, exit 1; tabs or
+#                                       processes that cannot be read: exit 3, never "none". Read only. Another
+#                                       home's orchestrator: run that home's own term.sh. --claim first records the
+#                                       calling session as this home's orchestrator (adopted, typing nothing)
 #   term.sh freeze ... --hard         -> see scripts/term/freeze.sh
 #   term.sh thaw [<id>|latest] ...    -> see scripts/term/thaw.sh
 #   term.sh reconcile [--dry-run]    -> "LOST <session_id> <tty>" per open entry whose tab AND process are gone;
@@ -2268,5 +2276,6 @@ case "$VERB" in
   regroup) cmd_regroup "$@" ;;
   names) cmd_names "$@" ;;
   forget) cmd_forget "$@" ;;
-  *) die 2 "usage: term.sh open|screen|state|probe|send|park|resume|close|finished|survey|freeze|thaw|reconcile|adopt|reopen|forget|regroup|names ... (see the header of this script, freeze.sh, thaw.sh and recover.sh)" ;;
+  orchestrator) cmd_orchestrator "$@" ;;
+  *) die 2 "usage: term.sh open|screen|state|probe|send|park|resume|close|finished|survey|orchestrator|freeze|thaw|reconcile|adopt|reopen|forget|regroup|names ... (see the header of this script, freeze.sh, thaw.sh and recover.sh)" ;;
 esac

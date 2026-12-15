@@ -115,8 +115,9 @@ cmd_reconcile() {
 
 # ------------------------------------------------------------------ adopt
 
-adopt_row() { # adopt_row <survey row> <issue> <repo> <group> <named 0|1>: record one live tab; prints the outcome; rc 3 = skipped
-  local r=$1 tty sid kind n entry old gfrom=""
+adopt_row() { # adopt_row <survey row> <issue> <repo> <group> <named 0|1> [role]: record one live tab; prints the outcome; rc 3 = skipped
+  # role: "owner" (default); "orchestrator" from orchestrator --claim, which also replaces the role of an entry taken over
+  local r=$1 tty sid kind n entry old gfrom="" role=${6:-owner}
   tty=$(printf '%s' "$r" | jq -r .tty); sid=$(printf '%s' "$r" | jq -r '.session_id // ""'); kind=$(printf '%s' "$r" | jq -r .kind)
   n=$(printf '%s' "$r" | jq -r .processes)
   case "$kind" in claude|codex) ;; *) echo "SKIP $tty: no session runs on it"; return 3 ;; esac
@@ -143,10 +144,10 @@ adopt_row() { # adopt_row <survey row> <issue> <repo> <group> <named 0|1>: recor
     echo "SKIP $tty: session $sid is recorded open on $(printf '%s' "$old" | jq -r '.tty // "no tty"')"; return 3
   fi
   [ -n "$4" ] && gfrom=explicit
-  entry=$(printf '%s' "$r" | jq -c --arg o "$(now_utc)" --arg issue "$2" --arg repo "$3" --arg g "$4" --arg gf "$gfrom" \
+  entry=$(printf '%s' "$r" | jq -c --arg o "$(now_utc)" --arg issue "$2" --arg repo "$3" --arg g "$4" --arg gf "$gfrom" --arg role "$role" \
     --arg model "$(cmdline_opt "$(printf '%s' "$r" | jq -r '.command // ""')" --model)" '
     {session_id, tty, pid, cwd, issue: (if $issue == "" then null else ($issue | tonumber) end),
-     repo: (if $repo == "" then null else $repo end), resume, opened: $o, closed: null, role: "owner", tab,
+     repo: (if $repo == "" then null else $repo end), resume, opened: $o, closed: null, role: $role, tab,
      match: (if (.session_id as $s | .command | contains($s)) then .session_id else .command end), adopted: true,
      group: (if $g == "" then .group else $g end), group_from: (if $gf == "" then .group_from else $gf end), window,
      profile: (if .profile == "" then null else .profile end), model: (if $model == "" then null else $model end)}
@@ -154,9 +155,12 @@ adopt_row() { # adopt_row <survey row> <issue> <repo> <group> <named 0|1>: recor
     # its own title becomes its name (passed with --name when reopen brings it back), unless it is a generic one
     # (a Claude Code tab only: a Codex title changes with its work)
     + ((.title // "") as $t | if .kind != "claude" or ($t | test("^(chat|claude|codex|-?(zsh|bash|sh|ksh|fish))?$"; "i")) then {} else {name: $t} end)') || { echo "SKIP $tty: the entry could not be built"; return 3; }
+  if [ "$role" = orchestrator ] && ! printf '%s' "$entry" | jq -e .name >/dev/null; then   # a generic title: the role's name
+    entry=$(printf '%s' "$entry" | jq -c --arg n "Orchestrator $MIDDOT $(home_name "$(printf '%s' "$r" | jq -r '.cwd // "."')")" '. + {name: $n}')
+  fi
   if [ -n "$old" ]; then   # a lost or closed entry of this session: it follows the session into this tab
     reg_update --argjson e "$entry" '(to_entries | map(select(.value.session_id == $e.session_id)) | last | .key) as $i
-        | .[$i] |= ((. + $e + {issue: ($e.issue // .issue), repo: ($e.repo // .repo), role: (.role // "owner")})
+        | .[$i] |= ((. + $e + {issue: ($e.issue // .issue), repo: ($e.repo // .repo), role: (if $e.role == "owner" then (.role // "owner") else $e.role end)})
           | del(.lost, .lost_tty, .lost_tab, .lost_pid, .parked))'
   else
     reg_update --argjson e "$entry" '. + [$e]'
@@ -205,6 +209,68 @@ $(printf '%s\n' "$rows" | jq -c 'select(.kind == "claude" and ((.registered and 
 EOF
   fi
   return $rc
+}
+
+# ------------------------------------------------------------------ orchestrator
+
+cmd_orchestrator() { # orchestrator [--claim]: this home's live orchestrator; read only without --claim
+  local claim=0 tabs procs rows here me n sids hits rest
+  case "$*" in
+    "") ;;
+    --claim) claim=1 ;;
+    *) die 2 "usage: orchestrator [--claim]" ;;
+  esac
+  need_helpers
+  # silence never decides: tabs or processes that cannot be read never print "none"
+  tabs=$(be_tabs) || die 3 "the terminal's tabs cannot be read; cannot say whether an orchestrator runs"
+  [ -n "$(printf '%s' "$tabs" | tr -d '[:space:]')" ] || die 3 "no live tab could be read; cannot say whether an orchestrator runs"
+  procs=$(be_procs) || die 3 "the process list cannot be read; cannot say whether an orchestrator runs"
+  [ -n "$procs" ] || die 3 "the process list is empty; cannot say whether an orchestrator runs"
+  here=$(cd "$HOME_ROOT" && pwd -P) || die 3 "cannot read the home folder"
+  rows=$(survey_json)
+  if [ "$claim" = 1 ]; then   # record the calling session as this home's orchestrator, typing nothing
+    me=$(printf '%s\n' "$rows" | jq -c 'select(.caller)')
+    n=$(printf '%s' "$me" | grep -c .)
+    [ "$n" = 1 ] || die 3 "cannot tell this session's own tab ($n candidates); nothing recorded"
+    [ "$(printf '%s' "$me" | jq -r '.cwd // ""')" = "$here" ] || die 3 "this session runs in $(printf '%s' "$me" | jq -r '.cwd // "an unknown folder"'), not in this home; nothing recorded"
+    if printf '%s' "$me" | jq -e '.registered and (.registry_stale | not)' >/dev/null; then
+      [ "$(printf '%s' "$me" | jq -r '.role // ""')" = orchestrator ] ||
+        die 3 "this tab is registered already as $(printf '%s' "$me" | jq -r '.role // "worker"'); nothing changed"
+    else
+      adopt_row "$me" "" "" "" 1 orchestrator >/dev/null || die 3 "this tab could not be recorded; nothing changed"
+      rows=$(survey_json)
+    fi
+  fi
+  sids=$(reg_read -c --arg h "$here" --arg r "$HOME_ROOT" \
+    '[.[] | select(.closed == null and .role == "orchestrator" and (.cwd == $h or .cwd == $r)) | .session_id]') ||
+    die 3 "the registry cannot be read; cannot say whether an orchestrator runs"
+  # joined on the session id, not on the recorded tty: a session resumed by hand in another tab is still found.
+  # The terminal's reads fail now and then without an error: "none" needs two reads in a row that both list tabs.
+  for n in 1 2; do
+    [ "$n" = 1 ] || rows=$(survey_json)
+    printf '%s\n' "$rows" | jq -e -s 'length > 0' >/dev/null 2>&1 ||
+      die 3 "the live tabs cannot be read; cannot say whether an orchestrator runs"
+    hits=$(printf '%s\n' "$rows" | jq -c --argjson s "$sids" \
+      'select((.kind == "claude" or .kind == "codex") and .session_id != null and (.session_id as $x | $s | index($x)))')
+    [ -z "$hits" ] || break
+  done
+  if [ "$claim" = 1 ] && ! printf '%s\n' "$hits" | jq -e --arg s "$(printf '%s' "$me" | jq -r '.session_id // ""')" 'select(.session_id == $s)' >/dev/null; then
+    die 3 "this session is not recorded as this home's orchestrator (its registry entry keeps another role)"
+  fi
+  if [ -n "$hits" ]; then
+    printf '%s\n' "$hits" | jq -r '"\(.tty) \(.pid) \(.session_id) \(.title // "-")"'
+    printf '%s\n' "$hits" | jq -r 'select((.registered and (.registry_stale | not)) | not) | .tty' | while read -r n; do
+      note "$n runs this home's orchestrator but its registry entry names another tab (resumed by hand); term.sh adopt $n records it here"
+    done
+    return 0
+  fi
+  echo "none"
+  # live sessions in this folder that no entry names: one of them may be an orchestrator started by hand
+  rest=$(printf '%s\n' "$rows" | jq -r --arg h "$here" 'select((.kind == "claude" or .kind == "codex") and .cwd == $h
+    and (.caller | not) and ((.registered and (.registry_stale | not)) | not))
+    | "unregistered \(.tty) \(.pid) \(.session_id // "-") \(.title // "-")"')
+  [ -z "$rest" ] || printf '%s\n' "$rest"
+  return 1
 }
 
 # ------------------------------------------------------------------ reopen

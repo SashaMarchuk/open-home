@@ -62,7 +62,7 @@ flowchart LR
 
 ## Two kinds of home
 
-Start with one. Most people end up with a personal home plus one domain home per company, client or project.
+Start with one. Most people end up with a personal home plus one domain home per company, client or project. Give each area that needs its own rules or must stay apart its own home; the personal home holds only links to the others (`home-tree.md`), never their content. Units (below) can split one home's area into parts, but a home that holds many projects grows large and its agents lose track; a separate home per project keeps each one small. A new home's `wiki/index.md` repeats this.
 
 ### A. A personal home
 
@@ -165,7 +165,7 @@ A base update never touches these, so put everything of yours here rather than i
 | Settings shared by everyone who uses the home | `home.config` |
 | Settings of one machine, secrets paths | `.local/config` (gitignored) |
 | Your own scripts | `tools/` |
-| Your own skills | `.claude/skills/<a name the base does not use>/` |
+| Your own skills, including topic instructions (one kind of work each) | `.claude/skills/<a name the base does not use>/`; Claude Code and Codex both read it. A skill several homes need goes to your agent's own skills folder or a plugin, not into one home. |
 | Knowledge and decisions | `wiki/`, `DECISIONS.md` |
 
 If you edited a base-owned file anyway, an update keeps your edit: it merges it into the release (three-way: the release you were on, the new one, your file). A clean merge is committed with the release. On a conflict (the release changed the same lines) the commit holds the release's file, and your working tree holds the merge with conflict markers (`<<<<<<< release vB`, `||||||| base vA`, `>>>>>>> this home`); the command exits 4 and lists the files. Resolve each and commit it, or take the release with `git checkout HEAD -- <file>`; the `base-update` skill does this for you and asks you only when the two changes contradict or the file is a guard or a hard rule. An edit to code (anything under `scripts/`, `.githooks/` or `.github/`, `.codex/hooks.json`, the hook and plugin templates `templates/settings.json` and `templates/codex-config.toml`, any executable file) is never kept on its own: the commit and the working tree keep the release's file, and the merge (clean, or with markers) waits for your review in `.local/base-update/review-<release>/`, not executable, so it cannot run before you look (listed under `HELD`); edits to text (skills, templates, the base block) are kept, and the update commit runs no commit hook. `scripts/checks/run` fails while a marker is left. A copy of every edit is also saved in `.local/base-update/<from>-to-<to>-<time>.patch`. An edit the release cannot take (it removes the file, a binary file or a link) is listed and kept only in that copy. Files you added inside a base folder (for example `scripts/my-tool`) stay where they are and are listed; `tools/` is the better place. A fix the base itself needs goes to the base as an issue or a pull request.

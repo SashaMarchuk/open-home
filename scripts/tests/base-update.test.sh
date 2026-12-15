@@ -161,7 +161,8 @@ has "merged into v1.3.2 and kept" && ! has "CONFLICT" && ok || bad "merged: kept
 git -C "$H" show HEAD:CLAUDE.md | grep -q 'base rules three' && ok || bad "merged: the base block takes the release"
 git -C "$B" tag -d v1.3.1 v1.3.2 >/dev/null; git -C "$B" reset -q --hard HEAD~2
 
-# 3b. The home's own files on base-only paths (README.md, openspec/) stay.
+# 3b. The home's own files on base-only paths (README.md, openspec/) stay: an update never deletes
+#     them; scripts/checks/run reports them, because a home keeps those names free.
 H="$T/ownreadme"; mkhome "$H" v1.0.0
 printf 'my home\n' > "$H/README.md"; mkdir -p "$H/openspec"; printf 'mine\n' > "$H/openspec/mine.md"
 git -C "$H" add -A; git -C "$H" commit -q -m "own readme"

@@ -13,8 +13,10 @@
 # template lines added),
 # the terminal_helpers line of the answers file (when the device check turns it off),
 # wiki/index.md and DECISIONS.md (only when absent), wiki/howto/accounts.md
-# (when accounts.multi=yes) and deletes the base-only paths of base.manifest that
-# are still tracked. Only then the git steps: core.hooksPath, the base-only paths
+# (when accounts.multi=yes) and, on a first run only (HEAD tracks no home.config),
+# deletes the base-only paths of base.manifest that are still tracked. A run in a
+# configured home keeps, and names, every home.config line and home-section line the
+# home wrote by hand. Only then the git steps: core.hooksPath, the base-only paths
 # dropped from the index, and the remotes: when origin is the base (base.url) it
 # becomes base (push disabled) and origin becomes the repo of the answers.
 # Before writing anything it probes whether this session may change the git
@@ -375,6 +377,10 @@ CB='# BEGIN configure: plugins (rewritten by scripts/configure; edit the plugins
 
 # ---------- may this session change the git settings? (probe before any write) ----------
 IS_GIT=0; [ "$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null)" = "$ROOT" ] && IS_GIT=1
+# A home configured before has home.config committed. Only a first run (a fresh clone, or a run
+# again before that first commit) deletes base-only paths and replaces the home section whole.
+FRESH=1
+[ "$IS_GIT" = 1 ] && git -C "$ROOT" cat-file -e HEAD:home.config 2>/dev/null && FRESH=0
 GIT_OK=1
 if [ "$IS_GIT" = 1 ]; then
   { git -C "$ROOT" config --local configure.probe 1 && git -C "$ROOT" config --local --unset configure.probe; } >/dev/null 2>&1 || GIT_OK=0
@@ -427,22 +433,56 @@ for h in $HOMES; do
 done
 HOMES_LINES=${HOMES_LINES#$'\n'}
 REC_LINES=$(for r in $REC_ON; do echo "rec.$r=on"; done)
+# A second run keeps what the home set by hand: a key the answers leave out keeps its
+# value from home.config, and a line configure does not write is kept at the end and named.
+HC_KEPT_HDR="# Kept from an earlier home.config: keys configure does not write (delete a line to drop it)."
+HC_OLD=""; [ -f "$ROOT/home.config" ] && HC_OLD=$(cat "$ROOT/home.config")
+old_val() { printf '%s\n' "$HC_OLD" | awk -v k="$1" '/^[[:space:]]*#/ { next }
+  { i = index($0, "="); if (i == 0) next; key = substr($0, 1, i - 1); gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)
+    if (key == k) { f = 1; out = substr($0, i + 1) } } END { if (f) { print out; exit 0 } exit 1 }'; }
 VALUES=""
 while IFS= read -r line; do
   k=${line%%=*}; v=$(val "$k")
+  if ! ans_has "$k" && o=$(old_val "$k"); then v=$o; fi
   [ "$k" = tracker.board_write ] && [ "$BOARD" = none ] && v=""   # written only when a board is named
   VALUES="$VALUES$k"$'\t'"$v"$'\n'
 done <<EOF
 $COMMITTED_DEFAULTS
 EOF
-HC=$(V_VALUES=$VALUES V_GUARD=$GUARD_LINES V_HOMES=$HOMES_LINES V_REC=$REC_LINES awk '
+build_hc() { V_VALUES=$VALUES V_GUARD=$GUARD_LINES V_HOMES=$HOMES_LINES V_REC=$REC_LINES V_OLD=$HC_OLD awk '
   BEGIN { n = split(ENVIRON["V_VALUES"], a, "\n")
-          for (i = 1; i <= n; i++) { t = index(a[i], "\t"); if (t) v[substr(a[i], 1, t - 1)] = substr(a[i], t + 1) } }
+          for (i = 1; i <= n; i++) { t = index(a[i], "\t"); if (t) v[substr(a[i], 1, t - 1)] = substr(a[i], t + 1) }
+          n = split(ENVIRON["V_OLD"], a, "\n")   # template keys without an answer keep their value
+          for (i = 1; i <= n; i++) if (a[i] !~ /^[[:space:]]*#/ && (t = index(a[i], "="))) {
+            k = substr(a[i], 1, t - 1); gsub(/^[[:space:]]+|[[:space:]]+$/, "", k); o[k] = substr(a[i], t + 1) } }
   /^#@guard\.extra$/ { if (ENVIRON["V_GUARD"] != "") print ENVIRON["V_GUARD"]; next }
   /^#@homes$/ { if (ENVIRON["V_HOMES"] != "") print ENVIRON["V_HOMES"]; next }
   /^#@rec$/ { if (ENVIRON["V_REC"] != "") print ENVIRON["V_REC"]; next }
-  /^[a-z][a-z._]*=/ { k = substr($0, 1, index($0, "=") - 1); if (k in v) { print k "=" v[k]; next } }
-  { print }' "$T/home.config")
+  /^[a-z][a-z._]*=/ { k = substr($0, 1, index($0, "=") - 1); if (k in v) { print k "=" v[k]; next }
+                      if (k in o) { print k "=" o[k]; next } }
+  { print }' "$T/home.config"; }
+HC=$(build_hc)
+# Old key lines the new file does not hold (units.dir, a home's own keys, a guard.extra or homes.*
+# line the answers no longer name): kept at the end, each named. Delete one by hand to drop it.
+KEPT_HC=$(V_NEW=$HC awk '
+  function trim(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
+  BEGIN { n = split(ENVIRON["V_NEW"], a, "\n")
+          for (i = 1; i <= n; i++) if (a[i] !~ /^[[:space:]]*#/ && (t = index(a[i], "="))) {
+            k = trim(substr(a[i], 1, t - 1)); have[k "=" trim(substr(a[i], t + 1))]; if (k != "guard.extra") single[k] } }
+  /^[[:space:]]*#/ || !index($0, "=") { next }
+  { t = index($0, "="); k = trim(substr($0, 1, t - 1)); l = k "=" trim(substr($0, t + 1))
+    if (k == "" || (k in single) || (l in have) || (l in seen)) next; seen[l]; print l }' <<<"$HC_OLD")
+if [ -n "$KEPT_HC" ]; then
+  # homes.*, guard.extra and rec.* lines go back to their own block; any other key to the end
+  add() { printf '%s\n' "$KEPT_HC" | grep -E "$@"; }
+  GUARD_LINES=$(printf '%s\n%s\n' "$GUARD_LINES" "$(add '^guard\.extra=')" | grep -v '^$')
+  HOMES_LINES=$(printf '%s\n%s\n' "$HOMES_LINES" "$(add '^homes\.')" | grep -v '^$')
+  REC_LINES=$(printf '%s\n%s\n' "$REC_LINES" "$(add '^rec\.')" | grep -v '^$')
+  HC=$(build_hc)
+  REST=$(add -v -e '^(guard\.extra|homes\.|rec\.)')
+  [ -n "$REST" ] && HC="$HC"$'\n\n'"$HC_KEPT_HDR"$'\n'"$REST"
+  while IFS= read -r l; do echo "configure: kept home.config line the answers do not set: $l"; done <<<"$KEPT_HC"
+fi
 put home.config "$HC"
 
 # .local/config: managed machine keys; any other line there is kept
@@ -473,6 +513,42 @@ SECTION=$(S_OWNER_NAMES=$(ans owner.names) S_HOME_DOMAIN=$(ans home.domain) S_HO
 HEAD=$(awk -v b="$BUF4" '{ print } $0 == b { exit }' "$ROOT/CLAUDE.md")
 # Keep the Standing approvals list (written by the decide skill) across re-runs.
 STANDING=$(awk -v b="$BUF4" 'h && /^### Standing approvals[[:space:]]*$/ { f = 1 } f && /^##?#? / && !/^### Standing approvals/ { f = 0 } f { print } $0 == b { h = 1 }' "$ROOT/CLAUDE.md" 2>/dev/null)
+# Not a first run: a line the home wrote by hand in its section is kept and named. It stays under
+# its heading when the new section has that heading; a heading of the home's own comes after.
+# Lines the template fills in (owner, domain, boundary, "(none yet)") are rewritten, never kept.
+if [ "$FRESH" = 0 ]; then
+  OLDSEC=$(awk -v b="$BUF4" 'h && /^### Standing approvals[[:space:]]*$/ { f = 1; next } f && /^##?#? / { f = 0 } h && !f { print } $0 == b { h = 1 }' "$ROOT/CLAUDE.md")
+  KEPT_LOG=$(mktemp "${TMPDIR:-/tmp}/configure-kept.XXXXXX") || die 3 "cannot make a temporary file"
+  SECTION=$(V_OLD=$OLDSEC V_LOG=$KEPT_LOG awk '
+    function pre(l) { return match(l, /^- (Owner\(s\)|Domain|Boundary \(must never enter this home\)): /) ? substr(l, 1, RLENGTH) : "" }
+    { line[++n] = $0; if ($0 !~ /^[[:space:]]*$/ && !($0 in inN)) inN[$0]; p = pre($0); if (p != "") tplN[p] = $0 }
+    END {
+      # a kept line goes after the last old line before it that the new section still has
+      m = split(ENVIRON["V_OLD"], o, "\n"); anch = ""; blanks = ""
+      for (i = 1; i <= m; i++) {
+        l = o[i]
+        if (l ~ /^[[:space:]]*$/) { blanks = blanks "\n"; continue }
+        if (l in inN) { anch = l; blanks = ""; continue }
+        p = pre(l); if (p != "" && (p in tplN)) { anch = tplN[p]; blanks = ""; print "replaced\t" l > ENVIRON["V_LOG"]; continue }
+        if (l == "- (none yet)") { blanks = ""; continue }
+        after[anch] = after[anch] blanks l "\n"; blanks = ""
+        print "kept\t" l > ENVIRON["V_LOG"]
+      }
+      if ("" in after) printf "%s", after[""]
+      for (i = 1; i <= n; i++) {
+        print line[i]
+        if ((line[i] in after) && !(line[i] in done)) { printf "%s", after[line[i]]; done[line[i]] }
+      }
+    }
+  ' <<<"$SECTION")
+  while IFS=$'\t' read -r how l; do
+    case "$how" in
+      kept) echo "configure: kept a line of the home section: $l" ;;
+      replaced) echo "configure: replaced from the answers a line of the home section: $l" ;;
+    esac
+  done < "$KEPT_LOG"
+  rm -f "$KEPT_LOG"
+fi
 [ -n "$STANDING" ] && SECTION="$SECTION"$'\n\n'"$STANDING"
 put CLAUDE.md "$HEAD"$'\n'"$SECTION"
 
@@ -532,7 +608,13 @@ fi
 # base-only paths: present in the base repo only, deleted from the home's folder
 # here; the git phase below drops them from the index
 BASE_ONLY=()
-if [ "$IS_GIT" = 1 ] && [ -f "$ROOT/base.manifest" ]; then
+if [ "$IS_GIT" = 1 ] && [ "$FRESH" = 0 ] && [ -f "$ROOT/base.manifest" ]; then
+  # A configured home: its file at a base-only path is its own; never deleted here (scripts/checks/run reports it).
+  while read -r kind path _; do
+    [ "$kind" = base-only ] && [ -n "$(git -C "$ROOT" ls-files -- "$path")" ] \
+      && echo "configure: kept $path (this home is configured already; scripts/checks/run reports a base-only path)"
+  done < "$ROOT/base.manifest"
+elif [ "$IS_GIT" = 1 ] && [ -f "$ROOT/base.manifest" ]; then
   while read -r kind path _; do
     [ "$kind" = base-only ] || continue
     FILES=$(git -C "$ROOT" ls-files -- "$path")

@@ -33,6 +33,8 @@ mkhome() { # mkhome <dir> [repo]
   printf 'repo=%s\nlabels.needs_owner=needs-test\n' "${2:-test/home}" > "$1/home.config"
 }
 export PATH="$SRC/scripts/tests/stubs:$PATH" GH_STUB_DIR="$T/ghstore" HOME_LOG_SETTLE=0
+# the machine layout file of term.sh is read from here only: a real one on this machine never reaches a test
+export XDG_CONFIG_HOME="$T/xdg"; unset TERM_SH_MACHINE_CONF
 unset CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID GH_CONFIG_DIR
 mkdir -p "$GH_STUB_DIR"
 

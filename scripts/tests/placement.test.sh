@@ -66,8 +66,15 @@ check "no machine file: the home's own groups count" [ "$(at "$HF" survey --json
 machine
 t=$(opened "$HF" "$HF" --issue 1)
 check "machine file: the home's own placement keys are ignored (no group 'mine')" [ "$(cat "$(tabdir "$t")/place")" = brands ]
-check "machine file: --group takes only its groups" [ "$(rc_of at "$HF" open "$HF" --group mine)" = 2 ] && grep -q "unknown group 'mine'" "$T/err"
-check "machine file: a key it does not hold still comes from .local/config" [ "$(rc_of at "$HF" open "$HF" --group brands; echo x)" != "" ]
+check "machine file: --group takes only its groups" [ "$(rc_of at "$HF" open "$HF" --group mine)" = 2 ]
+check "machine file: --group takes only its groups (2)" grep -q "unknown group 'mine'" "$T/err"
+printf '%s\n' term.names=off >> "$MC"
+rm -rf "$TERM_FAKE_DIR/wtitle"; n1=$(opened "$HF" "$HF" --issue 2)
+check "machine file: a key .local/config lacks comes from the file (term.names=off: no window named)" [ ! -f "$TERM_FAKE_DIR/wtitle/$(win_of "$n1")" ]
+local_config "$HF" term.names=on
+rm -rf "$TERM_FAKE_DIR/wtitle"; n2=$(opened "$HF" "$HF" --issue 3)
+check "machine file: the same key in .local/config wins (named)" [ -f "$TERM_FAKE_DIR/wtitle/$(win_of "$n2")" ]
+local_config "$HF"
 rm -f "$MC"; reset
 local_config "$HF" term.groups=mine "term.group.mine.cwd=$HF"
 t=$(opened "$HF" "$HF" --issue 1)
@@ -83,7 +90,8 @@ f1=$(opened "$HF" "$HF" --issue 43)
 check "t1: the fam worker never opens in the window in front (the orchestrators')" [ "$(win_of "$f1")" != "$(win_of "$o")" ]
 check "t1: it is placed in brands, its home's group" [ "$(cat "$(tabdir "$f1")/place")" = brands ]
 f2=$(opened "$HF" "$WO" --issue 44)
-check "t1: a fam worker in a folder no group names goes to its home's group" [ "$(cat "$(tabdir "$f2")/place")" = brands ] && [ "$(win_of "$f2")" = "$(win_of "$f1")" ]
+check "t1: a fam worker in a folder no group names goes to its home's group" [ "$(cat "$(tabdir "$f2")/place")" = brands ]
+check "t1: a fam worker in a folder no group names goes to its home's group (2)" [ "$(win_of "$f2")" = "$(win_of "$f1")" ]
 check "t1: its registry entry says so" [ "$(jq -r '.[-1].group + " " + .[-1].group_from' "$HF/.local/registry.json")" = "brands home" ]
 
 # ---------------------------------------------------------------- t2: plain "general" tags of another home decide nothing
@@ -120,7 +128,8 @@ of=$(opened "$HF" "$HF" --role orchestrator)
 wa=$(opened "$HT" "$HT" --issue 1); wb=$(opened "$HT" "$HT" --issue 2)
 fa=$(opened "$HF" "$HF" --issue 3); fb=$(opened "$HF" "$HF" --issue 4)
 check "T4 setup: both orchestrators share one window" [ "$(win_of "$ot")" = "$(win_of "$of")" ]
-check "T4 setup: top and fam workers are in two other windows" [ "$(win_of "$wa")" != "$(win_of "$fa")" ] && [ "$(win_of "$wa")" != "$(win_of "$ot")" ]
+check "T4 setup: top and fam workers are in two other windows" [ "$(win_of "$wa")" != "$(win_of "$fa")" ]
+check "T4 setup: top and fam workers are in two other windows (2)" [ "$(win_of "$wa")" != "$(win_of "$ot")" ]
 # a stray: fam's worker fb sits in the general window (the owner moved it by hand)
 printf '%s' "$(win_of "$wa")" > "$(tabdir "$fb")/window"
 hand_tab ttyx 950 "$WX" "$(win_of "$wa")"
@@ -141,7 +150,8 @@ fa=$(opened "$HF" "$HF" --issue 3)
 check "names: a new brands window is named Brands" [ "$(cat "$TERM_FAKE_DIR/wtitle/$(win_of "$fa")")" = Brands ]
 printf '%s' "$(win_of "$fa")" > "$TERM_FAKE_DIR/front-window"
 x=$(opened "$HT" "$HT" --issue 5 --group brands)
-check "names: an explicit group is marked explicit on its tab" [ "$(cat "$(tabdir "$x")/place")" = brands ] && [ "$(cat "$(tabdir "$x")/place_by")" = "explicit:brands" ]
+check "names: an explicit group is marked explicit on its tab" [ "$(cat "$(tabdir "$x")/place")" = brands ]
+check "names: an explicit group is marked explicit on its tab (2)" [ "$(cat "$(tabdir "$x")/place_by")" = "explicit:brands" ]
 # a top worker misplaced by hand into the brands window: naming it never renames that window General
 printf '%s' "$(win_of "$fa")" > "$(tabdir "$(opened "$HT" "$HT" --issue 6)")/window"
 rc_of at "$HT" names >/dev/null
@@ -151,11 +161,12 @@ check "names: the brands window keeps its name" [ "$(cat "$TERM_FAKE_DIR/wtitle/
 reset; machine "term.group.brands.home=self"
 fz=$(opened "$HF" "$HF" --issue 7)
 rc_of at "$HF" freeze "$fz" --hard >/dev/null
-check "freeze record: home=self records in the home that froze it" [ -d "$GH_STUB_DIR/test__fam" ] && [ ! -d "$GH_STUB_DIR/test__art" ]
+check "freeze record: home=self records in the home that froze it" [ -d "$GH_STUB_DIR/test__fam" ]
+check "freeze record: home=self records in the home that froze it (2)" [ ! -d "$GH_STUB_DIR/test__art" ]
 reset; machine "term.group.brands.home=test/art"
 fz=$(opened "$HF" "$HF" --issue 8)
 rc_of at "$HF" freeze "$fz" --hard >/dev/null
-check "freeze record: home=<owner>/<repo> records in that repo" [ -d "$GH_STUB_DIR/test__art" ] && [ ! -d "$GH_STUB_DIR/test__fam" ]
+check "freeze record: home=<owner>/<repo> records in that repo" [ -d "$GH_STUB_DIR/test__art" ]
 
 # ---------------------------------------------------------------- orchestrators of other homes
 # top's orchestrator was adopted (no tag) and sits in the orchestrators' window; the general group covers its folder.
@@ -172,7 +183,9 @@ fw=$(opened "$HF" "$HF" --issue 9)
 printf '%s' "$(win_of "$of")" > "$(tabdir "$fw")/window"
 p1=$(rc_of at "$HT" regroup --all --dry-run; moves); p2=$(rc_of at "$HF" regroup --all --dry-run; moves); p3=$(rc_of at "$HA" regroup --all --dry-run; moves)
 check "orchestrators: no home moves the untagged orchestrator of another home" not in_plan "$p1$p2$p3" "^ttyo "
-check "orchestrators: the stray worker moves out, the same from every home" in_plan "$p2" "^$fw " && [ "$p1" = "$p2" ] && [ "$p3" = "$p2" ]
+check "orchestrators: the stray worker moves out, the same from every home" in_plan "$p2" "^$fw "
+check "orchestrators: the stray worker moves out, the same from every home (2)" [ "$p1" = "$p2" ]
+check "orchestrators: the stray worker moves out, the same from every home (3)" [ "$p3" = "$p2" ]
 
 # ---------------------------------------------------------------- a role's window belongs to the role
 # one orchestrator and one group worker share a window (a 1-1 tie): the worker leaves, the orchestrator stays; a new

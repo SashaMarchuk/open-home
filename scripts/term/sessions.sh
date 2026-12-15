@@ -204,8 +204,8 @@ codex_resume_line() { printf 'cd %s && codex resume %s\n' "$(shq "${1:-.}")" "$2
 codex_record_write() { # codex_record_write <tty> <thread id> <pid> <cwd>: the record session-start writes when its hook has a tab
   mkdir -p "$LOCAL_DIR/codex-threads" 2>/dev/null || return 1
   ( umask 077; jq -n --arg id "$2" --argjson pid "$3" --arg cwd "$4" --argjson time "$(date +%s)" \
-      '{id: $id, pid: $pid, cwd: $cwd, time: $time}' > "$LOCAL_DIR/codex-threads/$1.new" ) 2>/dev/null &&
-    mv "$LOCAL_DIR/codex-threads/$1.new" "$LOCAL_DIR/codex-threads/$1" || { rm -f "$LOCAL_DIR/codex-threads/$1.new"; return 1; }
+      '{id: $id, pid: $pid, cwd: $cwd, time: $time}' > "$LOCAL_DIR/codex-threads/$(tty_key "$1").new" ) 2>/dev/null &&
+    mv "$LOCAL_DIR/codex-threads/$(tty_key "$1").new" "$LOCAL_DIR/codex-threads/$(tty_key "$1")" || { rm -f "$LOCAL_DIR/codex-threads/$(tty_key "$1").new"; return 1; }
 }
 
 codex_title_shown() { # codex_title_shown <screen, spaces squeezed> <title>: Codex draws the thread's title in the tab's footer
@@ -246,7 +246,7 @@ EOF
 }
 
 codex_thread() { # codex_thread <tty> <pid of the one codex process on it> -> "thread id US cwd"; rc 1 = no id, listed only
-  local f="$LOCAL_DIR/codex-threads/$1" id rpid at cwd home r rows
+  local f="$LOCAL_DIR/codex-threads/$(tty_key "$1")" id rpid at cwd home r rows
   [ -f "$f" ] || codex_find_record "$1" "$2" || return 1
   IFS=$US read -r id rpid at cwd <<EOF
 $(jq -r '[(.id // ""), (.pid // "" | tostring), (.time // "" | tostring), (.cwd // "")] | join("\u001f")' "$f" 2>/dev/null)
@@ -686,8 +686,8 @@ EOF
       p=$(jq -r --arg s "$CODEX_THREAD_ID" 'select(.id == $s) | .pid // empty' "$f" 2>/dev/null)
       case "$p" in ''|*[!0-9]*) continue ;; esac
       cmd=$(be_pid_cmd "$p") || continue
-      [ "$(first_base "$cmd")" = codex ] && [ "$(be_pid_tty "$p")" = "${f##*/}" ] || continue
-      CALLER_TTYS="$CALLER_TTYS ${f##*/}"
+      [ "$(first_base "$cmd")" = codex ] && [ "$(be_pid_tty "$p")" = "$(key_tty "${f##*/}")" ] || continue
+      CALLER_TTYS="$CALLER_TTYS $(key_tty "${f##*/}")"
     done
   fi
   return 0

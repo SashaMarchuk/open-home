@@ -307,7 +307,7 @@ cmd_freeze() {
       --continue) [ $# -ge 2 ] || die 2 "--continue needs a freeze id"; cont=$2; shift 2 ;;
       -*) die 2 "freeze: unknown option '$1'" ;;
       *) [ -z "$sel" ] || [ "$sel" = targets ] || die 2 "use one selector: --all, --group, --window or targets"
-         case "$1" in /dev/tty*|tty*) ;; *) printf '%s' "$1" | grep -Eq '^[0-9a-fA-F-]{8,}$' || die 2 "address a tab by tty or session id, never by title ('$1')" ;; esac
+         case "$1" in /dev/tty*|tty*|/dev/pts/*|pts/*) ;; *) printf '%s' "$1" | grep -Eq '^[0-9a-fA-F-]{8,}$' || die 2 "address a tab by tty or session id, never by title ('$1')" ;; esac
          sel=targets; vals=$(printf '%s' "$vals" | jq -c --arg v "$(target_tty "$1")" '. + [$v]'); shift ;;
     esac
   done

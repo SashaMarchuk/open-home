@@ -204,6 +204,10 @@ NBSP=$'\xc2\xa0'
 LOCK_HELD=0
 
 die() { local c=$1; shift; echo "term.sh: $*" >&2; exit "$c"; }
+# A tty: "ttys003" (macOS), "tty3", or "pts/3" (Linux, WSL). In a file name it is its key: "/" becomes "-".
+tty_ok() { printf '%s' "$1" | grep -Eq '^(tty[A-Za-z0-9]+|pts/[0-9]+)$'; }
+tty_key() { printf '%s\n' "$1" | tr '/' '-'; }
+key_tty() { case "$1" in pts-*) printf 'pts/%s\n' "${1#pts-}" ;; *) printf '%s\n' "$1" ;; esac; }
 note() { echo "term.sh: $*" >&2; }
 
 # ------------------------------------------------------------------ real backend
@@ -237,7 +241,11 @@ end run
 OSA
 }
 
-iterm_running() { [ "$(osascript -e 'application "iTerm2" is running' 2>/dev/null)" = "true" ]; }
+iterm_running() { [ "$(iterm_state 2>/dev/null)" = "true" ]; }
+iterm_state() { # -> true|false: iTerm2 runs; false where there is no AppleScript (Linux, WSL); rc 1 when it cannot be read
+  command -v osascript >/dev/null 2>&1 || { echo false; return 0; }
+  osascript -e 'application "iTerm2" is running' 2>/dev/null
+}
 
 # A tmux pane is a tab too: its tab id is "tmux:<pane id>" (as %12) and its window "tmux:<session id>" (as $3).
 # Every tmux call names the pane by its id and first checks that the pane still sits on the recorded tty.
@@ -305,7 +313,12 @@ be_open() { # be_open <tab command> [<window id>|new|current|tmux:<session name>
       # A tmux server hands its own environment (the home that started it: HOME_ROOT, a session id, ...) to every
       # pane. Start from an empty one with only the login basics, as a new terminal tab does; the login shell of the
       # tab command builds the rest.
-      out=$(tmux new-session -d -s "${2#tmux:}" -x 200 -y 50 -P -F '#{pane_id} #{pane_tty} #{session_id}' "$(tmux_env) $1" 2>/dev/null) || return 1
+      # a place's session (term.backend=tmux: one session per window, named after it) takes the tab as a new window
+      if tmux has-session -t "=${2#tmux:}" 2>/dev/null; then
+        out=$(tmux new-window -d -t "=${2#tmux:}:" -P -F '#{pane_id} #{pane_tty} #{session_id}' "$(tmux_env) $1" 2>/dev/null) || return 1
+      else
+        out=$(tmux new-session -d -s "${2#tmux:}" -x 200 -y 50 -P -F '#{pane_id} #{pane_tty} #{session_id}' "$(tmux_env) $1" 2>/dev/null) || return 1
+      fi
       read -r p t w <<EOF
 $out
 EOF
@@ -313,6 +326,7 @@ EOF
       printf 'tmux:%s %s tmux:%s\n' "$p" "${t#/dev/}" "$w"
       return 0 ;;
   esac
+  command -v osascript >/dev/null 2>&1 || { note "$(no_backend_text)"; return 1; }
   out=$(osascript - "$1" "${2:-current}" <<'OSA'
 on run argv
   set launchCmd to item 1 of argv
@@ -435,7 +449,7 @@ OSA
 
 be_tabs() { # -> "<tab id> <tty> <window id>" for every live session (iTerm2 tabs, then tmux panes); rc 1 when the tabs cannot be read
   local run out
-  run=$(osascript -e 'application "iTerm2" is running' 2>/dev/null) || return 1
+  run=$(iterm_state) || return 1
   [ "$run" = true ] || { tmux_tabs; return 0; }
   out=$(osascript <<'OSA'
 set out to ""
@@ -465,7 +479,7 @@ be_titles() { # -> "<tab id> TAB <title>" for every live session, the title as i
   # (the separator is set outside the tell block: inside it, "tab" names iTerm2's tab class)
   # A title set on the tab (iterm-name.py) is what the tab shows; else the session's own title.
   local run
-  run=$(osascript -e 'application "iTerm2" is running' 2>/dev/null) || return 1
+  run=$(iterm_state) || return 1
   [ "$run" = true ] || { tmux_titles; return 0; }
   osascript <<'OSA' || return 1
 set out to ""
@@ -493,7 +507,7 @@ be_tags() { # -> "<tab id> TAB <place> TAB <mark>" for every iTerm2 session that
   # (<mark>: user.home_place_by, "explicit:<place>" when --group or classify chose the place, else empty)
   # (the tag is a session variable any home's term.sh sets when it opens a tab: every home reads the same place)
   local run
-  run=$(osascript -e 'application "iTerm2" is running' 2>/dev/null) || return 1
+  run=$(iterm_state) || return 1
   [ "$run" = true ] || return 0
   osascript <<'OSA' || return 1
 set out to ""
@@ -593,24 +607,36 @@ be_front_window() { # -> id of the frontmost window
   osascript -e 'tell application "iTerm2" to return id of current window' 2>/dev/null
 }
 
-be_procs() { ps -axo pid=,tty=,command= 2>/dev/null; }          # -> "<pid> <tty> <command>"
+be_procs() { ps -A -o pid=,tty=,command= 2>/dev/null; }          # -> "<pid> <tty> <command>"
 be_pid_cmd() { local c; c=$(ps -ww -p "$1" -o command= 2>/dev/null) || return 1; [ -n "$c" ] || return 1; printf '%s\n' "$c"; }
 be_pid_tty() { ps -p "$1" -o tty= 2>/dev/null | tr -d ' '; }
 be_pid_ppid() { ps -p "$1" -o ppid= 2>/dev/null | tr -d ' '; }
 be_self_pid() { echo $$; }   # this script's own process: the start of the walk to the calling session
-be_pid_env() { ps eww -o command= -p "$1" 2>/dev/null; }   # -> the command line, then its environment (own processes)
-be_pid_cwd() { lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1; }
+be_pid_env() { # -> the command line, then its environment (own processes); /proc where it exists (Linux, WSL)
+  if [ -r "/proc/$1/environ" ]; then printf '%s %s\n' "$(tr '\0' ' ' < "/proc/$1/cmdline")" "$(tr '\0' ' ' < "/proc/$1/environ")"
+  else ps eww -o command= -p "$1" 2>/dev/null; fi
+}
+be_pid_cwd() { # -> the process's folder: /proc on Linux, else lsof
+  if [ -d "/proc/$1" ] && [ -L "/proc/$1/cwd" ]; then readlink "/proc/$1/cwd" 2>/dev/null; return; fi
+  lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1
+}
 be_kill() { kill -TERM "$1"; }
-be_codex_tabs() { ps -axo pid=,tty=,command= 2>/dev/null | awk '{ n = split($3, q, "/"); if (q[n] == "codex" && $2 ~ /^ttys?[0-9]+$/) print $1, $2 }'; }   # "<pid> <tty>" per codex process on a tab
-be_ps_tree() { ps -ww -axo pid=,ppid=,command= 2>/dev/null; }   # -> "<pid> <ppid> <command>"
+be_codex_tabs() { ps -A -o pid=,tty=,command= 2>/dev/null | awk '{ n = split($3, q, "/"); if (q[n] == "codex" && $2 ~ /^(ttys?[0-9]+|pts\/[0-9]+)$/) print $1, $2 }'; }   # "<pid> <tty>" per codex process on a tab
+be_ps_tree() { ps -ww -A -o pid=,ppid=,command= 2>/dev/null; }   # -> "<pid> <ppid> <command>"
 be_tmux_name() { # be_tmux_name <base> -> a tmux session name not in use: <base>, else <base>-2, <base>-3, ...
   local n=1 c=$1
   while tmux has-session -t "=$c" 2>/dev/null; do n=$((n + 1)); c="$1-$n"; done
   printf '%s\n' "$c"
 }
-be_mem_free() { memory_pressure -Q 2>/dev/null | awk -F': *' '/free percentage/ { gsub(/%/, "", $2); print $2 }'; }
+be_mem_free() { # -> free memory in percent: memory_pressure on macOS, MemAvailable of /proc/meminfo on Linux
+  if command -v memory_pressure >/dev/null 2>&1; then
+    memory_pressure -Q 2>/dev/null | awk -F': *' '/free percentage/ { gsub(/%/, "", $2); print $2 }'
+  elif [ -r /proc/meminfo ]; then
+    awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 } END { if (t > 0) printf "%d\n", a * 100 / t }' /proc/meminfo
+  fi
+}
 be_sleep() { sleep "$1"; }
-be_uuid() { uuidgen | tr 'A-Z' 'a-z'; }
+be_uuid() { if command -v uuidgen >/dev/null 2>&1; then uuidgen | tr 'A-Z' 'a-z'; else cat /proc/sys/kernel/random/uuid; fi; }
 be_codex_threads() { # be_codex_threads <codex home> -> "id US created_at US archived US source US cwd" per thread; rc 1 when unreadable
   local db
   db=$(ls -t "$1"/state_*.sqlite 2>/dev/null | head -1)
@@ -878,9 +904,9 @@ resolve() { # resolve <target> [any]: sets T_*; "any" also accepts a closed regi
   T_TTY=""; T_TAB=""; T_SID=""; T_PID=""; T_MATCH=""; T_ISSUE=""; T_CLOSED=""; T_REG=0; T_ALIVE=0
   T_ADOPTED=0; T_KIND=claude; T_MOVED=""; T_ROLE=worker; T_LOST=""
   case "$target" in
-    /dev/tty*|tty*)
+    /dev/tty*|tty*|/dev/pts/*|pts/*)
       T_TTY=${target#/dev/}
-      case "$T_TTY" in *[!A-Za-z0-9]*) die 2 "not a tty: '$target'" ;; esac
+      tty_ok "$T_TTY" || die 2 "not a tty: '$target'"
       entry=$(reg_read -c --arg t "$T_TTY" '[.[] | select(.tty == $t and .closed == null)] | last // empty')
       [ -n "$entry" ] && load_entry "$entry" ;;
     *)
@@ -1116,7 +1142,7 @@ probe_log() { # probe_log <verb> <reason or empty>: one line per probe in .local
   mkdir -p "$LOCAL_DIR" 2>/dev/null || return 0
   if [ "$PROBE_BOX" = draft ] || { [ "$PROBE_BOX" = unsure ] && [ -n "$PROBE_TEXT" ]; }; then
     mkdir -p "$LOCAL_DIR/drafts" 2>/dev/null &&
-      PROBE_FILE="$LOCAL_DIR/drafts/$(printf '%s' "$ts" | tr -d ':-')-$T_TTY.txt" &&
+      PROBE_FILE="$LOCAL_DIR/drafts/$(printf '%s' "$ts" | tr -d ':-')-$(tty_key "$T_TTY").txt" &&
       printf '%s\n' "$PROBE_TEXT" > "$PROBE_FILE" || PROBE_FILE=""
   fi
   jq -nc --arg t "$ts" --arg v "$1" --arg tty "$T_TTY" --arg s "$T_SID" --arg b "$PROBE_BOX" \
@@ -1581,7 +1607,14 @@ EOF
   fi
   # a role with a window of its own goes there; its group stays as found above
   out=$(role_window "$role"); [ -n "$out" ] && place=$out
-  if [ "$tmux" = 1 ]; then   # a detached tmux session, named after the home and the issue; no window is placed
+  case "$(term_backend)" in
+    none) die 3 "$(no_backend_text); nothing was opened" ;;
+    tmux) [ "$tmux" = 1 ] || tmux=2 ;;
+  esac
+  if [ "$tmux" = 2 ]; then   # term.backend=tmux: the tab is a window of its place's tmux session (no grid: one per window)
+    win="tmux:$(tmux_place_name "${place:-general}")"
+    note "tmux: the session opens in '${win#tmux:}' (tmux attach -t '=${win#tmux:}')"
+  elif [ "$tmux" = 1 ]; then   # a detached tmux session, named after the home and the issue; no window is placed
     win="tmux:$(be_tmux_name "$(tmux_base "$issue")")" || die 3 "no free tmux session name"
     place=""
   else   # its place's window; a pane of its grid when the layout is a grid (see "Layout" in sessions.sh)
@@ -1635,11 +1668,40 @@ whole_number() { # whole_number <value> <option>: a plain number of 1 to 6 digit
 }
 
 tmux_again() { # tmux_again <session id> -> "tmux:<free name>" when the session last ran in a tmux pane; rc 1 otherwise
-  # (resume, thaw and reopen bring such a session back into tmux, never into a terminal window)
-  local w
+  # (resume, thaw and reopen bring such a session back into tmux, never into a terminal window).
+  # term.backend=tmux: always its place's session, "tmux:<place's window name>".
+  local w p
+  if [ "$(term_backend)" = tmux ]; then
+    p=$(entry_place "$1"); printf 'tmux:%s\n' "$(tmux_place_name "${p:-general}")"; return 0
+  fi
   w=$(reg_read -r --arg s "$1" '[.[] | select(.session_id == $s)] | last | .window // empty')
   case "$w" in tmux:*) ;; *) return 1 ;; esac
   printf 'tmux:%s\n' "$(be_tmux_name "$(tmux_base "$(reg_read -r --arg s "$1" '[.[] | select(.session_id == $s)] | last | .issue // empty')")")"
+}
+
+term_backend() { # -> iterm2 | tmux | none: where new tabs open. term.backend (.local/config, then the machine's layout
+  # file) picks it; unset: iTerm2 on macOS when it is installed, else tmux when it is installed, else none.
+  # Other terminals (Terminal.app, kitty, WezTerm, Windows Terminal, GNOME Terminal, Konsole, ...) are not driven:
+  # tmux runs inside any of them, on macOS, Linux and Windows (WSL).
+  local b
+  b=$(local_cfg term.backend)
+  case "$b" in
+    iterm2|tmux|none) echo "$b"; return 0 ;;
+    "") ;;
+    *) note "term.backend '$b' is not iterm2, tmux or none; the terminal is detected instead" ;;
+  esac
+  [ "${TERM_SH_BACKEND:-real}" = fake ] && { echo iterm2; return 0; }
+  if command -v osascript >/dev/null 2>&1 && { [ -d /Applications/iTerm.app ] || iterm_running; }; then echo iterm2
+  elif command -v tmux >/dev/null 2>&1; then echo tmux
+  else echo none; fi
+}
+
+no_backend_text() { # the one line for a machine with no terminal this script can drive
+  echo "no terminal this script can drive: install tmux (it runs in any terminal: Terminal.app, kitty, WezTerm, Windows Terminal through WSL, GNOME Terminal, Konsole) and set term.backend=tmux, or use iTerm2 on macOS"
+}
+
+tmux_place_name() { # tmux_place_name <place> -> the tmux session of that place: its window's name, letters, digits, - and _ only
+  place_title "$1" | LC_ALL=C tr -c 'A-Za-z0-9_\n-' '-' | sed 's/--*/-/g; s/^-//; s/-$//'
 }
 
 tmux_base() { # tmux_base <issue> -> "<home folder>-<issue>" (or "-worker"), letters, digits, - and _ only
@@ -2048,7 +2110,7 @@ cmd_autoclose() { # autoclose <session id> --tty T --pid P [--read-at S]: the on
   done
   is_uuid "$sid" || die 2 "autoclose needs a session id"
   if [ -z "$ccwd" ]; then
-    printf '%s' "$tty" | grep -Eq '^[A-Za-z0-9]+$' || die 2 "autoclose needs --tty <tty>"
+    tty_ok "$tty" || die 2 "autoclose needs --tty <tty>"
     case "$pid" in ''|*[!0-9]*) die 2 "autoclose needs --pid N" ;; esac
   else
     [ -n "$clast" ] || die 2 "autoclose --codex-cwd needs --codex-last"
@@ -2084,9 +2146,9 @@ cmd_autoclose() { # autoclose <session id> --tty T --pid P [--read-at S]: the on
       { ac_end "kept: the title of Codex thread $sid cannot be read"; return 0; }
     cands=""
     while read -r p t; do
-      case "$t" in ''|*[!A-Za-z0-9]*) continue ;; esac
+      tty_ok "$t" || continue
       [ "$(be_pid_cwd "$p")" = "$ccwd" ] || continue
-      ct=$(jq -r '"\(.id // "") \(.pid // "")"' "$LOCAL_DIR/codex-threads/$t" 2>/dev/null) || ct=""
+      ct=$(jq -r '"\(.id // "") \(.pid // "")"' "$LOCAL_DIR/codex-threads/$(tty_key "$t")" 2>/dev/null) || ct=""
       [ -n "$ct" ] && [ "${ct#* }" = "$p" ] && [ "${ct%% *}" != "$sid" ] && continue
       scr=$(be_screen "$t" "" 2>/dev/null | tr -s ' \n' ' ') || continue
       printf '%s' "$scr" | grep -qF -- "$(printf '%s' "$clast" | tr -s ' ' ' ')" || continue

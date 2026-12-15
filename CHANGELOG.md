@@ -4,6 +4,24 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.17.0] - 2026-12-16
+
+### Added
+- `term.sh orchestrator` finds a home's live orchestrator, also one resumed by hand in another tab, and says `none` only when it truly checked; `--claim` records the calling session as the orchestrator, and the orchestrate skill runs it at each session start (HOME-549, HOME-550).
+
+### Changed
+- The term test with 12 parallel writers prints what a writer without a tty or pid said, so the rare CI failure (home#153) names its cause.
+
+### Fixed
+- `scripts/configure` run again in a configured home keeps what the home wrote by hand and names it: rules and headings of its own in the home section of `CLAUDE.md`, `home.config` keys the answers do not set (such as `units.dir`) and hand-set values of keys the answers leave out (HOME-038).
+- `scripts/configure` deletes base-only paths only on a first run; in a configured home it keeps a file of the home's own there (a root `openspec/`, for example) and names it (HOME-075).
+- Workers reported "no live orchestrator" while it ran: the orchestrate skill now reaches another home's orchestrator only through that lookup, never through `survey` or tab titles.
+- The session-start hook makes `.local/` on a fresh clone, so its sweep and due reports show, and says in one line when `gh` cannot read the home's issues (HOME-070).
+- `scripts/home-sweep` prints `SWEEP gh-failed <repo> <error>` when it cannot read the issues, instead of an empty report (HOME-008).
+- `scripts/checks/run` says when the boundary or private-value check was skipped because its file is not on this machine (HOME-066).
+- `scripts/tests/gh.test.sh` passes inside a home too (it runs from its temporary folder).
+- README: `term.sh regroup` moves tabs when `term.iterm_python` is set; the old line said it moves nothing.
+
 ## [1.16.2] - 2026-12-15
 
 ### Changed

@@ -802,7 +802,8 @@ retry_read() { # retry_read <reader>: a read that fails while tabs open, close o
 survey_json() { # one JSON line per live tab
   local procs tab tty win titles tags
   find_caller
-  procs=$(be_procs)
+  if [ -n "${SURVEY_PROCS_READ:-}" ]; then procs=$SURVEY_PROCS   # the caller read and checked them (orchestrator)
+  else procs=$(be_procs); fi
   titles=$(retry_read be_titles) || titles=""
   if [ -n "${SURVEY_TAGS_READ:-}" ]; then tags=$SURVEY_TAGS   # the caller read them already (regroup plans on one read)
   else tags=$(retry_read be_tags) || { tags=""; note "the place tags cannot be read; tabs count by their folders"; }; fi

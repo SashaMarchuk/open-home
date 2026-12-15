@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: HOME-549 One lookup for a home's live orchestrator
-`term.sh orchestrator` SHALL print one line `<tty> <pid> <session id> <title>` per live claude or codex tab whose session id is the session id of an open registry entry with role `orchestrator` and this home's folder, whatever tty the entry records, and exit 0. With no such tab it SHALL print `none`, then one `unregistered <tty> <pid> <session id|-> <title>` line per live session in this home's folder that no registry entry names (the caller excluded), and exit 1, but only after two reads of the live tabs in a row found none. When the tabs, the processes or the registry cannot be read it SHALL exit 3 and never print `none`. It SHALL write nothing and type nothing.
+`term.sh orchestrator` SHALL print one line `<tty> <pid> <session id> <title>` per live claude or codex tab whose session id, or whose `moved_from` id after `/clear`, is the session id of an open registry entry with role `orchestrator` and this home's folder, whatever tty the entry records, and exit 0. With no such tab it SHALL print `none`, then one `unregistered <tty> <pid> <session id|-> <title>` line per live session in this home's folder that no registry entry names (the caller excluded), and exit 1, but only after two reads of the live tabs in a row found none. When the tabs, the processes (read and checked for each survey it decides on) or the registry cannot be read it SHALL exit 3 and never print `none`. It SHALL write nothing and type nothing.
 
 #### Scenario: Resumed by hand in another tab
 - **WHEN** the orchestrator's entry is lost and its session id runs in another tab

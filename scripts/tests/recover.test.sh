@@ -272,10 +272,18 @@ touch "$TERM_FAKE_DIR/tabs-fail"
 check "orchestrator: unreadable tabs -> exit 3, never none" [ "$(rc_of ts orchestrator)" = 3 ]
 check "orchestrator: unreadable tabs print no none" not grep -q none "$T/out"
 rm -f "$TERM_FAKE_DIR/tabs-fail"
+touch "$TERM_FAKE_DIR/procs-fail"
+check "orchestrator: an unreadable process list -> exit 3, never none" [ "$(rc_of ts orchestrator)" = 3 ]
+check "orchestrator: an unreadable process list prints no none" not grep -q none "$T/out"
+rm -f "$TERM_FAKE_DIR/procs-fail"
 rm -rf "$TERM_FAKE_DIR/tabs/ttyo1" "$TERM_FAKE_DIR/proc/801"
 check "orchestrator: its session gone -> exit 1" [ "$(rc_of ts orchestrator)" = 1 ]
 check "orchestrator: says none" [ "$(head -1 "$T/out")" = none ]
 check "orchestrator: a bad option -> exit 2" [ "$(rc_of ts orchestrator --what)" = 2 ]
+# after /clear: the same process and tab, its session file names a new id; the entry keeps the old one
+reset; live ttyo1 801 "$H" "$S6"; entry "$S1" ttyo1 hand-ttyo1 801 "$H" '{"role": "orchestrator"}'
+check "orchestrator: found after /clear changed its id -> exit 0" [ "$(rc_of ts orchestrator)" = 0 ]
+check "orchestrator: after /clear prints the tab and its new id" [ "$(cut -d' ' -f1-3 "$T/out")" = "ttyo1 801 $S6" ]
 # --claim: a session started by hand records itself
 reset; live ttyo1 801 "$H" "$S1"; live ttyo2 802 "$H" "$S2"
 printf 801 > "$TERM_FAKE_DIR/self-pid"

@@ -213,8 +213,15 @@ EOF
 
 # ------------------------------------------------------------------ orchestrator
 
+orch_survey() { # survey_json over a process list read and checked here: a failed read inside the survey makes every tab a shell
+  local procs
+  procs=$(be_procs) || die 3 "the process list cannot be read; cannot say whether an orchestrator runs"
+  [ -n "$procs" ] || die 3 "the process list is empty; cannot say whether an orchestrator runs"
+  SURVEY_PROCS_READ=1 SURVEY_PROCS=$procs survey_json; return 0
+}
+
 cmd_orchestrator() { # orchestrator [--claim]: this home's live orchestrator; read only without --claim
-  local claim=0 tabs procs rows here me n sids hits rest
+  local claim=0 tabs rows here me n sids hits rest
   case "$*" in
     "") ;;
     --claim) claim=1 ;;
@@ -224,10 +231,8 @@ cmd_orchestrator() { # orchestrator [--claim]: this home's live orchestrator; re
   # silence never decides: tabs or processes that cannot be read never print "none"
   tabs=$(be_tabs) || die 3 "the terminal's tabs cannot be read; cannot say whether an orchestrator runs"
   [ -n "$(printf '%s' "$tabs" | tr -d '[:space:]')" ] || die 3 "no live tab could be read; cannot say whether an orchestrator runs"
-  procs=$(be_procs) || die 3 "the process list cannot be read; cannot say whether an orchestrator runs"
-  [ -n "$procs" ] || die 3 "the process list is empty; cannot say whether an orchestrator runs"
   here=$(cd "$HOME_ROOT" && pwd -P) || die 3 "cannot read the home folder"
-  rows=$(survey_json)
+  rows=$(orch_survey) || exit $?
   if [ "$claim" = 1 ]; then   # record the calling session as this home's orchestrator, typing nothing
     me=$(printf '%s\n' "$rows" | jq -c 'select(.caller)')
     n=$(printf '%s' "$me" | grep -c .)
@@ -238,20 +243,21 @@ cmd_orchestrator() { # orchestrator [--claim]: this home's live orchestrator; re
         die 3 "this tab is registered already as $(printf '%s' "$me" | jq -r '.role // "worker"'); nothing changed"
     else
       adopt_row "$me" "" "" "" 1 orchestrator >/dev/null || die 3 "this tab could not be recorded; nothing changed"
-      rows=$(survey_json)
+      rows=$(orch_survey) || exit $?
     fi
   fi
   sids=$(reg_read -c --arg h "$here" --arg r "$HOME_ROOT" \
     '[.[] | select(.closed == null and .role == "orchestrator" and (.cwd == $h or .cwd == $r)) | .session_id]') ||
     die 3 "the registry cannot be read; cannot say whether an orchestrator runs"
-  # joined on the session id, not on the recorded tty: a session resumed by hand in another tab is still found.
+  # joined on the session id, not on the recorded tty: a session resumed by hand in another tab is still found;
+  # after /clear the tab's new id is live and the entry's id is its moved_from.
   # The terminal's reads fail now and then without an error: "none" needs two reads in a row that both list tabs.
   for n in 1 2; do
-    [ "$n" = 1 ] || rows=$(survey_json)
+    [ "$n" = 1 ] || rows=$(orch_survey) || exit $?
     printf '%s\n' "$rows" | jq -e -s 'length > 0' >/dev/null 2>&1 ||
       die 3 "the live tabs cannot be read; cannot say whether an orchestrator runs"
     hits=$(printf '%s\n' "$rows" | jq -c --argjson s "$sids" \
-      'select((.kind == "claude" or .kind == "codex") and .session_id != null and (.session_id as $x | $s | index($x)))')
+      'select((.kind == "claude" or .kind == "codex") and ([.session_id, .moved_from] | any(. != null and (. as $x | $s | index($x)))))')
     [ -z "$hits" ] || break
   done
   if [ "$claim" = 1 ] && ! printf '%s\n' "$hits" | jq -e --arg s "$(printf '%s' "$me" | jq -r '.session_id // ""')" 'select(.session_id == $s)' >/dev/null; then

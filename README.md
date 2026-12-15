@@ -106,7 +106,7 @@ When several homes open tabs on one machine, put the tab layout in one file that
 
 ```
 term.groups=general,work,brands
-term.group.general.cwd=~/homes/home              the personal home's own folder
+term.group.general.cwd=~/homes/home              # the personal home's own folder
 term.group.work.cwd=~/homes/work-home,~/code/work
 term.group.work.title=Work
 term.group.brands.cwd=~/homes/studio-home,~/homes/family-home

@@ -1455,8 +1455,8 @@ tag_entry() { # tag_entry <session id> <tty> <tab id>: tag the tab with its plac
   p=$(entry_place "$1"); [ -n "$p" ] || p=general
   # and with its layout, so a grid of another layout (a role's grid in a group's window) never takes its tab
   lk=$(entry_layout "$1")
-  # a place --group or classify chose is marked: no folder rule finds it again in another home
-  by=$(reg_read -r --arg s "$1" '[.[] | select(.session_id == $s)] | last | select(.group_from == "explicit" or .group_from == "classify") | .group // empty')
+  # a place --group, classify or the home's own group chose is marked: no folder rule finds it again in another home
+  by=$(reg_read -r --arg s "$1" '[.[] | select(.session_id == $s)] | last | select(.group_from == "explicit" or .group_from == "classify" or .group_from == "home") | .group // empty')
   [ -n "$by" ] && [ "$by" = "$p" ] && by="explicit:$p" || by=""
   # a tab created a moment ago can be missing from iTerm2's list of sessions for some seconds: try again before a note
   until be_tag "$2" "$3" "$p" "$lk" "$by"; do

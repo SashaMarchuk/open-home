@@ -93,6 +93,9 @@ f2=$(opened "$HF" "$WO" --issue 44)
 check "t1: a fam worker in a folder no group names goes to its home's group" [ "$(cat "$(tabdir "$f2")/place")" = brands ]
 check "t1: a fam worker in a folder no group names goes to its home's group (2)" [ "$(win_of "$f2")" = "$(win_of "$f1")" ]
 check "t1: its registry entry says so" [ "$(jq -r '.[-1].group + " " + .[-1].group_from' "$HF/.local/registry.json")" = "brands home" ]
+check "t1: its tag carries the mark, so other homes trust it" [ "$(cat "$(tabdir "$f2")/place_by")" = "explicit:brands" ]
+s2=$(at "$HT" survey --json 2>/dev/null | jq -r --arg t "$f2" 'select(.tty == $t) | .place + " " + (.sure | tostring)')
+check "t1: another home places that worker in brands too" [ "$s2" = "brands true" ]
 
 # ---------------------------------------------------------------- t2: plain "general" tags of another home decide nothing
 # w2 holds three fam tabs tagged "general" by an older term.sh; w3 holds one top worker. A new top worker goes to w3.

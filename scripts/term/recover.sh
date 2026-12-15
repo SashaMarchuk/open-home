@@ -620,7 +620,8 @@ cmd_names() { # names [--dry-run]: check and fix the names of this home's live t
 }
 
 tag_own() { # tag_own <survey rows>: tag each registered live tab of this home with its place, so every home reads it
-  # (only the home that registered a tab writes its tag; a place --group or classify chose gets the mark "explicit:<place>")
+  # (only the home that registered a tab writes its tag; a place --group, classify or the home's own group chose gets
+  # the mark "explicit:<place>": no folder rule finds it in another home)
   local tty tab p by
   while IFS=$'\t' read -r tty tab p by; do
     [ -n "$p" ] || continue
@@ -628,7 +629,7 @@ tag_own() { # tag_own <survey rows>: tag each registered live tab of this home w
   done <<EOF
 $(printf '%s\n' "$1" | jq -r 'select(.registered and (.registry_stale | not) and .kind != "shell" and (.place // .group // .folder_group) != null)
     | (.place // .group // .folder_group) as $p
-    | (if (.group_from == "explicit" or .group_from == "classify") and .group == $p then "explicit:" + $p else "" end) as $by
+    | (if (.group_from == "explicit" or .group_from == "classify" or .group_from == "home") and .group == $p then "explicit:" + $p else "" end) as $by
     | select(.tag != $p or (.tag_by // "") != $by) | [.tty, .tab, $p, $by] | @tsv')
 EOF
 }

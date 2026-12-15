@@ -39,7 +39,7 @@
 #                                       tab is found); none live: "none", then "unregistered <tty> <pid> <id|-> <title>"
 #                                       per live session in this folder that no entry names, exit 1; tabs or
 #                                       processes that cannot be read: exit 3, never "none". Read only. Another
-#                                       home's orchestrator: run that home's own term.sh. --claim first records the
+#                                       home's orchestrator: HOME_ROOT=<its folder> with this term.sh. --claim first records the
 #                                       calling session as this home's orchestrator (adopted, typing nothing)
 #   term.sh freeze ... --hard         -> see scripts/term/freeze.sh
 #   term.sh thaw [<id>|latest] ...    -> see scripts/term/thaw.sh

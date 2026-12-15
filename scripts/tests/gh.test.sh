@@ -8,6 +8,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/gh-test.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
 export PATH="$ROOT/scripts/tests/stubs:$PATH" GH_STUB_DIR="$T/ghstore"
 unset GH_REPO GH_CONFIG_DIR
+cd "$T" || exit 1   # outside any home: the stub finds repo= in a home.config above the folder
 FAILN=0
 bad() { FAILN=$((FAILN + 1)); echo "FAIL: $*"; }
 eq() { [ "$2" = "$3" ] || bad "$1: got '$2', want '$3'"; }

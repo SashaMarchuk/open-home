@@ -29,7 +29,7 @@ Plain everyday words in the person's language, never a key name or labels, hooks
 | Ask (plain words) | Key | How |
 |---|---|---|
 | "Who owns this home? Your name, or the names of the people who share it." | `owner.names` | Exactly as typed, in their own script; never transliterated or taken from the OS user, git identity or GitHub login. |
-| "What is this home for? One line." | `home.domain` | Free text. |
+| "What is this home for? One line. (recommended: one area, such as your personal life, one company, one client or one project; each other area gets its own home later, linked from this one)" | `home.domain` | Free text. |
 | "What must never be put in it?" | `home.boundary` | Free text, no options or example answers. |
 | "Any rules of your own the assistant should always follow here? None is fine." | `home.rules` | Same. One line per separate rule, even when given in one sentence; every rule mentioned, even one they think is covered, none invented. Zero is valid. |
 | "What should the GitHub repository for this home be called, and does it already exist?" | `repo` | Recommend `<login>/<word>-home`, `<word>` one word from the purpose (none fits: `my`); before asking, `gh api repos/<login>/<word>-home --jq .full_name`, alone: found, add "which already exists on your account", else "I will tell you how to create it if it does not exist". No login: none. Never the base. Note whether it exists or you should create it; silence means not created. |

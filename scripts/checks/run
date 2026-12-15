@@ -52,6 +52,10 @@ pv=$(cfg guard.private_values)
 [ -n "$pv" ] && [ -f "$pv" ] && SP_ARGS+=(--private "$pv")
 bt=$(cfg guard.boundary_terms)
 [ -n "$bt" ] && [ -f "$bt" ] && SP_ARGS+=(--terms "$bt")
+if cfg_has_home; then   # a green run must not read as boundary-checked when the files are not here
+  { [ -n "$pv" ] && [ -f "$pv" ]; } || echo "checks: private-value check skipped (no guard.private_values file on this machine)" >&2
+  { [ -n "$bt" ] && [ -f "$bt" ]; } || echo "checks: boundary check skipped (no guard.boundary_terms file on this machine)" >&2
+fi
 ( cd "$TMP/tree" && find . -type f | sed 's#^\./##' | tr '\n' '\0' ) > "$TMP/files"
 if [ -s "$TMP/files" ]; then
   ( cd "$TMP/tree" && xargs -0 "$HOME_ROOT/scripts/lib/sensitive-patterns" ${SP_ARGS[@]+"${SP_ARGS[@]}"} < "$TMP/files" ) > "$TMP/sp.out" 2>&1 \

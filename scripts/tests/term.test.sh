@@ -834,6 +834,12 @@ while [ $i -lt $N ]; do ts open "$WORK" --issue $((i + 1)) >"$T/par.$i" 2>&1 & i
 wait
 check "registry is a valid JSON array holding every entry after $N parallel writers" [ "$(jq 'if type == "array" then length else -1 end' "$REG")" = $N ]
 check "every entry has tty and pid" [ "$(jq '[.[] | select(.tty != null and .pid != null)] | length' "$REG")" = $N ]
+# home#153: this fails now and then on CI only. Say what each writer without a tty or pid printed.
+i=0; while [ $i -lt $N ]; do
+  jq -e --argjson n $((i + 1)) 'any(.[]; .issue == $n and .tty != null and .pid != null)' "$REG" >/dev/null 2>&1 \
+    || echo "  writer of issue $((i + 1)) has no tty or pid; it printed: $(tr '\n' ' ' < "$T/par.$i" | cut -c1-300)"
+  i=$((i + 1))
+done
 check "session ids unique" [ "$(jq '[.[].session_id] | unique | length' "$REG")" = $N ]
 check "issues all recorded" [ "$(jq '[.[].issue] | unique | length' "$REG")" = $N ]
 check "no lock or temp file left" [ -z "$(ls "$HOME_ROOT/.local" | grep -v -e '^registry.json$' -e '^config$' -e '^box-log.jsonl$' -e '^drafts$')" ]

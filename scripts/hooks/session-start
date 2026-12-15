@@ -12,6 +12,7 @@ IN=$(cat 2>/dev/null) || IN=""
 START_DIR=$PWD
 cfg_has_home || exit 0
 cd "$HOME_ROOT" || exit 0
+mkdir -p .local 2>/dev/null   # a fresh clone has none; the reports below are written there
 
 codex_record() { # the thread id of the Codex session on this tty, with the codex pid, the cwd and the time
   # Written only with a UUID id, a codex process above this hook and that process's tty; else nothing.
@@ -40,7 +41,8 @@ codex_record() { # the thread id of the Codex session on this tty, with the code
 NEEDS=$(cfg labels.needs_owner needs-owner)
 echo "== home: ${HOME_REPO:-?} =="
 echo "Every request gets an issue first: first call scripts/home-log new --title T --body B --start (opens and claims it); last scripts/home-log finish <n> --text ..., a question or an explanation included. Work another home owns: its one issue goes there (new --repo <its repo> --ready), none here."
-q=$(gh api "repos/$HOME_REPO/issues?state=open&labels=$NEEDS&per_page=20" --jq '.[] | "- \(.html_url | sub(".*/issues/"; "#")) \(.title)"' 2>/dev/null)
+q=$(gh api "repos/$HOME_REPO/issues?state=open&labels=$NEEDS&per_page=20" --jq '.[] | "- \(.html_url | sub(".*/issues/"; "#")) \(.title)"' 2>/dev/null) \
+  || echo "gh: cannot read the issues of ${HOME_REPO:-?} (not logged in, no access or offline; run gh auth status): the questions and the sweep below are empty"
 [ -n "$q" ] && { echo "Open owner questions ($NEEDS):"; printf '%s\n' "$q"; }
 for name in $(grep -hoE '^homes\.[A-Za-z0-9_-]+\.repo' home.config .local/config 2>/dev/null | cut -d. -f2 | sort -u); do
   role=$(cfg "homes.$name.role"); [ "$role" = child ] || continue

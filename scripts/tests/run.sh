@@ -303,6 +303,15 @@ if sel sweep; then
   printf '%s\n' "$ss" | grep -qx 'limits: none (ok)' && ok || bad "session-start limits line must show the verdict: $ss"
   mkdir -p "$T/nohome/scripts" && cp -R "$SRC/scripts/." "$T/nohome/scripts/"
   expect "sweep exits 0 without home.config" 0 "$T/nohome/scripts/home-sweep"
+  # gh failing is said, never silent (home#33 item 3): a sweep line, and a session-start line.
+  H="$T/ghf"; mkhome "$H" test/ghf
+  out=$(cd "$H" && GH_STUB_FAIL_MATCH='repos/test/ghf/issues' GH_STUB_FAIL_MESSAGE='gh: not logged in' scripts/home-sweep); rc=$?
+  [ "$rc" = 0 ] && printf '%s\n' "$out" | grep -qx 'SWEEP gh-failed test/ghf gh: not logged in' && ok || bad "sweep must say gh failed (rc=$rc): $out"
+  ss=$(echo '{}' | GH_STUB_FAIL_MATCH='repos/test/ghf/' "$H/scripts/hooks/session-start")
+  printf '%s\n' "$ss" | grep -q '^gh: cannot read the issues of test/ghf' && ok || bad "session-start must say gh failed: $ss"
+  # A fresh clone has no .local/: session-start makes it and still writes its reports (home#33 item 2).
+  rm -rf "$H/.local"; ss=$(echo '{}' | "$H/scripts/hooks/session-start" 2>&1)
+  [ -f "$H/.local/sweep.out" ] && ! printf '%s\n' "$ss" | grep -q 'No such file' && ok || bad "session-start must make .local/ on a fresh clone: $ss"
 fi
 
 # ---------------------------------------------------------------- due TODOs
@@ -867,6 +876,13 @@ if sel checks; then
   cp "$SRC/CLAUDE.md" "$H/CLAUDE.md"; ( cd "$H" && ln -s CLAUDE.md AGENTS.md && mkdir -p .claude/skills .agents && ln -s ../.claude/skills .agents/skills )
   ( cd "$H" && git add -A && git -c user.name=t -c user.email=test@users.noreply.github.com commit -qm init --no-verify )
   expect "checks pass on a clean home" 0 "$H/scripts/checks/run"
+  ck=$(cd "$H" && scripts/checks/run 2>&1)
+  printf '%s\n' "$ck" | grep -q 'boundary check skipped' && printf '%s\n' "$ck" | grep -q 'private-value check skipped' \
+    && ok || bad "checks must say the boundary and private-value checks were skipped without their files: $ck"
+  : > "$H/.local/terms"; : > "$H/.local/private"; printf 'guard.boundary_terms=%s\nguard.private_values=%s\n' "$H/.local/terms" "$H/.local/private" >> "$H/.local/config"
+  ck=$(cd "$H" && scripts/checks/run 2>&1)
+  printf '%s\n' "$ck" | grep -q 'skipped' && bad "checks must not say skipped when the files are there: $ck" || ok
+  sed -i.bak '/^guard\./d' "$H/.local/config" && rm -f "$H/.local/config.bak"
   ( cd "$H" && sed -i.bak '/BUFFER 2\/4/d' CLAUDE.md && rm CLAUDE.md.bak )
   expect "checks fail when a buffer line is gone" 1 "$H/scripts/checks/run"
   ( cd "$H" && git checkout -q CLAUDE.md )

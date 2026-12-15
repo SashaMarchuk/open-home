@@ -379,8 +379,9 @@ be_tabs() { # $TERM_FAKE_DIR/tabs-fail: the tabs cannot be read
   done
 }
 
-be_procs() {
+be_procs() { # $TERM_FAKE_DIR/procs-fail: the process list cannot be read
   local d
+  [ -f "$TERM_FAKE_DIR/procs-fail" ] && return 1
   for d in "$TERM_FAKE_DIR"/proc/*; do
     [ -d "$d" ] || continue
     echo "${d##*/} $(cat "$d/tty") $(cat "$d/cmd")"

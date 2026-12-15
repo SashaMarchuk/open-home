@@ -248,6 +248,64 @@ check "adopt: two closed entries of the session -> exit 0" [ "$(rc_of ts adopt t
 check "adopt: only the last entry follows the session" \
   [ "$(jq -c '[.[] | [.issue, .tty, .closed != null]]' "$REG")" = '[[7,"ttyx1",true],[8,"ttyb1",false]]' ]
 
+# ---------------------------------------------------------------- orchestrator: find this home's live orchestrator
+H=$HOME_ROOT
+reset
+live ttyo1 801 "$H" "$S1"; live ttyo2 802 "$H" "$S2"; live ttyo3 803 "$W1" "$S3"
+check "orchestrator: none recorded -> exit 1" [ "$(rc_of ts orchestrator)" = 1 ]
+check "orchestrator: says none" [ "$(head -1 "$T/out")" = none ]
+check "orchestrator: lists the unregistered sessions of this folder only" [ "$(grep -c '^unregistered ' "$T/out")" = 2 ]
+check "orchestrator: an unregistered line has tty, pid and id" grep -q "^unregistered ttyo1 801 $S1 " "$T/out"
+# the orchestrator was opened in ttyx9, then resumed by hand in ttyo1: its entry is lost, its session runs elsewhere
+entry "$S1" "" "" 0 "$H" '{"role": "orchestrator", "tty": null, "tab": null, "pid": null, "lost": "2026-01-02T00:00:00Z", "lost_tty": "ttyx9"}'
+entry "$S4" "" "" 0 "$H" '{"role": "orchestrator", "tty": null, "tab": null, "pid": null}'   # an open entry whose session runs nowhere
+entry "$S2" ttyo2 hand-ttyo2 802 "$H"   # a worker of this home
+entry "$S3" ttyo3 hand-ttyo3 803 "$W1" '{"role": "orchestrator"}'   # a child home's orchestrator, opened from here
+cp "$REG" "$T/reg.before"
+check "orchestrator: a session resumed by hand elsewhere is found -> exit 0" [ "$(rc_of ts orchestrator)" = 0 ]
+check "orchestrator: prints its tty, pid and id" [ "$(cut -d' ' -f1-3 "$T/out")" = "ttyo1 801 $S1" ]
+check "orchestrator: says how to record its new tab" grep -q "term.sh adopt ttyo1" "$T/err"
+check "orchestrator: never a worker, a dead entry or another home's orchestrator" [ "$(grep -c . "$T/out")" = 1 ]
+check "orchestrator: read only" cmp -s "$REG" "$T/reg.before"
+check "orchestrator: typed nothing" nokeys ttyo1 ttyo2 ttyo3
+touch "$TERM_FAKE_DIR/tabs-fail"
+check "orchestrator: unreadable tabs -> exit 3, never none" [ "$(rc_of ts orchestrator)" = 3 ]
+check "orchestrator: unreadable tabs print no none" not grep -q none "$T/out"
+rm -f "$TERM_FAKE_DIR/tabs-fail"
+touch "$TERM_FAKE_DIR/procs-fail"
+check "orchestrator: an unreadable process list -> exit 3, never none" [ "$(rc_of ts orchestrator)" = 3 ]
+check "orchestrator: an unreadable process list prints no none" not grep -q none "$T/out"
+rm -f "$TERM_FAKE_DIR/procs-fail"
+rm -rf "$TERM_FAKE_DIR/tabs/ttyo1" "$TERM_FAKE_DIR/proc/801"
+check "orchestrator: its session gone -> exit 1" [ "$(rc_of ts orchestrator)" = 1 ]
+check "orchestrator: says none" [ "$(head -1 "$T/out")" = none ]
+check "orchestrator: a bad option -> exit 2" [ "$(rc_of ts orchestrator --what)" = 2 ]
+# after /clear: the same process and tab, its session file names a new id; the entry keeps the old one
+reset; live ttyo1 801 "$H" "$S6"; entry "$S1" ttyo1 hand-ttyo1 801 "$H" '{"role": "orchestrator"}'
+check "orchestrator: found after /clear changed its id -> exit 0" [ "$(rc_of ts orchestrator)" = 0 ]
+check "orchestrator: after /clear prints the tab and its new id" [ "$(cut -d' ' -f1-3 "$T/out")" = "ttyo1 801 $S6" ]
+# --claim: a session started by hand records itself
+reset; live ttyo1 801 "$H" "$S1"; live ttyo2 802 "$H" "$S2"
+printf 801 > "$TERM_FAKE_DIR/self-pid"
+check "orchestrator --claim -> exit 0" [ "$(rc_of ts orchestrator --claim)" = 0 ]
+check "orchestrator --claim: prints this session" [ "$(cut -d' ' -f1-3 "$T/out")" = "ttyo1 801 $S1" ]
+check "orchestrator --claim: role, adopted, the role's name" [ "$(field "$S1" '"\(.role) \(.adopted) \(.name)"')" = "orchestrator true Orchestrator $(printf '\xc2\xb7') home" ]
+check "orchestrator --claim: typed nothing" nokeys ttyo1 ttyo2
+check "orchestrator --claim again -> exit 0, one entry" sh -c '[ "$('"$TERM_SH"' orchestrator --claim >/dev/null 2>&1; echo $?)" = 0 ] && [ "$(jq length "$1")" = 1 ]' _ "$REG"
+check "orchestrator: found from another tab" sh -c 'rm -f "$1/self-pid"; [ "$(bash "$2" orchestrator | cut -d" " -f1)" = ttyo1 ]' _ "$TERM_FAKE_DIR" "$TERM_SH"
+entry "$S2" ttyo2 hand-ttyo2 802 "$H"; printf 802 > "$TERM_FAKE_DIR/self-pid"
+check "orchestrator --claim from a worker's tab -> exit 3" [ "$(rc_of ts orchestrator --claim)" = 3 ]
+check "orchestrator --claim: the worker keeps its role" [ "$(field "$S2" .role)" = worker ]
+reset; live ttyo3 803 "$W1" "$S3"; printf 803 > "$TERM_FAKE_DIR/self-pid"
+check "orchestrator --claim outside this home's folder -> exit 3" [ "$(rc_of ts orchestrator --claim)" = 3 ]
+check "orchestrator --claim outside: nothing recorded" [ ! -s "$REG" ] || [ "$(jq length "$REG")" = 0 ]
+# a lost entry of another role is taken over with the orchestrator role
+reset; live ttyo1 801 "$H" "$S1"; entry "$S1" "" "" 0 "$H" '{"role": "owner", "tty": null, "tab": null, "pid": null, "lost": "x", "adopted": true}'
+printf 801 > "$TERM_FAKE_DIR/self-pid"
+check "orchestrator --claim takes over a lost entry" [ "$(rc_of ts orchestrator --claim)" = 0 ]
+check "orchestrator --claim: one entry, role orchestrator, not lost" [ "$(jq -c '[length, .[0].role, .[0].lost, .[0].tty]' "$REG")" = '[1,"orchestrator",null,"ttyo1"]' ]
+rm -f "$TERM_FAKE_DIR/self-pid"
+
 # ---------------------------------------------------------------- reopen
 issue_q() { # issue_q <n> <run id> <extra line>: the issue holds that run's home-log comment
   mkdir -p "$GH_STUB_DIR/test__home/issues"

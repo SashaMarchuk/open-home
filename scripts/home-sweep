@@ -12,6 +12,8 @@
 #                          before the base has any release: SWEEP base-ahead <repo> base/main is N commits ahead
 # Adds the label needs-summary to closed-no-final and pr-no-final issues.
 # --same-repo (CI): only checks that need this repo's own issues.
+#   gh-failed              the issues could not be read (not logged in, no access or offline):
+#                          SWEEP gh-failed <repo> <gh's first error line>; nothing else was checked
 # Exits 0 when there is no home.config (the base) and on any network error.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
@@ -39,7 +41,10 @@ has_final() { # has_final <repo> <n> -> 0 when a final home-log comment exists
 label_summary() { gh api -X POST "repos/$1/issues/$2/labels" -f "labels[]=needs-summary" >/dev/null 2>&1 || true; }
 
 # 1. Closed issues (recent) with no final comment. Issues labelled dreams are not tasks.
-CLOSED=$(gh api "repos/$R/issues?state=closed&since=$SINCE&per_page=100" 2>/dev/null) || exit 0
+gh_failed() { echo "SWEEP gh-failed $R $(grep -v '^[[:space:]]*$' "$1" | head -1)"; exit 0; }
+GHERR=$(mktemp "${TMPDIR:-/tmp}/home-sweep.XXXXXX") || exit 0
+trap 'rm -f "$GHERR"' EXIT
+CLOSED=$(gh api "repos/$R/issues?state=closed&since=$SINCE&per_page=100" 2>"$GHERR") || gh_failed "$GHERR"
 printf '%s' "$CLOSED" | jq -r '.[] | select(has("pull_request") | not) | select([.labels[].name] | index("dreams") | not) | .number' |
 while read -r n; do
   [ -n "$n" ] || continue
@@ -47,7 +52,7 @@ while read -r n; do
 done
 
 # 2. Stale claims and 3. delegated issues whose child closed.
-OPEN=$(gh api "repos/$R/issues?state=open&per_page=100" 2>/dev/null) || exit 0
+OPEN=$(gh api "repos/$R/issues?state=open&per_page=100" 2>"$GHERR") || gh_failed "$GHERR"
 printf '%s' "$OPEN" | jq -r '.[] | select(has("pull_request") | not) | select([.labels[].name] | index("status:claimed")) | .number' |
 while read -r n; do
   [ -n "$n" ] || continue

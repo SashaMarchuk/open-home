@@ -555,8 +555,10 @@ live ttyr1 801 "$W1" "$S1" w5; live ttyr2 802 "$W1" "$S2" w1
 ts adopt ttyr1 ttyr2 >/dev/null 2>&1
 jq --arg s "$S1" 'map(if .session_id == $s then .role = "orchestrator" else . end)' "$REG" > "$REG.x" && mv "$REG.x" "$REG"
 hand_tab ttyr3 803 "claude --model opus" "$W2" w5
-check "regroup untagged: the other home's tab counts by its folder (w5 shared)" [ "$(rc_of ts regroup --dry-run; cat "$T/out")" = "0
-MOVE ttyr1 $S1 group Orch: window w5 -> new (window w5 also holds g2)" ]
+check "regroup untagged: the orchestrators' window stays theirs; the other home's tab is not moved without --all" [ "$(rc_of ts regroup --dry-run; cat "$T/out")" = "0
+every registered tab is in its group's window" ]
+check "regroup --all untagged: the other home's tab counts by its folder and leaves the orchestrators' window" [ "$(rc_of ts regroup --all --dry-run; cat "$T/out")" = "0
+MOVE ttyr3 - group g2: window w5 -> new (window w5 also holds Orch)" ]
 printf Orch > "$(tabdir ttyr3)/place"
 check "regroup tagged: the other home's orchestrator shares the window" [ "$(rc_of ts regroup --dry-run; cat "$T/out")" = "0
 every registered tab is in its group's window" ]

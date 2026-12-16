@@ -66,6 +66,7 @@ check "no machine file: the home's own groups count" [ "$(at "$HF" survey --json
 machine
 t=$(opened "$HF" "$HF" --issue 1)
 check "machine file: the home's own placement keys are ignored (no group 'mine')" [ "$(cat "$(tabdir "$t")/place")" = brands ]
+check "machine file: open says which keys of .local/config are ignored" grep -q "these keys of .local/config are ignored: term.groups, term.group.mine.cwd" "$T/open.err"
 check "machine file: --group takes only its groups" [ "$(rc_of at "$HF" open "$HF" --group mine)" = 2 ]
 check "machine file: --group takes only its groups (2)" grep -q "unknown group 'mine'" "$T/err"
 printf '%s\n' term.names=off >> "$MC"

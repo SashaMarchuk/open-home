@@ -10,6 +10,8 @@ FAKE="$ROOT/scripts/tests/stubs/term-fake"
 mkdir -p "$ROOT/.local"
 T=$(mktemp -d "$ROOT/.local/sessions-test.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
+# the machine's layout file (term.conf) is read from here only: a real one on this machine never reaches a test
+export XDG_CONFIG_HOME="$T/xdg"; unset TERM_SH_MACHINE_CONF
 
 export HOME_ROOT="$T/home"
 export TERM_SH_BACKEND=fake TERM_FAKE_DIR="$T/fake"

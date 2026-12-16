@@ -500,6 +500,7 @@ cmd_regroup() {
     case "$1" in --dry-run) dry=1; shift ;; --all) all=1; shift ;; *) die 2 "usage: regroup [--all] [--dry-run]" ;; esac
   done
   need_helpers
+  shadow_note
   # without the place tags another home's tabs would count by their folders: plan nothing rather than plan wrong
   SURVEY_TAGS=$(retry_read be_tags) || die 4 "the place tags cannot be read; nothing planned (run regroup again)"
   SURVEY_TAGS_READ=1

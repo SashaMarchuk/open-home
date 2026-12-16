@@ -1349,6 +1349,15 @@ MACHINE_CONF=${TERM_SH_MACHINE_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/open-home
 machine_on() { [ -f "$MACHINE_CONF" ]; }
 placement_key() { case "$1" in term.groups|term.group.*|term.layout|term.role.*.window|term.role.*.layout|term.role.*.first) return 0 ;; esac; return 1; }
 
+shadow_note() { # one note when the machine's layout file hides placement keys still written in this home's .local/config
+  local k ks=""
+  machine_on || return 0
+  for k in $(sed -n 's/^[[:space:]]*\([A-Za-z0-9._<>-]*\)[[:space:]]*=.*/\1/p' "$LOCAL_DIR/config" 2>/dev/null); do
+    placement_key "$k" && ks="$ks${ks:+, }$k"
+  done
+  [ -z "$ks" ] || note "the machine's layout file ($MACHINE_CONF) holds the window layout; these keys of .local/config are ignored: $ks"
+}
+
 local_cfg() { # local_cfg <key> [default]: from .local/config (rule 14); a placement key from the machine's layout file
   local v
   if machine_on && placement_key "$1"; then
@@ -1545,6 +1554,7 @@ cmd_open() {
     esac
   done
   need_helpers claude
+  shadow_note
   case "$role" in worker|orchestrator) ;; *) die 2 "role must be worker or orchestrator" ;; esac
   case "$issue" in *[!0-9]*) die 2 "issue must be a number" ;; esac
   case "$brief" in *"

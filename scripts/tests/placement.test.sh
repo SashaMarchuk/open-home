@@ -70,11 +70,7 @@ check "machine file: --group takes only its groups" [ "$(rc_of at "$HF" open "$H
 check "machine file: --group takes only its groups (2)" grep -q "unknown group 'mine'" "$T/err"
 printf '%s\n' term.names=off >> "$MC"
 rm -rf "$TERM_FAKE_DIR/wtitle"; n1=$(opened "$HF" "$HF" --issue 2)
-check "machine file: a key .local/config lacks comes from the file (term.names=off: no window named)" [ ! -f "$TERM_FAKE_DIR/wtitle/$(win_of "$n1")" ]
-local_config "$HF" term.names=on
-rm -rf "$TERM_FAKE_DIR/wtitle"; n2=$(opened "$HF" "$HF" --issue 3)
-check "machine file: the same key in .local/config wins (named)" [ -f "$TERM_FAKE_DIR/wtitle/$(win_of "$n2")" ]
-local_config "$HF"
+check "machine file: it holds layout keys only (its term.names=off is not read; the window is named)" [ -f "$TERM_FAKE_DIR/wtitle/$(win_of "$n1")" ]
 rm -f "$MC"; reset
 local_config "$HF" term.groups=mine "term.group.mine.cwd=$HF"
 t=$(opened "$HF" "$HF" --issue 1)
@@ -202,6 +198,18 @@ check "role window: the group worker leaves it" in_plan "$pr" "^$xw new$"
 check "role window: the orchestrator stays" not in_plan "$pr" "^$ot "
 x2=$(opened "$HT" "$WX" --issue 11)
 check "role window: a new worker of that group opens elsewhere" [ "$(win_of "$x2")" != "$(win_of "$ot")" ]
+
+# ---------------------------------------------------------------- a window of one place comes before a shared one
+# w-a: two x tabs, one brands tab, one general tab; w-b: one x tab alone. x goes to its own window w-b.
+reset; machine
+xa=$(opened "$HT" "$WX" --issue 21); xb=$(opened "$HT" "$WX" --issue 22)
+ba=$(opened "$HT" "$HT" --issue 23 --group brands); ga=$(opened "$HT" "$HT" --issue 24)
+xc=$(opened "$HT" "$WX" --issue 25)
+for t in "$ba" "$ga"; do printf '%s' "$(win_of "$xa")" > "$(tabdir "$t")/window"; done
+printf 'wb' > "$(tabdir "$xc")/window"
+pm=$(rc_of at "$HT" regroup --dry-run; moves)
+check "sole window: the lone x tab keeps its own window" not in_plan "$pm" "^$xc "
+check "sole window: the x tabs of the shared window go to it" in_plan "$pm" "^$xa wb$"
 
 echo "placement: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

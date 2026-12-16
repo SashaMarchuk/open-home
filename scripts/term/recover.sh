@@ -44,8 +44,9 @@
 # "forgotten[: <reason>]" (lost is cleared, lost_tty, lost_tab and lost_pid stay); nothing is typed and no tab is touched. An entry that is not lost is refused (exit 3).
 #
 # regroup: moves the registered live tabs (--all: every live agent tab whose place is sure) that are not in their
-# place's window: the window where that place holds a strict majority of the sure tabs, else the one with most of its
-# tabs (a tie: the lowest window id); a tab whose target window another place owns goes to a new window. With the
+# place's window: a window that holds only its sure tabs, else the window it owns (a role owns any window with its
+# tabs; else the place with the most sure tabs there, no tie), else the one with most of its tabs (a tie: the lowest
+# window id); a tab whose target window another place owns goes to a new window. With the
 # machine's layout file every home plans the same moves. Moving needs the iTerm2 Python API (term.iterm_python);
 # without it nothing is moved and it exits 3. --dry-run prints the plan only.
 
@@ -516,15 +517,18 @@ cmd_regroup() {
     | map(. + {sure: (if .sure != null then .sure else ((.registered and (.registry_stale | not)) or .tag != null or .group_from == "cwd" or .group_from == "explicit" or .group_from == "classify" or .folder_group != null) end)})
     | [.[] | select((.place // .group // .folder_group) != null and .kind != "shell"
         and ((.registered and (.registry_stale | not)) or ($all == 1 and .sure))) | . + {k: (.place // .group // .folder_group)}] as $t
-    # the owner of a window: a role (the orchestrators) when its tabs are there, else the place with a strict majority
-    # of its sure tabs (a tie: none). A place keeps the window
+    # the owner of a window: a role (the orchestrators) when its tabs are there, else the place with the most of its sure
+    # tabs (a tie: none). A place goes to a window that holds only its tabs, else the window it owns
     # it owns; else the window with most of its tabs, a tie to the lowest window id (every home picks the same)
     | ([.[] | select(.kind != "shell" and .sure and (.place // .group // .folder_group) != null) | . + {k: (.place // .group // .folder_group)}]
         | group_by(.window) | map({key: (.[0].window | tostring), value: (group_by(.k) | map({k: .[0].k, n: length}) | sort_by(-.n)
           | (map(select(.k as $k | ($roles | split(",")) | index($k)))) as $role
           | if ($role | length) == 1 then $role[0].k elif length > 1 and .[0].n == .[1].n then null else .[0].k end)}) | from_entries) as $owner
-    | ($t | group_by(.k) | map({key: .[0].k, value: (group_by(.window) | map({w: .[0].window, n: length, own: ($owner[.[0].window | tostring] == .[0].k)})
-        | sort_by((if .own then 0 else 1 end), -.n, ((.w | tostring | tonumber?) // 1e18), (.w | tostring)) | .[0].w)}) | from_entries) as $win
+    | ([.[] | select(.kind != "shell" and .sure and (.place // .group // .folder_group) != null) | {w: (.window | tostring), k: (.place // .group // .folder_group)}]
+        | group_by(.w) | map({key: .[0].w, value: ([.[].k] | unique | length)}) | from_entries) as $kinds
+    | ($t | group_by(.k) | map({key: .[0].k, value: (group_by(.window) | map({w: .[0].window, n: length,
+          sole: ($kinds[.[0].window | tostring] == 1), own: ($owner[.[0].window | tostring] == .[0].k)})
+        | sort_by((if .sole then 0 elif .own then 1 else 2 end), -.n, ((.w | tostring | tonumber?) // 1e18), (.w | tostring)) | .[0].w)}) | from_entries) as $win
     | [$t[] | select(.window != $win[.k]) | .tty] as $leaving
     | [.[] | select(.kind != "shell" and .sure and (.place // .group // .folder_group) != null) | select(.tty as $y | $leaving | index($y) | not)
         | {window, k: (.place // .group // .folder_group)}] as $all

@@ -1,6 +1,6 @@
 bump: minor
 ### Added
-- One layout for every home on a machine: the file `~/.config/open-home/term.conf` holds the groups, window titles, role windows and layouts; when it exists, every home places tabs by it, so all homes agree (HOME-560).
+- One layout for every home on a machine: the file `~/.config/open-home/term.conf` holds the groups, window titles, role windows and layouts (nothing else); when it exists, every home places tabs by it, so all homes agree (HOME-560).
 ### Fixed
 - A tab opened in a folder no group names goes to its home's group, never into the window in front (HOME-561).
 - Old place tags of other homes no longer pull tabs into the wrong window: one trust order for a tab's place, the same in every home (HOME-562).

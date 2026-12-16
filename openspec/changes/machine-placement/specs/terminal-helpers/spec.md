@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: HOME-560 One layout for every home on a machine
-`term.sh` SHALL read the placement keys (`term.groups`, `term.group.*`, `term.layout`, `term.role.<r>.window`, `term.role.<r>.layout`, `term.role.<r>.first`) only from the machine's layout file (`$TERM_SH_MACHINE_CONF`, else `${XDG_CONFIG_HOME:-$HOME/.config}/open-home/term.conf`) when that file exists, and every other `term.*` key from `.local/config` first, then from that file. Without the file it SHALL read `.local/config` only.
+`term.sh` SHALL read the placement keys (`term.groups`, `term.group.*`, `term.layout`, `term.role.<r>.window`, `term.role.<r>.layout`, `term.role.<r>.first`) only from the machine's layout file (`$TERM_SH_MACHINE_CONF`, else `${XDG_CONFIG_HOME:-$HOME/.config}/open-home/term.conf`) when that file exists, and every other key from `.local/config` as before. Without the file it SHALL read `.local/config` only.
 
 #### Scenario: A home's own groups under a machine file
 - **WHEN** the machine file names the group brands for a folder and the home's `.local/config` names a group "mine" for it
@@ -22,7 +22,7 @@ Every home SHALL place a live tab by the same order: its own registry entry; els
 - **THEN** a new home worker joins that worker's window
 
 ### Requirement: HOME-563 Every home plans the same moves
-A window that holds a sure tab of a role's window (the orchestrators') SHALL belong to that role: no group's tab SHALL open in it or stay in it. `regroup` SHALL send each place's tabs to the window where that place holds a strict majority of the sure tabs, else to the window with most of its tabs, a tie to the lowest window id; a tab of a place that does not own its target window SHALL go to a new window. Run from any home with the same machine file, `regroup --all --dry-run` SHALL print the same moves.
+A window that holds a sure tab of a role's window (the orchestrators') SHALL belong to that role: no group's tab SHALL open in it or stay in it. Otherwise a window SHALL belong to the place with the most of its sure tabs (no owner on a tie). `regroup` SHALL send each place's tabs to a window that holds only that place's sure tabs, else to the window that place owns, else to the window with most of its tabs, a tie to the lowest window id; a tab of a place that does not own its target window SHALL go to a new window. Run from any home with the same machine file, `regroup --all --dry-run` SHALL print the same moves.
 
 #### Scenario: Three homes, one stray tab
 - **WHEN** a family worker sits in the general window among two home workers

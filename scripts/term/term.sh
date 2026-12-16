@@ -1344,17 +1344,17 @@ exit_session() { # exit_session <exit word> <seconds> [stop 0|1]: type it, verif
 
 # The machine's layout file: one answer for every home on this machine (which window each kind of tab goes to).
 # When it exists, the placement keys (placement_key) come from it only; a home's own copies are ignored, so every home
-# places every tab the same way. Other keys: .local/config first, then this file. No file: .local/config only.
+# places every tab the same way. It holds nothing else: every other key stays in each home's .local/config.
 MACHINE_CONF=${TERM_SH_MACHINE_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/open-home/term.conf}
 machine_on() { [ -f "$MACHINE_CONF" ]; }
 placement_key() { case "$1" in term.groups|term.group.*|term.layout|term.role.*.window|term.role.*.layout|term.role.*.first) return 0 ;; esac; return 1; }
 
-local_cfg() { # local_cfg <key> [default]: from .local/config (rule 14), or the machine's layout file (MACHINE_CONF)
+local_cfg() { # local_cfg <key> [default]: from .local/config (rule 14); a placement key from the machine's layout file
   local v
   if machine_on && placement_key "$1"; then
     v=$(cfg_read_file "$MACHINE_CONF" "$1") || v=${2:-}
   else
-    v=$(cfg_read_file "$LOCAL_DIR/config" "$1") || { machine_on && v=$(cfg_read_file "$MACHINE_CONF" "$1"); } || v=${2:-}
+    v=$(cfg_read_file "$LOCAL_DIR/config" "$1") || v=${2:-}
   fi
   printf '%s\n' "$v"
 }

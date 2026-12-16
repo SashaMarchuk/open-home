@@ -181,7 +181,7 @@ cmd_adopt() {
       --issue) [ $# -ge 2 ] && [ -n "$2" ] || die 2 "--issue needs a number"; issue=$2; shift 2 ;;
       --repo) [ $# -ge 2 ] && [ -n "$2" ] || die 2 "--repo needs OWNER/REPO"; repo=$2; shift 2 ;;
       --group) [ $# -ge 2 ] && [ -n "$2" ] || die 2 "--group needs a group name"; group=$2; shift 2 ;;
-      /dev/tty*|tty*) t=${1#/dev/}; case "$t" in *[!A-Za-z0-9]*) die 2 "not a tty: '$1'" ;; esac; ttys="$ttys $t"; shift ;;
+      /dev/tty*|tty*|/dev/pts/*|pts/*) t=${1#/dev/}; tty_ok "$t" || die 2 "not a tty: '$1'"; ttys="$ttys $t"; shift ;;
       *) die 2 "usage: adopt <tty>... [--issue N] [--repo OWNER/REPO] [--group G] | adopt --all [--group G] (a tab is named by its tty)" ;;
     esac
   done

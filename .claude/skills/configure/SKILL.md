@@ -18,8 +18,9 @@ One code path: `scripts/configure --answers <file> [--labels]`; interactive mode
 ## Session checks
 One command each, never joined, awaited in turn:
 1. `echo "${CLAUDE_CODE_REMOTE:-}"`. Prints anything, or the person works only in a browser: cloud or web session; `terminal_helpers=off`, stop, never mention terminals, tabs or this machine.
-2. `uname -s`. Not `Darwin`: `terminal_helpers=off`, stop, never mention iTerm2 or Cmd+Space.
-3. `echo "${TERM_PROGRAM:-}"`: `iTerm.app` gives `on`, else `off`; a terminal app the person names wins (not iTerm2: `off`). Never from an installed application; never ask.
+2. `uname -s`. Not `Darwin`: go to step 4; never mention iTerm2 or Cmd+Space.
+3. `echo "${TERM_PROGRAM:-}"`: `iTerm.app` gives `on`, stop; else go to step 4. A terminal app the person names wins. Never from an installed application; never ask.
+4. `command -v tmux`. Found: `terminal_helpers=on` and `term.backend=tmux` in the answers (tmux works in any terminal, on Linux, and on Windows through WSL; sessions open in tmux sessions named after their window: `tmux attach -t General`). Not found: `terminal_helpers=off`.
 
 Asked about Codex: "Yes: nothing has to be added to the home. Open the same repository with Codex (the app or command line, which must be installed where you use it) and it reads the same rules file and skills." On a computer where `command -v codex` finds nothing, add "Codex is not installed on this computer yet"; in a cloud session never imply it is present.
 

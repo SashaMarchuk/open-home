@@ -86,7 +86,8 @@ case "$EV" in
     done
     [ -n "$apid" ] || { log "no session process found above the hook: kept"; exit 0; }
     tty=$(ps -o tty= -p "$apid" 2>/dev/null | tr -d ' ')
-    case "$tty" in ''|*[!A-Za-z0-9]*)
+    case "$tty" in tty[A-Za-z0-9]*|pts/[0-9]*) case "$tty" in *[!A-Za-z0-9/]*) tty="" ;; esac ;; *) tty="" ;; esac
+    case "$tty" in '')
       # Codex runs its hooks in a background app-server with no tab: the closer finds the one Codex tab in
       # this folder whose screen shows the last line of this turn's reply
       [ "$(ps -o command= -p "$apid" 2>/dev/null | awk '{ n = split($1, p, "/"); print p[n]; exit }')" = codex ] ||

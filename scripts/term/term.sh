@@ -1679,8 +1679,8 @@ tmux_again() { # tmux_again <session id> -> "tmux:<free name>" when the session 
   printf 'tmux:%s\n' "$(be_tmux_name "$(tmux_base "$(reg_read -r --arg s "$1" '[.[] | select(.session_id == $s)] | last | .issue // empty')")")"
 }
 
-term_backend() { # -> iterm2 | tmux | none: where new tabs open. term.backend (.local/config, then the machine's layout
-  # file) picks it; unset: iTerm2 on macOS when it is installed, else tmux when it is installed, else none.
+term_backend() { # -> iterm2 | tmux | none: where new tabs open. term.backend in .local/config
+  # picks it; unset: iTerm2 on macOS when it is installed, else tmux when it is installed, else none.
   # Other terminals (Terminal.app, kitty, WezTerm, Windows Terminal, GNOME Terminal, Konsole, ...) are not driven:
   # tmux runs inside any of them, on macOS, Linux and Windows (WSL).
   local b

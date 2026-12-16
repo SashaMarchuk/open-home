@@ -945,6 +945,7 @@ for f in "$SRC"/scripts/tests/*.test.sh; do
   [ -f "$f" ] || continue
   g=$(basename "$f" .test.sh); sel "$g" || continue
   if bash "$f" > "$T/sub.out" 2>&1; then ok; else bad "$g tests"; sed -n '1,20p' "$T/sub.out" | sed 's/^/    /'; fi
+  grep -E '^[A-Za-z0-9_-]+: (skipped|[0-9]+ passed)' "$T/sub.out" | sed 's/^/  /' || true   # a skip shows, never passes silently
 done
 
 echo "tests: $PASS passed, $FAILN failed"

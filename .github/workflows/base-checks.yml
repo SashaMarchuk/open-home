@@ -44,6 +44,8 @@ jobs:
           exit $fail
       - name: Repo checks
         run: scripts/checks/run
+      - name: tmux, so the real-terminal test (tmux-real) runs on Linux
+        run: sudo apt-get install -y -qq tmux >/dev/null && tmux -V
       - name: Tests
         run: scripts/tests/run.sh
       - name: Release notes and the assembler

@@ -1,0 +1,52 @@
+#!/bin/bash
+# A real tmux run of scripts/term/term.sh with term.backend=tmux: no fake backend. CI runs it on Linux, where it
+# also covers pts/N ttys and the /proc readers. It uses a tmux server of its own (TMUX_TMPDIR), never the user's, and a
+# stand-in "claude" that only waits; it kills that server at the end. Skipped (exit 0, says why) without tmux, or where
+# a script's process is named after its interpreter (macOS), since term.sh finds the session by the name "claude".
+set -u
+ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
+TERM_SH="$ROOT/scripts/term/term.sh"
+command -v tmux >/dev/null 2>&1 || { echo "tmux-real: skipped (no tmux)"; exit 0; }
+mkdir -p "$ROOT/.local"
+T=$(mktemp -d "$ROOT/.local/tmux-real-test.XXXXXX") || exit 1
+export TMUX_TMPDIR="$T/sock"; mkdir -p "$TMUX_TMPDIR"; unset TMUX
+trap 'tmux kill-server 2>/dev/null; rm -rf "$T"' EXIT
+
+# the stand-in: it stays alive under its own name (no exec), as a Claude Code session does
+mkdir -p "$T/bin"
+printf '#!/bin/sh\nwhile :; do sleep 60; done\n' > "$T/bin/claude"; chmod +x "$T/bin/claude"
+"$T/bin/claude" & probe=$!
+name=$(ps -o comm= -p "$probe" 2>/dev/null); kill "$probe" 2>/dev/null; wait "$probe" 2>/dev/null
+case "${name##*/}" in claude) ;; *) echo "tmux-real: skipped (this system names a script's process '${name##*/}', not claude)"; exit 0 ;; esac
+
+PASS=0; FAIL=0
+check() { local n=$1; shift; if "$@" >>"$T/check.log" 2>&1; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "FAIL: $n" >&2; fi; }
+
+export HOME_ROOT="$T/home" XDG_CONFIG_HOME="$T/xdg" PATH="$T/bin:$PATH" SHELL=/bin/sh
+export TERM_SH_POLL=0.2 TERM_SH_SETTLE=0 TERM_SH_OPEN_WAIT=20 TERM_SH_NAME_WAIT=0
+unset TERM_SH_BACKEND TERM_SH_MACHINE_CONF CLAUDE_CODE_SESSION_ID CLAUDE_CONFIG_DIR CODEX_THREAD_ID
+W1="$T/work/g1"; W2="$T/work/g2"; mkdir -p "$HOME_ROOT/.local" "$W1" "$W2" "$T/sessions"
+printf '%s\n' repo=test/home labels.needs_owner=needs-test > "$HOME_ROOT/home.config"
+printf '%s\n' terminal_helpers=on term.backend=tmux launch.command=claude term.max_workers=10 term.min_free_pct=0 \
+  term.close_on_read=off "term.sessions_dirs=$T/sessions" term.groups=g1,g2 "term.group.g1.cwd=$W1" "term.group.g2.cwd=$W2" \
+  "term.group.g1.title=Group One" "term.group.g2.title=Group Two" > "$HOME_ROOT/.local/config"
+
+ts() { /bin/bash "$TERM_SH" "$@"; }
+a=$(ts open "$W1" 2>>"$T/open.err"); b=$(ts open "$W1" 2>>"$T/open.err"); c=$(ts open "$W2" 2>>"$T/open.err")
+check "the first opened" [ -n "$a" ]
+check "the second opened" [ -n "$b" ]
+check "the third opened" [ -n "$c" ]
+check "a place is one tmux session: Group-One has two windows" [ "$(tmux list-windows -t '=Group-One' 2>/dev/null | wc -l | tr -d ' ')" = 2 ]
+check "the other place has its own: Group-Two has one window" [ "$(tmux list-windows -t '=Group-Two' 2>/dev/null | wc -l | tr -d ' ')" = 1 ]
+tty_a=$(printf '%s' "$a" | awk '{ print $2 }'); pid_a=$(printf '%s' "$a" | awk '{ print $3 }')
+check "the tty is a terminal name term.sh accepts (ttysN or pts/N)" sh -c "printf '%s\n' '$tty_a' | grep -Eq '^(tty[A-Za-z0-9]+|pts/[0-9]+)\$'"
+check "the found PID is the stand-in on that tty" [ "$(ps -o comm= -p "$pid_a" | sed 's#.*/##')" = claude ]
+check "the registry holds all three, in their tmux sessions" \
+  [ "$(jq -r '[.[] | .window] | sort | join(",")' "$HOME_ROOT/.local/registry.json")" = "tmux:Group-One,tmux:Group-One,tmux:Group-Two" ]
+check "survey lists the tab by its tty" sh -c "/bin/bash '$TERM_SH' survey --json 2>/dev/null | grep -q '\"$tty_a\"'"
+check "state reads the tab" sh -c "/bin/bash '$TERM_SH' state '$tty_a' >/dev/null 2>&1; [ \$? -ne 2 ]"
+check "survey reads the session's folder (lsof, else /proc)" sh -c "/bin/bash '$TERM_SH' survey --json 2>/dev/null | grep -q '$(cd "$W1" && pwd -P)'"
+
+[ "$FAIL" -eq 0 ] || { echo "--- open.err"; cat "$T/open.err"; } >&2
+echo "tmux-real: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

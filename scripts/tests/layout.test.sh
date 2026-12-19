@@ -80,6 +80,16 @@ else
   lay move b nopane v >/dev/null
   check "move: no such pane: exit 4" [ $? = 4 ]
 
+  W2="{\"id\":\"w1\",\"tabs\":[$(one t1 "$(p a)")]},{\"id\":\"w2\",\"tabs\":[$(one t2 "$(p b)"),$(one t3 "$(p c)")]}"
+  app "{\"beside\":\"new\",\"windows\":[$W2]}"
+  check "move beside: prints MOVED" [ "$(lay move b a v)" = "MOVED b" ]
+  check "move beside: a column: right of the pane" [ "$(jq -c '[.call, .session, .destination, .side]' "$ITERM2_FAKE_LOG")" = '["move_session_beside","b","a","right"]' ]
+  lay move c a h >/dev/null
+  check "move beside: a row: under the pane" [ "$(jq -c '[.call, .side]' "$ITERM2_FAKE_LOG")" = '["move_session_beside","below"]' ]
+  app "{\"beside\":\"old\",\"windows\":[$W2]}"
+  lay move c a h >/dev/null
+  check "move beside: an app too old for it: the old call, under the pane" [ "$(jq -c '[.call, .vertical, .before]' "$ITERM2_FAKE_LOG")" = '["move_session",false,true]' ]
+
   app "{\"windows\":[{\"id\":\"w1\",\"tabs\":[$(one t1 "$(p a)"),$(one t2 "$(p b)"),$(one t3 "$(row "$(p c)" "$(p d)")"),$(one t4 "$SHP")]}]}"
   check "order: sorted by key, a tab by its smallest pane" [ "$(lay order a=2 b=1 c=3 d=0)" = "ORDERED w1" ]
   check "order: an unlisted tab stays after the tab before it" [ "$(jq -c .tabs "$ITERM2_FAKE_LOG")" = '["t3","t4","t2","t1"]' ]

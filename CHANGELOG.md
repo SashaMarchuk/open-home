@@ -4,6 +4,11 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.18.0] - 2026-12-19
+
+### Fixed
+- Pane moves use iTerm2's new `async_move_session_beside` call when the iterm2 module (2.33 or later) and iTerm2 support it; the deprecated call stays as the fallback.
+
 ## [1.17.0] - 2026-12-16
 
 ### Added

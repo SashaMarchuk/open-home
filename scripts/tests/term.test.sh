@@ -850,6 +850,32 @@ check "held lock -> refused" [ "$(rc_of ts open "$WORK")" = 3 ]
 check "held lock is not stolen" [ -d "$HOME_ROOT/.local/registry.lock" ]
 check "registry unchanged under a held lock" cmp -s "$REG" "$T/reg.before"
 rm -rf "$HOME_ROOT/.local/registry.lock"
+# home#153: uutils mkdir (Ubuntu 26.04) can exit 0 for a folder another process just made. This mkdir always
+# does that for a lock folder that exists, so a lock that trusts mkdir's exit status alone is taken twice.
+mkdir -p "$T/racy-bin"
+printf '#!/bin/bash\nfor a in "$@"; do last=$a; done\ncase "$1$last" in -*) ;; *.lock) [ -d "$last" ] && exit 0 ;; esac\nexec %s "$@"\n' \
+  "$(command -v mkdir)" > "$T/racy-bin/mkdir"; chmod +x "$T/racy-bin/mkdir"
+reset
+new_tab --issue 1
+cp "$REG" "$T/reg.before"
+sleep 300 & holder=$!
+mkdir "$HOME_ROOT/.local/registry.lock"; echo "$holder" > "$HOME_ROOT/.local/registry.lock/pid"
+check "racy mkdir: held lock -> refused" [ "$(PATH="$T/racy-bin:$PATH" rc_of ts open "$WORK" --issue 2)" = 3 ]
+check "racy mkdir: the holder keeps the lock" [ "$(cat "$HOME_ROOT/.local/registry.lock/pid" 2>/dev/null)" = "$holder" ]
+check "racy mkdir: registry unchanged under a held lock" cmp -s "$REG" "$T/reg.before"
+rm -rf "$HOME_ROOT/.local/registry.lock"
+mkdir -p "$HOME_ROOT/.local/freeze.lock"; echo "$holder" > "$HOME_ROOT/.local/freeze.lock/pid"
+check "racy mkdir: held freeze lock -> refused" [ "$(PATH="$T/racy-bin:$PATH" rc_of ts freeze --all)" = 3 ]
+check "racy mkdir: the freeze holder keeps its lock" [ "$(cat "$HOME_ROOT/.local/freeze.lock/pid" 2>/dev/null)" = "$holder" ]
+rm -rf "$HOME_ROOT/.local/freeze.lock"
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+reset term.max_workers=100
+N=12; i=0; export TERM_SH_LOCK_TIMEOUT=30 TERM_SH_OPEN_WAIT=30
+while [ $i -lt $N ]; do PATH="$T/racy-bin:$PATH" ts open "$WORK" --issue $((i + 1)) >"$T/par.$i" 2>&1 & i=$((i + 1)); done
+wait
+check "racy mkdir: every entry of $N parallel writers lands, with tty and pid" [ "$(jq '[.[] | select(.tty != null and .pid != null)] | length' "$REG")" = $N ]
+check "racy mkdir: no lock left" [ ! -e "$HOME_ROOT/.local/registry.lock" ]
+export TERM_SH_LOCK_TIMEOUT=1
 
 # ---------------------------------------------------------------- survey: live tabs, not the registry
 reset

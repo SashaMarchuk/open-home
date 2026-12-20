@@ -180,7 +180,10 @@ be_open() { # mirrors the real launch: the tab starts with "<shell> -lic '<wrapp
   dec=$(printf '%s\n' "$1" | sed -n 's/.*eval "\$(\(.*\))"; exec .*/\1/p')   # the wrapper's own decode pipeline, run as the tab's shell would
   line=$(/bin/bash -c "$dec") || return 1
   [ -n "$line" ] || return 1
-  while ! mkdir "$TERM_FAKE_DIR/tabs/ttyf$n" 2>/dev/null; do n=$((n + 1)); done
+  # a tab number is taken by creating its claim file (noclobber: O_EXCL); mkdir's exit status is no proof (uutils)
+  mkdir -p "$TERM_FAKE_DIR/claims"
+  while ! ( set -C; : > "$TERM_FAKE_DIR/claims/$n" ) 2>/dev/null || [ -e "$TERM_FAKE_DIR/tabs/ttyf$n" ]; do n=$((n + 1)); done
+  mkdir "$TERM_FAKE_DIR/tabs/ttyf$n"
   tty=ttyf$n; d=$(fake_tab "$tty"); pid=$((60000 + n))
   case "$w" in
     split:*)   # a pane right of or under that pane while its tab has fewer panes than the cells; else a tab beside it

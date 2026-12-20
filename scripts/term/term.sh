@@ -708,15 +708,23 @@ wait_pid_gone() { # wait_pid_gone <pid> <match> <seconds>
 
 # ------------------------------------------------------------------ registry (.local/registry.json)
 
+dir_claim() { # dir_claim <lock folder>: take a lock folder; rc 1 when another process holds it
+  # The lock is ours only when this shell creates the pid file in it: noclobber opens it with O_EXCL. The exit
+  # status of mkdir alone proves nothing: uutils mkdir (Ubuntu 26.04) can exit 0 for two racers making one folder.
+  mkdir "$1" 2>/dev/null || return 1
+  ( set -C; echo $$ > "$1/pid" ) 2>/dev/null
+}
+dir_release() { rm -f "$1/pid"; rmdir "$1" 2>/dev/null; }   # only by the holder
+
 reg_unlock() {
-  if [ "$LOCK_HELD" = 1 ]; then rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null; LOCK_HELD=0; fi
+  if [ "$LOCK_HELD" = 1 ]; then dir_release "$LOCK"; LOCK_HELD=0; fi
 }
 trap 'reg_unlock; freeze_unlock' EXIT
 
 reg_lock() { # never steals: a lock left by a crashed run is reported, not removed
   local end=$((SECONDS + LOCK_TIMEOUT))
   mkdir -p "$LOCAL_DIR"
-  until mkdir "$LOCK" 2>/dev/null; do
+  until dir_claim "$LOCK"; do
     if [ $SECONDS -ge $end ]; then
       note "registry is locked ($LOCK, holder pid $(cat "$LOCK/pid" 2>/dev/null || echo '?')); remove it by hand only if that process is gone"
       return 1
@@ -724,7 +732,6 @@ reg_lock() { # never steals: a lock left by a crashed run is reported, not remov
     sleep 0.05
   done
   LOCK_HELD=1
-  echo $$ > "$LOCK/pid"
 }
 
 reg_write() { # reg_write <jq args...>: apply a jq program to the registry; caller holds the lock
@@ -2033,11 +2040,11 @@ cmd_autoclose() { # autoclose <session id> --tty T --pid P [--read-at S]: the on
   printf '%s' "$repo" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' && case "$issue" in ''|*[!0-9]*) false ;; esac ||
     die 3 "the final record of run $sid cannot be read"
   mkdir -p "$LOCAL_DIR/close"; lockd="$LOCAL_DIR/close/$sid.lock"
-  mkdir "$lockd" 2>/dev/null || die 3 "another closer runs for $sid"
+  dir_claim "$lockd" || die 3 "another closer runs for $sid"
   ac_end() { # ac_end <result>: one log line (the seconds since the read answer), the lock dropped
     jq -cn --arg s "$sid" --arg t "$tty" --arg r "$1" --argjson at "$(date +%s)" --argjson ra "$ra" \
       '{time: $at, session: $s, event: "autoclose", tty: $t, result: $r, seconds: ($at - $ra)}' >> "$LOCAL_DIR/close/log.jsonl" 2>/dev/null
-    rmdir "$lockd" 2>/dev/null; echo "$1"
+    dir_release "$lockd"; echo "$1"
   }
   newer_prompt() { # a prompt after the read answer (a new task, a message, a cron) cancels this closer
     local p

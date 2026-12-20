@@ -27,7 +27,7 @@ other=$'\xd0\x9f\xd1\x80\xd0\xb8\xd0\xb2\xd1\x96\xd1\x82'   # a word in Cyrillic
   printf 'Olga said yes\n'
 } > "$R/a.md"
 git -C "$R" add a.md
-git -C "$R" -c user.email=t@example.com -c user.name=t commit -qm init
+git -C "$R" -c user.email=noreply@example.com -c user.name=t commit -qm init
 
 out=$(HYGIENE_NAMES=Olga "$SCAN" "$R" --all)
 has "$out" "[non-latin] a.md:2:" "another script is flagged"
@@ -51,7 +51,7 @@ hasnt "$out" "b.md:2:" "staged mode: clean line"
 # An ASCII-only repo: the non-Latin pass finds nothing and the other signals still run.
 A="$T/ascii"; mkdir -p "$A"; git -C "$A" init -q
 printf 'Quote: yes\nThe owner said yes\nSession 1a2b3c4d resumed\n' > "$A/x.md"
-git -C "$A" add x.md; git -C "$A" -c user.email=t@example.com -c user.name=t commit -qm init
+git -C "$A" add x.md; git -C "$A" -c user.email=noreply@example.com -c user.name=t commit -qm init
 out=$("$SCAN" "$A" --all); rc=$?
 [ "$rc" = 0 ] && ok || bad "ASCII-only repo: exit $rc"
 has "$out" "[quote-line] x.md:1:" "ASCII-only repo: quote line still flagged"

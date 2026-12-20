@@ -1,14 +1,14 @@
 ## ADDED Requirements
 
 ### Requirement: HOME-530 The owner's read answer marks a finished session
-The close-signal hook SHALL mark a session only when the owner's answer is exactly the read word (`term.read_word`, by default «Прочитав» for `lang.owner=uk`, else "Read it") as the only answer with no note, or a prompt that is exactly that word, and the session's run has a final record (`.local/finished/<run>`) written at or after its last prompt; any other prompt SHALL drop the mark. At the next Stop the mark SHALL be used up, and a closer SHALL start only when the turn has no background task and no cron. The hook SHALL never block a session and SHALL take the session id from its input only.
+The close-signal hook SHALL mark a session only when the owner's answer is exactly the read word (`term.read_word`, by default "Read it" in any `lang.owner`; a home or one person sets another word) as the only answer with no note, or a prompt that is exactly that word, and the session's run has a final record (`.local/finished/<run>`) written at or after its last prompt; any other prompt SHALL drop the mark. At the next Stop the mark SHALL be used up, and a closer SHALL start only when the turn has no background task and no cron. The hook SHALL never block a session and SHALL take the session id from its input only.
 
 #### Scenario: A read answer in the middle of a task
-- **WHEN** the owner picks «Прочитав» before the run's final record exists
+- **WHEN** the owner picks the read word before the run's final record exists
 - **THEN** no mark is written and no closer starts
 
 #### Scenario: A new prompt after the read answer
-- **WHEN** the owner types another task after «Прочитав»
+- **WHEN** the owner types another task after the read word
 - **THEN** the mark is dropped and the tab stays
 
 ### Requirement: HOME-531 finish records the time of the final record

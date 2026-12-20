@@ -24,11 +24,10 @@ D=$HOME_ROOT/.local/close
 mkdir -p "$D" 2>/dev/null || exit 0
 NOW=$(date +%s)
 
-read_word() { # the configured word, else by the owner's language
+read_word() { # term.read_word (a home sets it in home.config, a person in .local/config), else "Read it"
   local w
   w=$(cfg term.read_word)
-  if [ -z "$w" ]; then case "$(cfg lang.owner en)" in uk) w="Прочитав" ;; *) w="Read it" ;; esac; fi
-  printf '%s' "$w"
+  printf '%s' "${w:-Read it}"
 }
 trim() { printf '%s' "$1" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'; }
 log() { jq -cn --arg s "$SID" --arg e "$EV" --arg r "$1" --argjson t "$NOW" '{time: $t, session: $s, event: $e, result: $r}' >> "$D/log.jsonl" 2>/dev/null; }

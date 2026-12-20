@@ -1,5 +1,5 @@
 ## Why
-Two owner requests from 27.11, sent by the S&F home's orchestrator.
+Two owner requests from 27.11, sent by the orchestrator of another home.
 
 1. A "✦ Heads up · …" notice that a plugin shows above a session's input box (the line with "1: Learn more   2: Knew this already   0: Dismiss") is not a blocker and not a question. The owner may prompt while it shows; it may stay there for good; its hints may be useful. `term.sh send` refused twice on 27.11 ("the notice on ttysNNN did not go away after one dismiss; nothing sent") and `term.sh state` printed `headsup` instead of the state under it.
 2. The owner wants every session of every home named and placed by one rule: all orchestrators in one window, other tabs grouped by type in their own windows, orchestrator titles that follow the rule, and the tab's name written next to every session id or tty a session names to him, so he can open it at once. He does not need a feature that explains which id is which.
@@ -12,7 +12,7 @@ Facts used (checked on a real machine, Claude Code 2.1):
 ## What Changes
 - New HOME-489: a heads-up notice is never dismissed and never blocks. `state` reports the state under it (the word `headsup` is gone); `send`, `park`, `close` and `freeze` type into the empty box with it shown; `finished` judges the box under it (`unsure:notice` is gone). A text that starts with a digit gets one leading space while a notice shows, so the notice never takes that key. The base `CLAUDE.md` (rule 10) and the orchestrate skill say that orchestrators never ask the owner to dismiss it.
 - New HOME-490: `survey --json` gives each tab its `title`, the tab title the owner sees, without the status glyph and the trailing " (claude)". It is for display only and never a target. A new base rule (19) and the orchestrate and status skills say: next to each session id or tty named to the owner, write the tab's title.
-- New HOME-491: `regroup --dry-run` also plans a registered tab out of a window it shares with live sessions of another group or place that stay there (tabs this home did not open count by their folder's group); it moves such a tab to a new window (`-> new`). Before, a lone orchestrator inside a window of S&F tabs counted as in place.
+- New HOME-491: `regroup --dry-run` also plans a registered tab out of a window it shares with live sessions of another group or place that stay there (tabs this home did not open count by their folder's group); it moves such a tab to a new window (`-> new`). Before, a lone orchestrator inside a window of another group's tabs counted as in place.
 - The orchestrate skill says how an orchestrator gets its name (`term.sh open <home> --role orchestrator`) and that the owner's group list by type lives in `.local/config`. The group list itself is the owner's and stays out of the base.
 
 ## Impact

@@ -924,7 +924,7 @@ fi
 # ---------------------------------------------------------------- recommendations
 if sel recommendations; then
   ids=$(sed -n 's/^- `\([a-z0-9-]*\)`: .*/\1/p' "$SRC/recommendations.md")
-  [ "$(printf '%s\n' "$ids" | grep -c .)" = 12 ] && ok || bad "recommendations: recommendations.md lists 12 ids"
+  [ "$(printf '%s\n' "$ids" | grep -c .)" = 13 ] && ok || bad "recommendations: recommendations.md lists 13 ids"
   ( cd "$SRC" && grep -rhoE '\[rec: [a-z0-9-]+\]' CLAUDE.md .claude/skills ) | sed 's/^\[rec: //; s/\]$//' | sort -u > "$T/used"
   missing=$(printf '%s\n' "$ids" | sort -u | comm -13 - "$T/used")
   [ -z "$missing" ] && ok || bad "recommendations: marked ids not in recommendations.md: $missing"

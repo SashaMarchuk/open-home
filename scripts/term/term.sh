@@ -204,6 +204,8 @@ NBSP=$'\xc2\xa0'
 LOCK_HELD=0
 
 die() { local c=$1; shift; echo "term.sh: $*" >&2; exit "$c"; }
+# optval $# "$1": a two-word option needs its value. Without it `shift 2` fails, shifts nothing, and the option loop spins forever.
+optval() { [ "$1" -ge 2 ] || die 2 "$2 needs a value"; }
 note() { echo "term.sh: $*" >&2; }
 
 # ------------------------------------------------------------------ real backend
@@ -1514,12 +1516,12 @@ cmd_open() {
   dir=$1; shift
   while [ $# -gt 0 ]; do
     case "$1" in
-      --issue) issue=${2:-}; shift 2 ;;
-      --role) role=${2:-}; shift 2 ;;
-      --group) group=${2:-}; [ -n "$group" ] || die 2 "--group needs a group name"; shift 2 ;;
-      --name) name=${2:-}; [ -n "$name" ] || die 2 "--name needs a text"; shift 2 ;;
-      --brief) brief=${2:-}; shift 2 ;;
-      --brief-file) brief_file=${2:-}; shift 2 ;;
+      --issue) optval $# "$1"; issue=${2:-}; shift 2 ;;
+      --role) optval $# "$1"; role=${2:-}; shift 2 ;;
+      --group) optval $# "$1"; group=${2:-}; [ -n "$group" ] || die 2 "--group needs a group name"; shift 2 ;;
+      --name) optval $# "$1"; name=${2:-}; [ -n "$name" ] || die 2 "--name needs a text"; shift 2 ;;
+      --brief) optval $# "$1"; brief=${2:-}; shift 2 ;;
+      --brief-file) optval $# "$1"; brief_file=${2:-}; shift 2 ;;
       --tmux) tmux=1; shift ;;
       *) die 2 "open: unknown option '$1'" ;;
     esac
@@ -1678,8 +1680,8 @@ cmd_send() {
   text=$1; shift
   while [ $# -gt 0 ]; do
     case "$1" in
-      --after) after=${2:-}; after_set=1; shift 2 ;;
-      --timeout) timeout=${2:-}; whole_number "$timeout" --timeout; shift 2 ;;
+      --after) optval $# "$1"; after=${2:-}; after_set=1; shift 2 ;;
+      --timeout) optval $# "$1"; timeout=${2:-}; whole_number "$timeout" --timeout; shift 2 ;;
       *) die 2 "send: unknown option '$1'" ;;
     esac
   done
@@ -1815,10 +1817,10 @@ cmd_close() {
   target=$1; shift
   while [ $# -gt 0 ]; do
     case "$1" in
-      --issue) issue=${2:-}; shift 2 ;;
+      --issue) optval $# "$1"; issue=${2:-}; shift 2 ;;
       --adopt) adopt=1; shift ;;
-      --repo) repo=${2:-}; shift 2 ;;
-      --timeout) timeout=${2:-}; whole_number "$timeout" --timeout; shift 2 ;;
+      --repo) optval $# "$1"; repo=${2:-}; shift 2 ;;
+      --timeout) optval $# "$1"; timeout=${2:-}; whole_number "$timeout" --timeout; shift 2 ;;
       --stop-tasks) stop=1; shift ;;
       *) die 2 "close: unknown option '$1'" ;;
     esac
@@ -1879,9 +1881,9 @@ cmd_park() {
   target=$1; shift
   while [ $# -gt 0 ]; do
     case "$1" in
-      --issue) issue=${2:-}; shift 2 ;;
+      --issue) optval $# "$1"; issue=${2:-}; shift 2 ;;
       --adopt) adopt=1; shift ;;
-      --timeout) timeout=${2:-}; whole_number "$timeout" --timeout; shift 2 ;;
+      --timeout) optval $# "$1"; timeout=${2:-}; whole_number "$timeout" --timeout; shift 2 ;;
       *) die 2 "park: unknown option '$1'" ;;
     esac
   done
@@ -2006,11 +2008,11 @@ cmd_autoclose() { # autoclose <session id> --tty T --pid P [--read-at S]: the on
   sid=$1; shift
   while [ $# -gt 0 ]; do
     case "$1" in
-      --tty) tty=${2:-}; shift 2 ;;
-      --pid) pid=${2:-}; shift 2 ;;
-      --read-at) ra=${2:-}; shift 2 ;;
-      --codex-cwd) ccwd=${2:-}; shift 2 ;;
-      --codex-last) clast=${2:-}; shift 2 ;;
+      --tty) optval $# "$1"; tty=${2:-}; shift 2 ;;
+      --pid) optval $# "$1"; pid=${2:-}; shift 2 ;;
+      --read-at) optval $# "$1"; ra=${2:-}; shift 2 ;;
+      --codex-cwd) optval $# "$1"; ccwd=${2:-}; shift 2 ;;
+      --codex-last) optval $# "$1"; clast=${2:-}; shift 2 ;;
       *) die 2 "autoclose: unknown option '$1'" ;;
     esac
   done
@@ -2160,7 +2162,7 @@ cmd_resume() {
     case "$1" in
       --message) [ $# -ge 2 ] && [ -n "$2" ] || die 2 "resume: --message needs a text"; msg=$2; nopt=$((nopt + 1)); shift 2 ;;
       --silent) silent=1; nopt=$((nopt + 1)); shift ;;
-      --timeout) shift 2 ;;   # resume does not wait
+      --timeout) optval $# "$1"; shift 2 ;;   # resume does not wait
       *) die 2 "resume: unknown option '$1'" ;;
     esac
   done

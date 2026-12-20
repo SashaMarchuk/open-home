@@ -31,6 +31,8 @@ HERE=$(cd "$(dirname "$0")" && pwd -P)
 . "$HERE/lib/config"
 
 die() { local c=$1; shift; echo "home-log: $*" >&2; exit "$c"; }
+# optval $# "$1": a two-word option needs its value (a bare one at the end of the line).
+optval() { [ "$1" -ge 2 ] || die 2 "$2 needs a value"; }
 [ $# -ge 1 ] || die 2 "usage: home-log new|start|checkpoint|finish <n> ... (see the header of this script)"
 VERB=$1; shift
 
@@ -48,28 +50,28 @@ REPO=$HOME_REPO; RUN_ARG=""; TEXT=""; TEXT_SET=0; RESUME=""; TITLE=""; BODY=""; 
 LABELS=(); UNIT=""; DUE=""; READY=0; STATUS_NEW=""; START=0; HANDED=""; PARK=0; BLOCKED=""; DELEGATED=""; QUESTION=""; CLEARQ=0; REVIEW=0; RELEASE=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --repo) REPO=$2; shift 2 ;;
-    --run-id) RUN_ARG=$2; shift 2 ;;
-    --text) TEXT=$2; TEXT_SET=1; shift 2 ;;
-    --text-file) TEXT=$(cat "$2") || die 2 "cannot read $2"; TEXT_SET=1; shift 2 ;;
-    --resume) RESUME=$2; shift 2 ;;
-    --title) TITLE=$2; shift 2 ;;
-    --body) BODY=$2; BODY_SET=1; shift 2 ;;
-    --body-file) BODY=$(cat "$2") || die 2 "cannot read $2"; BODY_SET=1; shift 2 ;;
-    --label) LABELS+=("$2"); shift 2 ;;
-    --unit) UNIT=$2; shift 2 ;;
-    --due) DUE=$2; shift 2 ;;
+    --repo) optval $# "$1"; REPO=$2; shift 2 ;;
+    --run-id) optval $# "$1"; RUN_ARG=$2; shift 2 ;;
+    --text) optval $# "$1"; TEXT=$2; TEXT_SET=1; shift 2 ;;
+    --text-file) optval $# "$1"; TEXT=$(cat "$2") || die 2 "cannot read $2"; TEXT_SET=1; shift 2 ;;
+    --resume) optval $# "$1"; RESUME=$2; shift 2 ;;
+    --title) optval $# "$1"; TITLE=$2; shift 2 ;;
+    --body) optval $# "$1"; BODY=$2; BODY_SET=1; shift 2 ;;
+    --body-file) optval $# "$1"; BODY=$(cat "$2") || die 2 "cannot read $2"; BODY_SET=1; shift 2 ;;
+    --label) optval $# "$1"; LABELS+=("$2"); shift 2 ;;
+    --unit) optval $# "$1"; UNIT=$2; shift 2 ;;
+    --due) optval $# "$1"; DUE=$2; shift 2 ;;
     --ready) READY=1; shift ;;
-    --status) STATUS_NEW=$2; shift 2 ;;
+    --status) optval $# "$1"; STATUS_NEW=$2; shift 2 ;;
     --start) START=1; shift ;;
-    --handed) HANDED=$2; shift 2 ;;
+    --handed) optval $# "$1"; HANDED=$2; shift 2 ;;
     --park) PARK=1; shift ;;
-    --blocked) BLOCKED=$2; shift 2 ;;
-    --delegated) DELEGATED=$2; shift 2 ;;
-    --question) QUESTION=$2; shift 2 ;;
+    --blocked) optval $# "$1"; BLOCKED=$2; shift 2 ;;
+    --delegated) optval $# "$1"; DELEGATED=$2; shift 2 ;;
+    --question) optval $# "$1"; QUESTION=$2; shift 2 ;;
     --clear-question) CLEARQ=1; shift ;;
     --review) REVIEW=1; shift ;;
-    --release) RELEASE=$2; shift 2 ;;
+    --release) optval $# "$1"; RELEASE=$2; shift 2 ;;
     *) die 2 "unknown option '$1'" ;;
   esac
 done

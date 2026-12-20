@@ -293,7 +293,7 @@ check "orchestrator --claim: role, adopted, the role's name" [ "$(field "$S1" '"
 check "orchestrator --claim: typed nothing" nokeys ttyo1 ttyo2
 check "orchestrator --claim again -> exit 0, one entry" sh -c '[ "$('"$TERM_SH"' orchestrator --claim >/dev/null 2>&1; echo $?)" = 0 ] && [ "$(jq length "$1")" = 1 ]' _ "$REG"
 check "orchestrator: found from another tab" sh -c 'rm -f "$1/self-pid"; [ "$(bash "$2" orchestrator | cut -d" " -f1)" = ttyo1 ]' _ "$TERM_FAKE_DIR" "$TERM_SH"
-entry "$S2" ttyo2 hand-ttyo2 802 "$H"; printf 802 > "$TERM_FAKE_DIR/self-pid"
+entry "$S2" ttyo2 hand-ttyo2 802 "$H" '{"match": "claude --model opus"}'; printf 802 > "$TERM_FAKE_DIR/self-pid"
 check "orchestrator --claim from a worker's tab -> exit 3" [ "$(rc_of ts orchestrator --claim)" = 3 ]
 check "orchestrator --claim: the worker keeps its role" [ "$(field "$S2" .role)" = worker ]
 reset; live ttyo3 803 "$W1" "$S3"; printf 803 > "$TERM_FAKE_DIR/self-pid"
@@ -304,6 +304,14 @@ reset; live ttyo1 801 "$H" "$S1"; entry "$S1" "" "" 0 "$H" '{"role": "owner", "t
 printf 801 > "$TERM_FAKE_DIR/self-pid"
 check "orchestrator --claim takes over a lost entry" [ "$(rc_of ts orchestrator --claim)" = 0 ]
 check "orchestrator --claim: one entry, role orchestrator, not lost" [ "$(jq -c '[length, .[0].role, .[0].lost, .[0].tty]' "$REG")" = '[1,"orchestrator",null,"ttyo1"]' ]
+# after a reboot: its entry is still open on a dead tab, tty and PID; --claim reconciles first, then follows the session
+reset; live ttyo1 801 "$H" "$S1"; live ttyo2 802 "$H" "$S2"; entry "$S1" ttyx9 tab-old-9 909 "$H" '{"role": "orchestrator"}'
+printf 801 > "$TERM_FAKE_DIR/self-pid"
+check "orchestrator --claim after a reboot -> exit 0" [ "$(rc_of ts orchestrator --claim)" = 0 ]
+check "orchestrator --claim after a reboot: prints this session" [ "$(cut -d' ' -f1-3 "$T/out")" = "ttyo1 801 $S1" ]
+check "orchestrator --claim after a reboot: the entry follows the live tab" [ "$(jq -c '[length, .[0].role, .[0].lost, .[0].tty, .[0].pid]' "$REG")" = '[1,"orchestrator",null,"ttyo1",801]' ]
+check "orchestrator --claim after a reboot: the lost mark goes to stderr" sh -c 'grep -q "^LOST $1 ttyx9" "$2" && ! grep -q "^LOST" "$3"' _ "$S1" "$T/err" "$T/out"
+check "orchestrator --claim after a reboot: typed nothing" nokeys ttyo1 ttyo2
 rm -f "$TERM_FAKE_DIR/self-pid"
 
 # ---------------------------------------------------------------- reopen

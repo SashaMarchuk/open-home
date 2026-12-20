@@ -221,7 +221,7 @@ orch_survey() { # survey_json over a process list read and checked here: a faile
 }
 
 cmd_orchestrator() { # orchestrator [--claim]: this home's live orchestrator; read only without --claim
-  local claim=0 tabs rows here me n sids hits rest
+  local claim=0 tabs rows here me n sids hits rest lsids
   case "$*" in
     "") ;;
     --claim) claim=1 ;;
@@ -232,6 +232,10 @@ cmd_orchestrator() { # orchestrator [--claim]: this home's live orchestrator; re
   tabs=$(be_tabs) || die 3 "the terminal's tabs cannot be read; cannot say whether an orchestrator runs"
   [ -n "$(printf '%s' "$tabs" | tr -d '[:space:]')" ] || die 3 "no live tab could be read; cannot say whether an orchestrator runs"
   here=$(cd "$HOME_ROOT" && pwd -P) || die 3 "cannot read the home folder"
+  if [ "$claim" = 1 ]; then   # as adopt does: an entry left open on a dead tab (after a reboot) is marked lost first
+    lsids=$(reconcile_pass 0) || exit $?
+    [ -z "$lsids" ] || printf '%s\n' "$lsids" >&2   # stdout keeps only the orchestrator lines
+  fi
   rows=$(orch_survey) || exit $?
   if [ "$claim" = 1 ]; then   # record the calling session as this home's orchestrator, typing nothing
     me=$(printf '%s\n' "$rows" | jq -c 'select(.caller)')

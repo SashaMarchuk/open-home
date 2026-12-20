@@ -777,8 +777,11 @@ is_busy() { screen_tail "$1" 12 | grep -qi 'esc to interrupt'; }
 # Background work: "2 shells", "3 background tasks" in the status line, "Waiting for 1 background agent to finish"
 # above the box. The status line's "← N agents" alone is no work (it counts the main session and the agent list,
 # finished agents too), so it is never matched. 15 lines: an open agent list pushes the status line up.
-bg_count() { screen_tail "$1" 15 | grep -oE '[0-9]+ (shells?|background (tasks?|agents?))' | head -1 | awk '{ print $1 + 0 }'; }
-bg_agents() { screen_tail "$1" 15 | grep -qE '[0-9]+ background agents?'; }   # subagents still run: never closed
+# Only the status line's form ("· 2 background tasks ·", or the whole line) and the "Waiting for" line count:
+# prose in the last answer ("launched 3 background agents") does not.
+BG_RE='(^[[:space:]]*|· )[0-9]+ (shells?|background (tasks?|agents?))[[:space:]]*(·|$)|Waiting for [0-9]+ background agents? to finish'
+bg_count() { screen_tail "$1" 15 | grep -E "$BG_RE" | grep -oE '[0-9]+ (shells?|background (tasks?|agents?))' | head -1 | awk '{ print $1 + 0 }'; }
+bg_agents() { screen_tail "$1" 15 | grep -E "$BG_RE" | grep -qE '[0-9]+ background agents?'; }   # subagents still run: never closed
 bg_listed() { screen_tail "$1" 6 | grep -qE '[0-9]+ background tasks?'; }   # this Claude Code lists them at /exit
 
 box_raw() { # box_raw <screen> -> the input box's lines as drawn, prompt character removed; rc 1 when no box is drawn
@@ -1799,28 +1802,43 @@ PF_WHY=""
 post_final() { # post_final <pid> <session id> <since, epoch seconds>: did the session get work after its final record?
   # rc 0 no sign of work, 1 work (PF_WHY says which), 2 cannot tell (PF_WHY says what could not be read).
   # The final record is the worker's own word that its task is done; it holds only while nothing came after it:
-  # a new prompt (the owner's, a peer's, a task notice), an agent started, an agent transcript written since, or a
-  # session file that is not idle (a running turn, background agents). The owner's read word as a prompt and the
-  # answers to the session's own tools (the read question among them) are no new work.
+  # a new prompt (the owner's, a peer's, a task notice), an answer other than the read word to a question asked
+  # since, an agent started, an agent transcript written since, or a session file that says busy. The read word as
+  # a prompt, the answers to the session's other tools and commands that start no work (/exit, /login) are none.
   local sf st pdir f tr out t
   PF_WHY=""
   sf=$(session_of_pid "$1") || { PF_WHY="no session file"; return 2; }
   IFS=$US read -r f st f f f pdir <<EOF
 $sf
 EOF
+  # busy with an idle screen is a turn or background agents still running; the other states (idle, waiting for a
+  # dialog, shell for background tasks) are what the screen checks before this one already judged
   case "$st" in
-    idle) ;;
+    busy) PF_WHY="the session file says busy"; return 1 ;;
     '') PF_WHY="no status in the session file"; return 2 ;;
-    *) PF_WHY="the session file says $st"; return 1 ;;
   esac
   tr=""
   for f in "$pdir"/projects/*/"$2".jsonl; do [ -f "$f" ] && { tr=$f; break; }; done
   [ -n "$tr" ] || { PF_WHY="no transcript"; return 2; }
   # the comment's time has whole seconds: an event in that same second counts as after it
-  out=$(jq -r --argjson s "$3" --arg rw "$(read_word)" 'select((.timestamp // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $s)
+  out=$(jq -rs --argjson s "$3" --arg rw "$(read_word)" '
+      def txt: if type == "string" then . elif type == "array" then [.[]? | select(.type == "text") | .text] | join("") else "" end;
+      # commands that start no work: a session ended and resumed, a login, a model switch
+      def nowork: test("^<local-command-") or test("^<command-name>/(exit|quit|login|logout|model|remote-control|status|context|cost|usage|help|config|mcp|rename|resume|compact|autocompact)</command-name>");
+      [.[] | select((.timestamp // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $s)] as $late
+      | [$late[] | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use" and .name == "AskUserQuestion") | .id] as $asks
+      | $late[]
       | if .type == "user" and (.isMeta | not) then
-          (.message.content | if type == "string" then . else ([.[]? | select(.type == "text") | .text] | join("")) end
-            | gsub("^\\s+|\\s+$"; "")) as $t | if $t == "" or $t == $rw then empty else "a new prompt" end
+          if (.message.content | type) == "array" and any(.message.content[]?; .type == "tool_result") then
+            # the answer to a question asked after the final record: only the read word alone is no new work
+            .message.content[]? | select(.type == "tool_result" and (.tool_use_id as $i | $asks | index($i)))
+            | (.content | txt) as $r
+            | if ($r | contains("\"=\"" + $rw + "\"")) and (($r | split("\"=\"") | length) == 2) then empty
+              else "an answer other than the read word" end
+          elif (.message.content | type) == "array" and any(.message.content[]?; .type == "image") then "a new prompt"
+          else (.message.content | txt | gsub("^\\s+|\\s+$"; "")) as $t
+            | if $t == "" or $t == $rw or ($t | nowork) then empty else "a new prompt" end
+          end
         elif .type == "assistant" then (.message.content[]? | select(.type == "tool_use" and (.name == "Agent" or .name == "Task")) | "an agent started")
         else empty end' "$tr" 2>/dev/null) || { PF_WHY="transcript unreadable"; return 2; }
   [ -z "$out" ] || { PF_WHY="${out%%$'\n'*} after the final record"; return 1; }
@@ -1928,7 +1946,7 @@ cmd_close() {
     if [ "$T_KIND" = claude ] && [ "$word" = /exit ] && [ -n "$issue" ]; then   # work given after the final record (home#58)
       if [ "$T_ADOPTED" = 1 ] || [ "$T_ROLE" = orchestrator ]; then since=$(final_at "$repo" "$issue"); else since=$(final_at "$repo" "$issue" "$(run_id)"); fi ||
         die 3 "cannot read the time of the final comment on $repo#$issue; not closing"
-      post_final "$T_PID" "$(run_id)" "$since"
+      post_final "$T_PID" "$T_SID" "$since"   # the live id: after a move its transcript holds the new work
       case $? in
         0) ;;
         1) die 3 "the session on $T_TTY got work after its final record ($PF_WHY); not closing" ;;

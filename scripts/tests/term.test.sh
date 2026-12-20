@@ -546,8 +546,29 @@ check "finished: a prompt in the final record's own second -> keep:post-final" u
 reset; new_tab --issue 12; issue 12 final; mkdir -p "$TERM_FAKE_DIR/profiles/p/projects/x/$SID/subagents"; : > "$TERM_FAKE_DIR/profiles/p/projects/x/$SID/subagents/agent-a1.jsonl"
 check "finished: an agent transcript written after the final record -> keep:post-final" untouched_by_finished keep:post-final
 reset; new_tab --issue 12; issue 12 final; jq '.status = "busy"' "$TERM_FAKE_DIR/profiles/p/sessions/$PID.json" > "$T/s.json" && mv "$T/s.json" "$TERM_FAKE_DIR/profiles/p/sessions/$PID.json"
-check "finished: the session file is not idle -> keep:post-final" untouched_by_finished keep:post-final
-check "close: the session file is not idle -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
+check "finished: the session file says busy -> keep:post-final" untouched_by_finished keep:post-final
+check "close: the session file says busy -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
+reset; new_tab --issue 12; issue 12 final; jq '.status = "shell"' "$TERM_FAKE_DIR/profiles/p/sessions/$PID.json" > "$T/s.json" && mv "$T/s.json" "$TERM_FAKE_DIR/profiles/p/sessions/$PID.json"
+check "finished: the session file says shell, the screen shows nothing running -> closable" untouched_by_finished closable
+reset; new_tab --issue 12; issue 12 final; transcript "$SID" "$(prompt_at "$LATE" $'<command-name>/login</command-name>\n  <command-message>login</command-message>')" "$(prompt_at "$LATE" "<local-command-stdout>Login successful</local-command-stdout>")"
+check "finished: a /login after the final record -> closable" untouched_by_finished closable
+reset; new_tab --issue 12; issue 12 final; transcript "$SID" "$(prompt_at "$LATE" $'<command-name>/task</command-name>\n  <command-message>task</command-message>')"
+check "finished: a skill command after the final record -> keep:post-final" untouched_by_finished keep:post-final
+ask_then() { # ask_then <answer text>: the read question asked after the final record, and its answer
+  transcript "$SID" '{"type":"assistant","timestamp":"'"$LATE"'","message":{"content":[{"type":"tool_use","id":"toolu_q1","name":"AskUserQuestion","input":{}}]}}' \
+    "$(jq -nc --arg t "$1" --arg at "$LATE" '{type: "user", timestamp: $at, message: {content: [{type: "tool_result", tool_use_id: "toolu_q1", content: $t}]}}')"
+}
+reset; new_tab --issue 12; issue 12 final; ask_then 'User has answered your questions: "Done, read it?"="Read it". You can now continue.'
+check "finished: the read word as the answer to the read question -> closable" untouched_by_finished closable
+reset; new_tab --issue 12; issue 12 final; ask_then 'User has answered your questions: "Done, read it?"="Now also research the design system". You can now continue.'
+check "finished: new work as the answer to the read question -> keep:post-final" untouched_by_finished keep:post-final
+reset; new_tab --issue 12; issue 12 final; put body $'Done. I ran 1 shell command and\n3 background agents checked the result.\n'
+check "finished: background work named in the answer's prose -> closable" untouched_by_finished closable
+reset; new_tab --issue 12; issue 12 final; NEW=abcdefab-cdef-4abc-8def-abcdefabcd09
+jq --arg n "$NEW" 'map(. + {moved_from: .session_id, session_id: $n})' "$REG" > "$T/r.json" && mv "$T/r.json" "$REG"
+session_file "$PID" "$NEW"; transcript "$NEW" "$(prompt_at "$LATE" "new work after /clear")"
+check "close: new work in the transcript of the session's new id (after a move) -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
+check "close: nothing typed into the moved session" [ -z "$(keys)" ]
 reset; new_tab --issue 12; issue 12 final; rm -f "$TERM_FAKE_DIR/profiles/p/projects/x/$SID.jsonl"
 check "finished: no transcript -> unsure:post-final" untouched_by_finished unsure:post-final
 check "close: no transcript -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]

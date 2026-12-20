@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: HOME-570 Background agents keep a tab
-`term.sh state`, `finished`, `close` and `park` SHALL treat "N background agents" and "N background tasks" or "N shells" in the last 15 non-blank screen lines as background work, SHALL NOT treat the status-line marker "← N agents" alone as work, and `close` and `park` SHALL refuse with exit 3, typing nothing, while background agents run.
+`term.sh state`, `finished`, `close` and `park` SHALL treat "Waiting for N background agents to finish" and a status-line count of "N background agents", "N background tasks" or "N shells" in the last 15 non-blank screen lines as background work, and not such words in the prose of an answer, SHALL NOT treat the status-line marker "← N agents" alone as work, and `close` and `park` SHALL refuse with exit 3, typing nothing, while background agents run.
 
 #### Scenario: Waiting for an agent
 - **WHEN** a finished worker's screen shows "Waiting for 1 background agent to finish"
@@ -12,7 +12,7 @@
 - **THEN** that marker alone does not keep the tab
 
 ### Requirement: HOME-571 Work after the final record keeps a tab
-For a Claude Code session, `term.sh finished` and `term.sh close` SHALL accept a final `home-log` comment as the session's end only while nothing came after it: no prompt in the session's transcript from the second the comment became final on (its last edit: `home-log` edits its claim comment into the final one) (the owner's read word and answers to the session's own tools excepted), no Agent tool call and no agent transcript written since, and a session file whose status is `idle`. Work after it SHALL give `keep:post-final` and a refusal with exit 3; a time, session file or transcript that cannot be read SHALL give `unsure:post-final` and a refusal, never `closable`.
+For a Claude Code session, `term.sh finished` and `term.sh close` SHALL accept a final `home-log` comment as the session's end only while nothing came after it, from the second the comment became final on (its last edit: `home-log` edits its claim comment into the final one): no prompt in the session's transcript (the owner's read word and commands that start no work, such as `/exit` or `/login`, excepted), no answer other than the read word alone to a question asked since, no Agent tool call and no agent transcript written since, and a session file that does not say `busy`. `close` SHALL read the transcript of the session's live id. Work after it SHALL give `keep:post-final` and a refusal with exit 3; a time, session file or transcript that cannot be read SHALL give `unsure:post-final` and a refusal, never `closable`.
 
 #### Scenario: New owner work after the final record
 - **WHEN** the owner gives a finished session a new prompt in its tab

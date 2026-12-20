@@ -66,7 +66,8 @@ if [ $# -eq 0 ]; then
 else
   [ "$1" = "--all" ] && set -- .
   # git grep is fast on large repos: one pass per signal, no copy of the tree.
-  LC_ALL=C git grep -n -I -e $'[\x80-\xff]' HEAD -- "$@" | sed -e 's/^HEAD://' | non_latin
+  # A repo with no non-ASCII line is normal: no match must not stop the other signals.
+  { LC_ALL=C git grep -n -I -e $'[\x80-\xff]' HEAD -- "$@" || true; } | sed -e 's/^HEAD://' | non_latin
   for s in "${signals[@]}"; do
     label=${s%%|*} re=${s#*|}
     git grep -n -I -E -e "$re" HEAD -- "$@" | sed -e 's/^HEAD://' -e "s/^/[$label] /" || true

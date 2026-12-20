@@ -48,5 +48,17 @@ out=$("$SCAN" "$R")
 has "$out" "[non-latin] b.md:1:" "staged mode reads added lines"
 hasnt "$out" "b.md:2:" "staged mode: clean line"
 
+# An ASCII-only repo: the non-Latin pass finds nothing and the other signals still run.
+A="$T/ascii"; mkdir -p "$A"; git -C "$A" init -q
+printf 'Quote: yes\nThe owner said yes\nSession 1a2b3c4d resumed\n' > "$A/x.md"
+git -C "$A" add x.md; git -C "$A" -c user.email=t@example.com -c user.name=t commit -qm init
+out=$("$SCAN" "$A" --all); rc=$?
+[ "$rc" = 0 ] && ok || bad "ASCII-only repo: exit $rc"
+has "$out" "[quote-line] x.md:1:" "ASCII-only repo: quote line still flagged"
+has "$out" "[session-ref] x.md:3:" "ASCII-only repo: session id still flagged"
+out=$("$SCAN" "$A" x.md); has "$out" "[attribution] x.md:2:" "ASCII-only repo, path mode: attribution flagged"
+git -C "$A" add x.md; printf 'clean\n' > "$A/y.md"; git -C "$A" add y.md
+"$SCAN" "$A" >/dev/null && ok || bad "staged mode with no hit exits 0"
+
 echo "hygiene: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

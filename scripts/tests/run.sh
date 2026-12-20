@@ -291,6 +291,19 @@ if sel sweep; then
   gh api -X PATCH repos/test/kid/issues/1 -f state=closed >/dev/null
   out4=$(cd "$H" && scripts/home-sweep)
   printf '%s\n' "$out4" | grep -qx 'SWEEP delegated-child-closed test/sw#3 child test/kid#1' && ok || bad "sweep must report an older hand-off whose issue closed: $out4"
+  # Stale claims: the default age is 24 hours; 0 turns the check off.
+  "$HL" new --title "silent claim" --body "x" --ready >/dev/null
+  "$HL" start 4 --run-id s1 >/dev/null
+  age_claim() { jq --arg t "$1" '.comments |= map(if (.body | test("state=active")) then .updated_at = $t else . end)' "$GH_STUB_DIR/test__sw/issues/4.json" > "$T/i4" && mv "$T/i4" "$GH_STUB_DIR/test__sw/issues/4.json"; }
+  age_claim "$(date -u -d '-23 hours' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-23H +%Y-%m-%dT%H:%M:%SZ)"
+  out5=$(cd "$H" && scripts/home-sweep)
+  printf '%s\n' "$out5" | grep -q 'stale-claim test/sw#4' && bad "sweep must not report a claim silent for 23h by default: $out5" || ok
+  age_claim "$(date -u -d '-25 hours' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-25H +%Y-%m-%dT%H:%M:%SZ)"
+  out5=$(cd "$H" && scripts/home-sweep)
+  printf '%s\n' "$out5" | grep -qx 'SWEEP stale-claim test/sw#4 silent for 25h' && ok || bad "sweep must report a claim silent for 25h by default: $out5"
+  printf 'sweep.stale_hours=0\n' >> "$H/home.config"
+  out5=$(cd "$H" && scripts/home-sweep)
+  printf '%s\n' "$out5" | grep -q 'stale-claim' && bad "sweep.stale_hours=0 must turn the stale check off: $out5" || ok
   # session-start: base-ahead and drift always show, then at most 12 other lines; limits line shows the verdict.
   H="$T/ss"; mkhome "$H" test/ss
   { for i in $(seq 1 15); do echo "SWEEP stale-claim test/ss#$i silent for 9h"; done

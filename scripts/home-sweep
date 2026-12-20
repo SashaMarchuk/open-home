@@ -4,6 +4,8 @@
 # Prints one line per finding:  SWEEP <kind> <repo>#<n> <detail>
 #   closed-no-final        closed issue whose comments hold no final home-log comment
 #   stale-claim            status:claimed issue whose active comment is older than sweep.stale_hours
+#                          (default 24; also the age after which the orchestrator may take a dead claim over;
+#                          0 turns the check off)
 #   pr-no-final            merged pull request naming an issue that has no final comment
 #   delegated-child-closed status:delegated issue whose child issue is closed (older hand-offs only:
 #                          a hand-off now opens its one issue in the other home and none here)
@@ -21,7 +23,7 @@ HERE=$(cd "$(dirname "$0")" && pwd -P)
 cfg_has_home || exit 0
 [ -n "$HOME_REPO" ] || exit 0
 SAME=0; [ "${1:-}" = "--same-repo" ] && SAME=1
-STALE_H=$(cfg sweep.stale_hours 6)
+STALE_H=$(cfg sweep.stale_hours 24)
 LOOKBACK_DAYS=$(cfg sweep.lookback_days 14)
 R=$HOME_REPO
 
@@ -53,7 +55,7 @@ done
 
 # 2. Stale claims and 3. delegated issues whose child closed.
 OPEN=$(gh api "repos/$R/issues?state=open&per_page=100" 2>"$GHERR") || gh_failed "$GHERR"
-printf '%s' "$OPEN" | jq -r '.[] | select(has("pull_request") | not) | select([.labels[].name] | index("status:claimed")) | .number' |
+[ "$STALE_H" = 0 ] || printf '%s' "$OPEN" | jq -r '.[] | select(has("pull_request") | not) | select([.labels[].name] | index("status:claimed")) | .number' |
 while read -r n; do
   [ -n "$n" ] || continue
   upd=$(comments_of "$R" "$n" | jq -r '[.[] | select(.body | test("^<!-- home-log run=[^ ]+ state=active -->"))] | last | .updated_at // empty')

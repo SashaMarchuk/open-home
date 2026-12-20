@@ -72,7 +72,7 @@ facts.sink=none
 voice.interview_plugin=
 # Comma list of AI-only backchannels voice-collect drops; replaces the English default.
 voice.backchannels=
-sweep.stale_hours=6
+sweep.stale_hours=24
 # Days back the sweep looks at closed issues and merged pull requests.
 sweep.lookback_days=14
 # Repeatable. Extra command patterns the bash guard blocks here.

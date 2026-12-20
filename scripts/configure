@@ -123,7 +123,7 @@ dreams.first_window_days=14
 facts.sink=none
 voice.interview_plugin=
 voice.backchannels=
-sweep.stale_hours=6
+sweep.stale_hours=24
 sweep.lookback_days=14"
 MACHINE_DEFAULTS="gh.config_dir=
 terminal_helpers=off

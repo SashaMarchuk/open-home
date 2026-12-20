@@ -26,7 +26,7 @@
 #                                       verdict: closable | keep:<reason> | unsure:<what could not be read>,
 #                                       from the checks of close; read only (no key, no write, nothing closed);
 #                                       keep:post-final = the session got work after its final record (a prompt,
-#                                       an agent, a session file not idle); unsure:post-final = that was unreadable;
+#                                       an agent, a busy session file); unsure:post-final = that was unreadable;
 #                                       --probe: a tab whose only doubt is text in its box (unsure:box) gets the box
 #                                       probe (one x, rule 19): empty or suggestion -> closable, a draft -> keep:draft
 #   term.sh autoclose <session_id> --tty T --pid P [--read-at S]
@@ -1838,8 +1838,8 @@ EOF
               else "an answer other than the read word" end
           elif (.message.content | type) == "array" and any(.message.content[]?; .type == "image") then "a new prompt"
           else (.message.content | txt | gsub("^\\s+|\\s+$"; "")) as $t
-            # a monitor event (a passive artifact monitor) is no prompt; a finished agent or shell is
-            | if $t == "" or $t == $rw or ($t | nowork) or ($t | test("^<task-notification>") and test("Monitor event")) then empty
+            # an event of the passive artifact monitor (as term.close.pass_work) is no prompt; any other notice is
+            | if $t == "" or $t == $rw or ($t | nowork) or ($t | test("^<task-notification>") and test("Monitor event: \\\\?\"?live updates for artifact")) then empty
               else "a new prompt" end
           end
         elif .type == "assistant" then (.message.content[]? | select(.type == "tool_use" and (.name == "Agent" or .name == "Task" or .name == "Workflow")) | "an agent started")

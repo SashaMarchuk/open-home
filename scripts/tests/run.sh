@@ -218,6 +218,19 @@ if sel home-log; then
   gh api repos/test/hl/issues/17/comments --jq '.[0].body' | grep -q 'codex resume codex-x' && ok || bad "session-end with only CODEX_THREAD_ID (no session id, no surface) must write a codex resume command"
 fi
 
+# ---------------------------------------------------------------- options
+# A two-word option at the end of the line has no value: `shift 2` then fails, shifts nothing, and a
+# `while [ $# -gt 0 ]` loop spins forever. Every such option must check its value first.
+if sel options; then
+  H="$T/opt"; mkhome "$H" test/opt
+  expect "home-log: trailing --text -> usage" 2 perl -e 'alarm shift; exec @ARGV' 10 "$H/scripts/home-log" checkpoint 1 --text
+  grep -q -- '--text needs a value' "$T/out" && ok || bad "home-log trailing --text: no 'needs a value' message"
+  expect "home-log: trailing --repo -> usage" 2 perl -e 'alarm shift; exec @ARGV' 10 "$H/scripts/home-log" new --title t --repo
+  # Static: each case branch that does `shift 2` guards its value (optval or [ $# -ge 2 ]).
+  unguarded=$(grep -rnE '^[[:space:]]+--[a-z-]+(\|--[a-z-]+)*\).*shift 2' "$SRC/scripts" --exclude-dir=tests | grep -vE 'optval \$# |\[ \$# -ge 2 \]' )
+  [ -z "$unguarded" ] && ok || bad "options without a value check: $unguarded"
+fi
+
 # ---------------------------------------------------------------- close-signal (the read answer closes a finished tab)
 if sel close-signal; then
   H="$T/cs"; mkhome "$H"; CS="$H/scripts/hooks/close-signal"; D="$H/.local/close"

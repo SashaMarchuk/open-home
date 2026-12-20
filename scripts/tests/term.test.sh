@@ -1160,5 +1160,18 @@ reset; hand_tab_plain; printf 'some text' > "$TERM_FAKE_DIR/tabs/ttyh9/box"
 check "r19 probe on a live tab outside the registry -> exit 3, box=unsure" [ "$(rc_of ts probe ttyh9) $(cat "$T/out")" = "3 box=unsure" ]
 check "r19 outside the registry: nothing typed" [ ! -s "$TERM_FAKE_DIR/tabs/ttyh9/keys" ]
 
+# ---------------------------------------------------------------- options: a two-word option needs its value
+# A bare option at the end of the line ("close <tty> --issue") made `shift 2` fail and the loop spin forever.
+# Each call runs under a 10 s alarm: a spin is killed (exit 142) instead of hanging the suite.
+bounded() { perl -e 'alarm shift; exec @ARGV' 10 /bin/bash "$TERM_SH" "$@"; }
+reset
+for args in "open|$WORK|--issue" "open|$WORK|--brief-file" "send|ttys001|hi|--after" "send|ttys001|hi|--timeout" \
+            "close|ttys001|--issue" "close|ttys001|--repo" "park|ttys001|--issue" "park|ttys001|--timeout" \
+            "autoclose|11111111-1111-1111-1111-111111111111|--tty" "resume|11111111-1111-1111-1111-111111111111|--timeout"; do
+  IFS='|' read -r -a av <<<"$args"
+  check "options: trailing ${av[*]: -1} on ${av[0]} -> usage, no spin" [ "$(rc_of bounded "${av[@]}")" = 2 ]
+  check "options: ${av[0]} ${av[*]: -1} names the option" grep -q -- "${av[*]: -1} needs a value" "$T/err"
+done
+
 echo "term.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

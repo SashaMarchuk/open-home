@@ -106,7 +106,7 @@ for f in home.config .local/config CLAUDE.md .claude/settings.json .gitignore wi
 done
 check "home.config repo" grep -qx 'repo=example-org/orchard-home' "$R/home.config"
 check "home.config board_write" grep -qx 'tracker.board_write=read-only' "$R/home.config"
-check "home.config default kept" grep -qx 'sweep.stale_hours=6' "$R/home.config"
+check "home.config default kept" grep -qx 'sweep.stale_hours=24' "$R/home.config"
 check "home.config worker_away default" grep -qx 'questions.worker_away=park' "$R/home.config"
 check "home.config close_finished default" grep -qx 'term.close_finished=ask' "$R/home.config"
 check "home.config sweep lookback default" grep -qx 'sweep.lookback_days=14' "$R/home.config"
@@ -143,7 +143,7 @@ check "base-only file removed" [ -z "$(git -C "$R" ls-files README.md)" ]
 check "base-only removal reported" grep -q 'configure: removed base-only path README.md' <<<"$out"
 check "flowing paths kept" [ -n "$(git -C "$R" ls-files scripts/configure)" ]
 check "labels not run without --labels" grep -q 'labels not run' <<<"$out"
-check "completeness lists keys" grep -q '^  sweep.stale_hours=6 (default)' <<<"$out"
+check "completeness lists keys" grep -q '^  sweep.stale_hours=24 (default)' <<<"$out"
 check "completeness lists worker_away" grep -q '^  questions.worker_away=park (default)' <<<"$out"
 check "completeness lists machine keys" grep -q '^  limits.reader=none (default)' <<<"$out"
 
@@ -513,7 +513,7 @@ git -C "$R9" add -A >/dev/null 2>&1; git -C "$R9" commit -qm configured --no-ver
 mkdir -p "$R9/openspec"; printf 'mine\n' > "$R9/openspec/mine.md"
 printf '\n- A rule added by hand.\n\n### Our own heading\n\n- Under our own heading.\n' >> "$R9/CLAUDE.md"
 printf 'units.dir=units\nguard.extra=dropdb orchard\n' >> "$R9/home.config"
-sed -i.bak 's/^term.close_on_read=on$/term.close_on_read=off/; s/^sweep.stale_hours=6$/sweep.stale_hours=12/' "$R9/home.config"; rm -f "$R9/home.config.bak"
+sed -i.bak 's/^term.close_on_read=on$/term.close_on_read=off/; s/^sweep.stale_hours=24$/sweep.stale_hours=12/' "$R9/home.config"; rm -f "$R9/home.config.bak"
 git -C "$R9" add -A >/dev/null 2>&1; git -C "$R9" commit -qm hand --no-verify
 out=$("$R9/scripts/configure" --answers "$A" 2>&1); rc=$?
 [ "$rc" = 0 ] || printf '%s\n' "$out"

@@ -70,7 +70,7 @@ issue() { # issue <n> <last marker state|-> [label...] [--repo O/R]: write one i
   jq -n --argjson n "$n" --arg st "$st" --arg body "$body" --argjson labels "$labels" --arg at "$FINAL_AT" \
     '{number: $n, title: "t", body: "", state: "open", state_reason: null, labels: $labels, created_at: "x", updated_at: "x",
       closed_at: null, author: "owner",
-      comments: ([{id: 1, body: "a note from a person", author: "owner"}] + (if $st == "-" then [] else [{id: 2, body: $body, created_at: $at}] end))}' \
+      comments: ([{id: 1, body: "a note from a person", author: "owner"}] + (if $st == "-" then [] else [{id: 2, body: $body, created_at: "2000-01-01T00:00:00Z", updated_at: $at}] end))}' \
     > "$GH_STUB_DIR/${repo%%/*}__${repo#*/}/issues/$n.json"
   if [ "$st" = final ] && [ -n "${PID:-}" ] && [ -n "${SID:-}" ]; then session_file "$PID" "$SID"; transcript "$SID"; fi
   return 0
@@ -539,6 +539,10 @@ reset; new_tab --issue 12; issue 12 final; transcript "$SID" '{"type":"user","is
 check "finished: a meta line -> closable" untouched_by_finished closable
 reset; new_tab --issue 12; issue 12 final; transcript "$SID" '{"type":"assistant","timestamp":"'"$LATE"'","message":{"content":[{"type":"tool_use","name":"Agent","input":{}}]}}'
 check "finished: an agent started after the final record -> keep:post-final" untouched_by_finished keep:post-final
+reset; new_tab --issue 12; issue 12 final; transcript "$SID" '{"type":"assistant","timestamp":"2000-06-01T00:00:00Z","message":{"content":[{"type":"tool_use","name":"Agent","input":{}}]}}'
+check "finished: an agent during the task (the claim comment edited into the final later) -> closable" untouched_by_finished closable
+reset; new_tab --issue 12; FINAL_AT=2026-01-01T10:00:00Z issue 12 final; transcript "$SID" "$(prompt_at 2026-01-01T10:00:00.900Z "one more thing")"
+check "finished: a prompt in the final record's own second -> keep:post-final" untouched_by_finished keep:post-final
 reset; new_tab --issue 12; issue 12 final; mkdir -p "$TERM_FAKE_DIR/profiles/p/projects/x/$SID/subagents"; : > "$TERM_FAKE_DIR/profiles/p/projects/x/$SID/subagents/agent-a1.jsonl"
 check "finished: an agent transcript written after the final record -> keep:post-final" untouched_by_finished keep:post-final
 reset; new_tab --issue 12; issue 12 final; jq '.status = "busy"' "$TERM_FAKE_DIR/profiles/p/sessions/$PID.json" > "$T/s.json" && mv "$T/s.json" "$TERM_FAKE_DIR/profiles/p/sessions/$PID.json"

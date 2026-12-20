@@ -7,7 +7,7 @@ The owner's rules for this fix: the status-line marker "← N agents" alone is n
 
 ## What Changes
 - `bg_count` reads 15 lines and also counts "N background agents". A new `bg_agents` check: while it matches, `close` and `park` refuse before typing anything. "← N agents" alone is never matched.
-- New check `post_final`, used by `finished` and by `close` right before `/exit` (Claude Code sessions with an issue). It reads the time of the final comment, the session file and the session's transcript. Work after the final record is: a new prompt (not the owner's read word, not an answer to the session's own tool), an Agent tool call, an agent transcript written since, or a session file whose status is not `idle`. Verdict `keep:post-final`; anything it cannot read is `unsure:post-final`, never `closable`.
+- New check `post_final`, used by `finished` and by `close` right before `/exit` (Claude Code sessions with an issue). It reads when the final comment became final (its last edit), the session file and the session's transcript. Work after the final record is: a new prompt (not the owner's read word, not an answer to the session's own tool), an Agent tool call, an agent transcript written since, or a session file whose status is not `idle`. Verdict `keep:post-final`; anything it cannot read is `unsure:post-final`, never `closable`.
 - The exit dialog ("Background work is running") was already handled by `exit_work`; it is unchanged.
 
 ## Impact

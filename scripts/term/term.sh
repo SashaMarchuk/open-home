@@ -1777,11 +1777,12 @@ issue_state() { # issue_state <repo> <n> [run id] -> final | no-final | other-fi
   echo final
 }
 
-final_at() { # final_at <repo> <n> [run id] -> the time (epoch seconds) of the newest final home-log comment (of that run); rc 1 unreadable
+final_at() { # final_at <repo> <n> [run id] -> when the newest final home-log comment (of that run) became final, epoch seconds; rc 1 unreadable
+  # home-log edits its claim comment into the final one, so the comment's last edit is the final record's time
   local raw
   raw=$(gh api --paginate "repos/$1/issues/$2/comments?per_page=100" 2>/dev/null) || return 1
   printf '%s' "$raw" | jq -s -r --arg r "${3:-}" '[(add // [])[] | select(.body | if $r == "" then test("^<!-- home-log run=[^ ]+ state=final -->")
-      else startswith("<!-- home-log run=" + $r + " state=final -->") end) | .created_at | fromdateiso8601] | max // empty' 2>/dev/null |
+      else startswith("<!-- home-log run=" + $r + " state=final -->") end) | (.updated_at // .created_at) | fromdateiso8601] | max // empty' 2>/dev/null |
     grep -E '^[0-9]+$'
 }
 
@@ -1815,7 +1816,8 @@ EOF
   tr=""
   for f in "$pdir"/projects/*/"$2".jsonl; do [ -f "$f" ] && { tr=$f; break; }; done
   [ -n "$tr" ] || { PF_WHY="no transcript"; return 2; }
-  out=$(jq -r --argjson s "$3" --arg rw "$(read_word)" 'select((.timestamp // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) > $s)
+  # the comment's time has whole seconds: an event in that same second counts as after it
+  out=$(jq -r --argjson s "$3" --arg rw "$(read_word)" 'select((.timestamp // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $s)
       | if .type == "user" and (.isMeta | not) then
           (.message.content | if type == "string" then . else ([.[]? | select(.type == "text") | .text] | join("")) end
             | gsub("^\\s+|\\s+$"; "")) as $t | if $t == "" or $t == $rw then empty else "a new prompt" end
@@ -1825,7 +1827,7 @@ EOF
   for f in "$pdir"/projects/*/"$2"/subagents/*.jsonl; do
     [ -f "$f" ] || continue
     t=$(file_mtime "$f") || { PF_WHY="agent transcript unreadable"; return 2; }
-    [ "$t" -gt "$3" ] && { PF_WHY="an agent wrote after the final record"; return 1; }
+    [ "$t" -ge "$3" ] && { PF_WHY="an agent wrote after the final record"; return 1; }
   done
   return 0
 }

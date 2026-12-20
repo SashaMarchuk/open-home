@@ -26,7 +26,7 @@ fi
 
 attribution='[Tt]he owner (said|asked|wants|decided)|[Oo]wner decision [A-Z]?[0-9]|[Oo]wner.s (order|answer)|\(([A-Z][a-z]+ )?[0-9]{2}\.[0-9]{2}(\.[0-9]{2,4})?\)'
 [ -z "$names" ] || attribution="$attribution|($names) (said|asked|wants|decided|[0-9]{2}\.[0-9]{2})|($names).s (order|answer|words)"
-private_re='/Users/[^/[:space:]]+/|/home/[a-z_][a-z0-9_-]*/|voice-transcript'
+private_re='/Us''ers/[^/[:space:]]+/|/ho''me/[a-z_][a-z0-9_-]*/|voice-transcript'
 [ -z "$private" ] || private_re="$private_re|$private"
 
 # One extended regex per signal; the label is printed before each hit.

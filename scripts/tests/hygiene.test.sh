@@ -22,7 +22,7 @@ other=$'\xd0\x9f\xd1\x80\xd0\xb8\xd0\xb2\xd1\x96\xd1\x82'   # a word in Cyrillic
   printf 'Accents stay: caf\xc3\xa9 \xe2\x80\x94 na\xc3\xafve\n'
   printf 'Quote: \xc2\xabyes\xc2\xbb\n'
   printf 'The owner said so (05.11)\n'
-  printf 'see /Users/someone/notes\n'
+  printf 'see /Us''ers/someone/notes\n'
   printf 'Session 1a2b3c4d resumed\n'
   printf 'Olga said yes\n'
 } > "$R/a.md"

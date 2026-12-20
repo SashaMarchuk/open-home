@@ -779,7 +779,7 @@ is_busy() { screen_tail "$1" 12 | grep -qi 'esc to interrupt'; }
 # finished agents too), so it is never matched. 15 lines: an open agent list pushes the status line up.
 # Only the status line's form ("· 2 background tasks ·", or the whole line) and the "Waiting for" line count:
 # prose in the last answer ("launched 3 background agents") does not.
-BG_RE='(^[[:space:]]*|· )[0-9]+ (shells?|background (tasks?|agents?))[[:space:]]*(·|$)|Waiting for [0-9]+ background agents? to finish'
+BG_RE='(^[[:space:]]*|· |, )[0-9]+ (shells?|background (tasks?|agents?))[[:space:]]*(·|,|$)|Waiting for [0-9]+ background agents? to finish'
 bg_count() { screen_tail "$1" 15 | grep -E "$BG_RE" | grep -oE '[0-9]+ (shells?|background (tasks?|agents?))' | head -1 | awk '{ print $1 + 0 }'; }
 bg_agents() { screen_tail "$1" 15 | grep -E "$BG_RE" | grep -qE '[0-9]+ background agents?'; }   # subagents still run: never closed
 bg_listed() { screen_tail "$1" 6 | grep -qE '[0-9]+ background tasks?'; }   # this Claude Code lists them at /exit
@@ -1828,25 +1828,35 @@ EOF
       [.[] | select((.timestamp // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $s)] as $late
       | [$late[] | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use" and .name == "AskUserQuestion") | .id] as $asks
       | $late[]
-      | if .type == "user" and (.isMeta | not) then
+      | if .type == "user" and (.isMeta | not) and (.isCompactSummary | not) then
           if (.message.content | type) == "array" and any(.message.content[]?; .type == "tool_result") then
             # the answer to a question asked after the final record: only the read word alone is no new work
             .message.content[]? | select(.type == "tool_result" and (.tool_use_id as $i | $asks | index($i)))
             | (.content | txt) as $r
-            | if ($r | contains("\"=\"" + $rw + "\"")) and (($r | split("\"=\"") | length) == 2) then empty
+            | if ($r | contains("\"=\"" + $rw + "\"")) and (($r | split("\"=\"") | length) == 2)
+                and ($r | contains("\"=\"" + $rw + "\" notes:") | not) then empty
               else "an answer other than the read word" end
           elif (.message.content | type) == "array" and any(.message.content[]?; .type == "image") then "a new prompt"
           else (.message.content | txt | gsub("^\\s+|\\s+$"; "")) as $t
-            | if $t == "" or $t == $rw or ($t | nowork) then empty else "a new prompt" end
+            # a monitor event (a passive artifact monitor) is no prompt; a finished agent or shell is
+            | if $t == "" or $t == $rw or ($t | nowork) or ($t | test("^<task-notification>") and test("Monitor event")) then empty
+              else "a new prompt" end
           end
-        elif .type == "assistant" then (.message.content[]? | select(.type == "tool_use" and (.name == "Agent" or .name == "Task")) | "an agent started")
+        elif .type == "assistant" then (.message.content[]? | select(.type == "tool_use" and (.name == "Agent" or .name == "Task" or .name == "Workflow")) | "an agent started")
         else empty end' "$tr" 2>/dev/null) || { PF_WHY="transcript unreadable"; return 2; }
   [ -z "$out" ] || { PF_WHY="${out%%$'\n'*} after the final record"; return 1; }
-  for f in "$pdir"/projects/*/"$2"/subagents/*.jsonl; do
-    [ -f "$f" ] || continue
+  for f in "$pdir"/projects/*/"$2"/subagents; do   # agents, and a workflow's agents in folders below
+    [ -d "$f" ] || continue
+    t=$(find "$f" -type f -name '*.jsonl' 2>/dev/null) || { PF_WHY="agent transcripts unreadable"; return 2; }
+    out="$out$t"$'\n'
+  done
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
     t=$(file_mtime "$f") || { PF_WHY="agent transcript unreadable"; return 2; }
     [ "$t" -ge "$3" ] && { PF_WHY="an agent wrote after the final record"; return 1; }
-  done
+  done <<EOF
+$out
+EOF
   return 0
 }
 

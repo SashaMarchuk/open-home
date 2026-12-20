@@ -562,6 +562,18 @@ reset; new_tab --issue 12; issue 12 final; ask_then 'User has answered your ques
 check "finished: the read word as the answer to the read question -> closable" untouched_by_finished closable
 reset; new_tab --issue 12; issue 12 final; ask_then 'User has answered your questions: "Done, read it?"="Now also research the design system". You can now continue.'
 check "finished: new work as the answer to the read question -> keep:post-final" untouched_by_finished keep:post-final
+reset; new_tab --issue 12; issue 12 final; ask_then 'User has answered your questions: "Done, read it?"="Read it" notes: also update the wiki. You can now continue.'
+check "finished: the read word with a note (new work) -> keep:post-final" untouched_by_finished keep:post-final
+reset; new_tab --issue 12; issue 12 final; transcript "$SID" "$(prompt_at "$LATE" $'<task-notification>\n<summary>Monitor event: live updates for artifact</summary>\n</task-notification>')"
+check "finished: a passive monitor's event after the final record -> closable" untouched_by_finished closable
+reset; new_tab --issue 12; issue 12 final; transcript "$SID" "$(prompt_at "$LATE" $'<task-notification>\n<summary>Agent "x" finished</summary>\n</task-notification>')"
+check "finished: an agent's notice after the final record -> keep:post-final" untouched_by_finished keep:post-final
+reset; new_tab --issue 12; issue 12 final; mkdir -p "$TERM_FAKE_DIR/profiles/p/projects/x/$SID/subagents/workflows/wf_1"; : > "$TERM_FAKE_DIR/profiles/p/projects/x/$SID/subagents/workflows/wf_1/agent-a2.jsonl"
+check "finished: a workflow agent's transcript written after the final record -> keep:post-final" untouched_by_finished keep:post-final
+reset; new_tab --issue 12; issue 12 final; transcript "$SID" '{"type":"user","isCompactSummary":true,"timestamp":"'"$LATE"'","message":{"content":"This session is being continued"}}'
+check "finished: a /compact summary -> closable" untouched_by_finished closable
+reset; new_tab --issue 12; issue 12 final; put status "⏵⏵ bypass permissions on · 1 shell, 2 monitors · ← 1 agent"
+check "finished: shells counted beside monitors -> keep:background" untouched_by_finished keep:background
 reset; new_tab --issue 12; issue 12 final; put body $'Done. I ran 1 shell command and\n3 background agents checked the result.\n'
 check "finished: background work named in the answer's prose -> closable" untouched_by_finished closable
 reset; new_tab --issue 12; issue 12 final; NEW=abcdefab-cdef-4abc-8def-abcdefabcd09

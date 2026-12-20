@@ -7,7 +7,7 @@ The owner set the rules: a stale claim may be taken over after one day by defaul
 - One key, `sweep.stale_hours`, now default 24, is both the age the sweep reports and the age from which a takeover may happen; `0` turns both off.
 - Only the home's orchestrator takes a claim over (resume or release). The sweep, workers and other homes only report; a session the owner names, with its issues, is the one exception.
 - Before the two signals: the issue is the home's own, carries no owner label, and its `runner:` line names this machine and a terminal surface. A line `no active home-log comment` (a session that ended without its final record) stays with the `needs-summary` repair.
-- The two signals are read with `term.sh reconcile --dry-run` (`LOST`: tab and process gone); a tab left on a bare shell counts as gone only when its screen is an empty prompt. A signal that cannot be read makes the claim unknown, never a takeover; an unknown claim goes to the owner as one question when that task is next asked for.
+- The two signals are read with `term.sh reconcile --dry-run` (`PLAN lost`: tab and process gone); a tab left on a bare shell counts as gone only when its screen is an empty prompt. A signal that cannot be read makes the claim unknown, never a takeover; an unknown claim goes to the owner as one question when that task is next asked for.
 - Resume only on the account the session was first launched under; otherwise ask, recommending a new session that reads the old transcript through a subagent's summary. A release keeps the dead run's id, resume line and last text in a `Takeover:` text.
 - New recommendation `takeover`: take dead claims over at session start without asking and name each in the status. Off: name them and act on the owner's word.
 

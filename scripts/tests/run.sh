@@ -242,38 +242,44 @@ if sel close-signal; then
   prompt() { jq -cn --arg s "$S1" --arg p "$1" '{hook_event_name: "UserPromptSubmit", session_id: $s, prompt: $p}' | "$CS"; }
   stop() { jq -cn --arg s "$S1" --argjson b "${1:-[]}" '{hook_event_name: "Stop", session_id: $s, background_tasks: $b, session_crons: []}' | "$CS"; }
   fin_at() { mkdir -p "$H/.local/finished"; printf 'repo=test/home\nissue=5\nat=%s\n' "$1" > "$H/.local/finished/$S1"; }
-  printf 'lang.owner=uk\n' >> "$H/home.config"
-  HOME_ROOT=$H ask "Прочитав"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a read answer before the run's final record must not mark"
+  # the read word is "Read it" in any owner language until a home or a person sets term.read_word (home#238)
+  printf 'lang.owner=uk\n' >> "$H/home.config"; RW="Read it"
+  HOME_ROOT=$H ask "$RW"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a read answer before the run's final record must not mark"
   fin_at "$(date +%s)"
-  HOME_ROOT=$H ask "Прочитав, сам не переглядаю"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a longer label is not the read word"
-  HOME_ROOT=$H ask "Прочитав" "one more thing"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a read answer with a note must not mark"
-  HOME_ROOT=$H ask "Прочитав"; [ -f "$D/$S1.read" ] && ok || bad "close-signal: the read word after the final record must mark"
+  HOME_ROOT=$H ask "$RW, no need to look again"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a longer label is not the read word"
+  HOME_ROOT=$H ask "$RW" "one more thing"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a read answer with a note must not mark"
+  HOME_ROOT=$H ask "$RW"; [ -f "$D/$S1.read" ] && ok || bad "close-signal: the read word after the final record must mark"
   HOME_ROOT=$H prompt "and one more task"; [ ! -f "$D/$S1.read" ] && [ -f "$D/$S1.prompt" ] && ok || bad "close-signal: a new prompt must drop the mark"
-  fin_at 1; HOME_ROOT=$H prompt "Прочитав"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a final record older than the last prompt must not mark"
-  fin_at "$(date +%s)"; HOME_ROOT=$H prompt "  Прочитав "; [ -f "$D/$S1.read" ] && ok || bad "close-signal: the typed read word (Codex) must mark"
+  fin_at 1; HOME_ROOT=$H prompt "$RW"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a final record older than the last prompt must not mark"
+  fin_at "$(date +%s)"; HOME_ROOT=$H prompt "  $RW "; [ -f "$D/$S1.read" ] && ok || bad "close-signal: the typed read word (Codex) must mark"
   HOME_ROOT=$H stop '[{"id":"b1"}]'; [ ! -f "$D/$S1.read" ] && [ ! -f "$H/closer.calls" ] && ok || bad "close-signal: a turn with background work must use up the mark and start no closer"
   # a passive artifact monitor does not keep the tab (term.close.pass_work); any other task or a cron does (home#213)
   last_log() { tail -1 "$D/log.jsonl" | jq -r .result; }
   MON='{"type":"monitor","description":"live updates for artifact https://claude.ai/artifact/x"}'
-  HOME_ROOT=$H prompt "Прочитав"; HOME_ROOT=$H stop "[$MON]"
+  HOME_ROOT=$H prompt "$RW"; HOME_ROOT=$H stop "[$MON]"
   case "$(last_log)" in "turn ended with"*) bad "close-signal: a passive artifact monitor must not keep the tab: $(last_log)" ;; *) ok ;; esac
-  HOME_ROOT=$H prompt "Прочитав"; HOME_ROOT=$H stop "[$MON,{\"type\":\"shell\",\"description\":\"npm run dev\"}]"
+  HOME_ROOT=$H prompt "$RW"; HOME_ROOT=$H stop "[$MON,{\"type\":\"shell\",\"description\":\"npm run dev\"}]"
   case "$(last_log)" in "turn ended with 1 background"*"shell · npm run dev"*) ok ;; *) bad "close-signal: a shell beside the monitor must keep the tab: $(last_log)" ;; esac
-  HOME_ROOT=$H prompt "Прочитав"; HOME_ROOT=$H stop '[{"type":"monitor","description":"tail the deploy log"}]'
+  HOME_ROOT=$H prompt "$RW"; HOME_ROOT=$H stop '[{"type":"monitor","description":"tail the deploy log"}]'
   case "$(last_log)" in "turn ended with 1 background"*) ok ;; *) bad "close-signal: another monitor must keep the tab: $(last_log)" ;; esac
-  HOME_ROOT=$H prompt "Прочитав"
+  HOME_ROOT=$H prompt "$RW"
   jq -cn --arg s "$S1" --argjson m "$MON" '{hook_event_name: "Stop", session_id: $s, background_tasks: [$m], session_crons: [{id: "c1", cron: "7 * * * *", prompt: "watch"}]}' | HOME_ROOT=$H "$CS"
   case "$(last_log)" in "turn ended with 1 background"*"scheduled task · 7 * * * * · watch"*) ok ;; *) bad "close-signal: a cron must keep the tab: $(last_log)" ;; esac
-  printf 'term.close.pass_work=[\n' >> "$H/home.config"; HOME_ROOT=$H prompt "Прочитав"; HOME_ROOT=$H stop "[$MON]"
+  printf 'term.close.pass_work=[\n' >> "$H/home.config"; HOME_ROOT=$H prompt "$RW"; HOME_ROOT=$H stop "[$MON]"
   case "$(last_log)" in "turn ended with 1 background"*) ok ;; *) bad "close-signal: an invalid pass_work must let nothing pass: $(last_log)" ;; esac
   sed -i.bak '/^term.close.pass_work=/d' "$H/home.config"; rm -f "$H/home.config.bak"
   sleep 1; rm -f "$H/closer.calls"   # the monitor case may have started a closer (when a session runs above the tests)
-  HOME_ROOT=$H prompt "Прочитав"; HOME_ROOT=$H stop; sleep 1
+  HOME_ROOT=$H prompt "$RW"; HOME_ROOT=$H stop; sleep 1
   [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: Stop must use up the mark"
   grep -c . "$D/log.jsonl" >/dev/null && ok || bad "close-signal: decisions go to the log"
   HOME_ROOT=$H stop; sleep 1; [ "$(grep -c . "$H/closer.calls" 2>/dev/null || echo 0)" -le 1 ] && ok || bad "close-signal: a second Stop without a new mark must start no closer"
+  # one person's own word in .local/config overrides the home; a non-ASCII word, made from its bytes at run time
+  W2=$(printf '\320\223\320\276\321\202\320\276\320\262\320\276'); mkdir -p "$H/.local"; printf 'term.read_word=%s\n' "$W2" >> "$H/.local/config"
+  fin_at "$(date +%s)"; HOME_ROOT=$H prompt "$RW"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: the default word must not mark once term.read_word is set"
+  fin_at "$(date +%s)"; HOME_ROOT=$H prompt "$W2"; [ -f "$D/$S1.read" ] && ok || bad "close-signal: the word set in .local/config must mark"
+  sed -i.bak '/^term.read_word=/d' "$H/.local/config"; rm -f "$H/.local/config.bak" "$D/$S1.read"
   printf 'term.close_on_read=off\n' >> "$H/home.config"; rm -f "$D/$S1.read"
-  HOME_ROOT=$H prompt "Прочитав"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: off must do nothing"
+  HOME_ROOT=$H prompt "$RW"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: off must do nothing"
   printf '{"hook_event_name":"Stop","session_id":"../../x"}' | HOME_ROOT=$H "$CS"; [ $? = 0 ] && ok || bad "close-signal: a bad session id must exit 0 and do nothing"
 fi
 

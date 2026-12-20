@@ -1,6 +1,6 @@
 ---
 name: restart
-description: Restart an orchestrator (or any long session) in a fresh session with nothing lost. It writes a short handoff file, carries over every scheduled task and watch, tells peers the new address, then closes the old tab. Use when the owner says "restart the orchestrator", "restart this session", "fresh session", "перезапусти оркестратор", or a session has compacted many times.
+description: Restart an orchestrator (or any long session) in a fresh session with nothing lost. It writes a short handoff file, carries over every scheduled task and watch, tells peers the new address, then closes the old tab. Use when the owner says "restart the orchestrator", "restart this session", "fresh session" (or the same in the owner's language), or a session has compacted many times.
 ---
 
 # restart

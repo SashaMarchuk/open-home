@@ -12,8 +12,12 @@
 - **THEN** exit is 3 and `none` is not printed
 
 ### Requirement: HOME-550 The orchestrator records itself
-`term.sh orchestrator --claim` SHALL record the calling session as this home's orchestrator: an adopted entry with role `orchestrator`, taking over a lost or closed entry of the same session, typing nothing. It SHALL refuse with exit 3 when the caller's tab cannot be told, runs outside this home's folder, or is registered with another role, and change nothing then.
+`term.sh orchestrator --claim` SHALL record the calling session as this home's orchestrator: an adopted entry with role `orchestrator`, taking over a lost or closed entry of the same session, typing nothing. Before it records anything it SHALL mark lost every open entry whose tab and process are gone, as `term.sh reconcile` does, and print those `LOST` lines on stderr only. It SHALL refuse with exit 3 when the caller's tab cannot be told, runs outside this home's folder, or is registered with another role, and change nothing then.
 
 #### Scenario: A worker's tab
 - **WHEN** a registered worker runs `orchestrator --claim`
 - **THEN** exit is 3 and its entry keeps role `worker`
+
+#### Scenario: After a reboot
+- **WHEN** the orchestrator's entry is still open on a dead tab, tty and PID, and the same session runs in a new tab that runs `orchestrator --claim`
+- **THEN** exit is 0, the entry names the new tab, tty and PID with role `orchestrator`, and stdout holds only the orchestrator line

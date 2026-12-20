@@ -40,7 +40,7 @@
 #                                       per live session in this folder that no entry names, exit 1; tabs or
 #                                       processes that cannot be read: exit 3, never "none". Read only. Another
 #                                       home's orchestrator: HOME_ROOT=<its folder> with this term.sh. --claim first records the
-#                                       calling session as this home's orchestrator (adopted, typing nothing)
+#                                       calling session as this home's orchestrator (adopted, typing nothing), after marking lost entries as reconcile does (LOST lines on stderr)
 #   term.sh freeze ... --hard         -> see scripts/term/freeze.sh
 #   term.sh thaw [<id>|latest] ...    -> see scripts/term/thaw.sh
 #   term.sh reconcile [--dry-run]    -> "LOST <session_id> <tty>" per open entry whose tab AND process are gone;

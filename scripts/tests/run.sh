@@ -227,6 +227,15 @@ if sel home-log; then
   "$HL" new --title "Dies in codex" --body b --start --run-id codex-x >/dev/null 2>&1
   echo '{}' | env -u CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID=codex-x "$H/scripts/hooks/session-end"
   gh api repos/test/hl/issues/17/comments --jq '.[0].body' | grep -q 'codex resume codex-x' && ok || bad "session-end with only CODEX_THREAD_ID (no session id, no surface) must write a codex resume command"
+  # An answered question (the orchestrator removed only the label) is not restored by a later finish.
+  "$HL" new --title "Answered" --body "a" --ready >/dev/null
+  na=$(gh api 'repos/test/hl/issues?state=all' --jq 'map(select(.title == "Answered"))[0].number')
+  "$HL" start "$na" --run-id ans >/dev/null; "$HL" checkpoint "$na" --run-id ans --question "Red or blue?" >/dev/null
+  gh api -X DELETE "repos/test/hl/issues/$na/labels/needs-test" >/dev/null
+  "$HL" finish "$na" --run-id ans --text "Blue." >/dev/null
+  ! gh api "repos/test/hl/issues/$na/comments" --jq '.[0].body' | grep -q 'Open question for the owner' \
+    && [ -z "$(gh api "repos/test/hl/issues/$na" --jq '[.labels[].name]|join(",")')" ] \
+    && ok || bad "finish must drop a stored question whose owner label was removed (answered)"
 fi
 
 # ---------------------------------------------------------------- options

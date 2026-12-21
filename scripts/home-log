@@ -336,8 +336,13 @@ finish)
   OLD=""; [ -n "$OWN" ] && OLD=$(comment_body "$C" "$OWN")
   # A question stored before finish stays on the final comment, and the owner label with it, even on a
   # closed issue: the owner views list closed issues with that label. --clear-question drops both;
-  # a release hands the issue back, so it clears the question too.
+  # a release hands the issue back, so it clears the question too. The label is the truth: a stored
+  # question whose label is gone was answered (the orchestrator removed the label), so it is dropped.
   [ -n "$RELEASE" ] && CLEARQ=1
+  if [ "$CLEARQ" = 0 ] && [ -z "$QUESTION" ]; then
+    LBL=$(issue_labels) || exit 6
+    printf '%s\n' "$LBL" | grep -qxF -- "$NEEDS_LABEL" || CLEARQ=1
+  fi
   BODY_NEW=$(build_body "$NEWST" "$OLD")
   if [ -n "$OWN" ]; then patch_comment "$OWN" "$BODY_NEW"
   else post_comment "$BODY_NEW" >/dev/null || exit 6; fi

@@ -16,7 +16,9 @@
 #      now opens its one issue in that home with 'new --repo <its repo> --ready' and none here)
 #     (--handed: a worker session was launched for it; needs no claim, writes this run's comment
 #      as delegated with the session id in its own field and changes no label)
-#   home-log finish <n> [--text T | --text-file F] [--review | --release REASON]
+#   home-log finish <n> [--text T | --text-file F] [--review | --release REASON] [--question Q] [--clear-question]
+#     (an open question stored earlier, or given here, stays on the final comment and keeps the owner label,
+#      also on the closed issue, until --clear-question or the owner's answer removes it; --release clears it)
 #     (on the standing issue labelled dreams: one final comment per run; it stays open)
 #   home-log stub <n> --run-id ID          (used by the session-end hook)
 # Common: --repo OWNER/REPO (default: repo in home.config), --run-id ID.
@@ -332,11 +334,17 @@ finish)
   NEWST=final; [ -n "$RELEASE" ] && NEWST=released
   [ -n "$RELEASE" ] && [ "$TEXT_SET" = 0 ] && { TEXT="Released: $RELEASE"; TEXT_SET=1; }
   OLD=""; [ -n "$OWN" ] && OLD=$(comment_body "$C" "$OWN")
-  CLEARQ=1   # a finished run has no open question
-  if [ -n "$OWN" ]; then patch_comment "$OWN" "$(build_body "$NEWST" "$OLD")"
-  else post_comment "$(build_body "$NEWST" "")" >/dev/null || exit 6; fi
+  # A question stored before finish stays on the final comment, and the owner label with it, even on a
+  # closed issue: the owner views list closed issues with that label. --clear-question drops both;
+  # a release hands the issue back, so it clears the question too.
+  [ -n "$RELEASE" ] && CLEARQ=1
+  BODY_NEW=$(build_body "$NEWST" "$OLD")
+  if [ -n "$OWN" ]; then patch_comment "$OWN" "$BODY_NEW"
+  else post_comment "$BODY_NEW" >/dev/null || exit 6; fi
   remove_label needs-summary
-  remove_label "$NEEDS_LABEL"
+  if [ -n "$(old_field "$BODY_NEW" "Open question for the owner")" ]; then
+    issue_labels | grep -qxF -- "$NEEDS_LABEL" || add_label "$NEEDS_LABEL"
+  else remove_label "$NEEDS_LABEL"; fi
   if [ "$STANDING" = 1 ]; then :
   elif [ -n "$RELEASE" ]; then set_status ready
   elif [ "$REVIEW" = 1 ]; then set_status review

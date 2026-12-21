@@ -3,6 +3,8 @@
 #   scripts/home-sweep [--same-repo]
 # Prints one line per finding:  SWEEP <kind> <repo>#<n> <detail>
 #   closed-no-final        closed issue whose comments hold no final home-log comment
+#   question-closed        closed issue (recent) that still carries the owner label: a question kept at finish
+#                          waits on the owner (home-log finish --clear-question, or the answer, removes it)
 #   stale-claim            status:claimed issue whose active comment is older than sweep.stale_hours
 #                          (default 24; also the age after which the orchestrator may take a dead claim over;
 #                          0 turns the check off)
@@ -52,6 +54,9 @@ while read -r n; do
   [ -n "$n" ] || continue
   if ! has_final "$R" "$n"; then echo "SWEEP closed-no-final $R#$n"; label_summary "$R" "$n"; fi
 done
+NEEDS=$(cfg labels.needs_owner needs-owner)
+printf '%s' "$CLOSED" | jq -r --arg q "$NEEDS" --arg r "$R" '.[] | select(has("pull_request") | not)
+  | select([.labels[].name] | index($q)) | "SWEEP question-closed \($r)#\(.number)"'
 
 # 2. Stale claims and 3. delegated issues whose child closed.
 OPEN=$(gh api "repos/$R/issues?state=open&per_page=100" 2>"$GHERR") || gh_failed "$GHERR"

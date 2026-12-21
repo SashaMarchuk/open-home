@@ -24,7 +24,7 @@ A question to the owner SHALL go through the surface's ask tool with context fir
 - **THEN** the closed issue keeps the owner label, its final comment shows the question, and the owner views below list it
 
 ### Requirement: HOME-018 Answered questions are relayed
-The orchestrator SHALL treat an issue, open or closed, with the owner label whose newest comment has no home-log marker as answered, relay it to the owning session with the text "look at issue #n" and nothing else, or run the task, and then remove the owner label.
+The orchestrator SHALL treat an issue, open or closed, with the owner label whose newest comment has no home-log marker and was written by the owner (the GitHub account the home uses, or an owner account the home's rules name) as answered, never treat a comment by anyone else as an answer, relay it to the owning session with the text "look at issue #n" and nothing else, or run the task, and then remove the owner label.
 
 #### Scenario: Answer on the phone
 - **WHEN** the owner answers in an issue comment

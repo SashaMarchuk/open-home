@@ -9,7 +9,8 @@
 #                                      label on an open issue prints as without it.
 # Per home it prints:
 #   == <name> <repo> (<role>)          "== this <repo> (this home)" for this home
-#   question #<n> <title>              open issue with that home's owner label (labels.needs_owner)
+#   question #<n> <title>              open issue with that home's owner label (labels.needs_owner);
+#                                      "question #<n> <title> (closed)": a closed one with it (a question kept at finish)
 #   <state> #<n> <title>               every other open issue: blocked, claimed, frozen (title "Freeze ..."),
 #                                      parked, review, delegated, ready, inbox, or open (no status label)
 #   session <live|lost|stopped?|starting> <tty|-> <session id> #<issue|-> <role>
@@ -56,9 +57,11 @@ cfg_all_keys() {
 }
 
 issues_of() { # issues_of <repo> <owner label>: one line per open issue, or "issues: ..." lines
-  local raw
+  local raw closed
+  # Closed issues count only with the owner label: a question kept at finish (home-log) still waits on the owner.
   if ! raw=$(gh api --paginate "repos/$1/issues?state=open&per_page=100" 2>/dev/null) ||
-     ! raw=$(printf '%s' "$raw" | jq -s 'add // []' 2>/dev/null); then
+     ! closed=$(gh api --paginate "repos/$1/issues?state=closed&labels=$2&per_page=100" 2>/dev/null) ||
+     ! raw=$(printf '%s\n%s' "$raw" "$closed" | jq -s 'add // []' 2>/dev/null); then
     echo "issues: cannot read $1"; return 0
   fi
   printf '%s' "$raw" | jq -r --arg q "$2" --argjson byunit "$BYUNIT" '
@@ -76,8 +79,9 @@ issues_of() { # issues_of <repo> <owner label>: one line per open issue, or "iss
     def rank: {"question":0,"blocked":1,"claimed":2,"frozen":3,"parked":4,"review":5,"delegated":6,"ready":7,"inbox":8,"open":9}[.];
     [.[] | select(has("pull_request") | not) | select([.labels[].name] | index("dreams") | not)
       | {k: kind, n: .number, t: (.title | gsub("[\r\n\t]"; " ")),
+         c: (.state == "closed"),
          u: [.labels[].name | select(startswith("unit:")) | .[5:] | gsub("[\r\n\t ]"; "") | select(length > 0)] | unique}]
-    | def line: "\(.k) #\(.n) \(.t)";
+    | def line: "\(.k) #\(.n) \(.t)\(if .c then " (closed)" else "" end)";
       if length == 0 then "issues: none open"
       elif $byunit and ([.[].u[]] | length > 0) then sort_by((.k | rank), .n) as $all
         | (([$all[].u[]] | unique)[] as $s | "-- unit \($s)", ($all[] | select(.u | index($s)) | line)),

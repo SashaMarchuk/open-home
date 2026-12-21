@@ -70,7 +70,7 @@ Every task of a home is a GitHub issue, and `scripts/home-log` is the only write
 - **THEN** it exits 5, the comment is unchanged and it says to run `home-log start` to work on the issue again
 
 ### Requirement: HOME-005 Finish
-`home-log finish <n>` SHALL refuse with exit 3 while another run holds an active comment on the issue, otherwise write the run's final comment without an open question, remove `needs-summary` and the owner label, then close the issue as completed with no status label, or with `--review` set `status:review` and leave it open, or with `--release <reason>` mark the comment `released` and return the issue to `status:ready`, or on the standing Dreams issue keep its status labels and leave it open.
+`home-log finish <n>` SHALL refuse with exit 3 while another run holds an active comment on the issue, otherwise write the run's final comment, keeping an open question stored earlier or given with `--question` unless `--clear-question` or `--release` is passed, remove `needs-summary`, keep the owner label exactly while the final comment holds a question and remove it otherwise, then close the issue as completed with no status label, or with `--review` set `status:review` and leave it open, or with `--release <reason>` mark the comment `released` and return the issue to `status:ready`, or on the standing Dreams issue keep its status labels and leave it open.
 
 #### Scenario: Plain finish
 - **WHEN** `home-log finish 9 --text "Result: <link>"` runs
@@ -88,8 +88,12 @@ Every task of a home is a GitHub issue, and `scripts/home-log` is the only write
 - **WHEN** a finished issue is reopened and a new run starts and then finishes it
 - **THEN** the older final comment does not block the finish
 
+#### Scenario: Open question kept
+- **WHEN** a run whose comment holds an open question finishes without `--clear-question`
+- **THEN** the final comment still holds the question, the issue is closed and keeps the owner label
+
 #### Scenario: Open question cleared
-- **WHEN** a run whose comment holds an open question finishes
+- **WHEN** the run finishes, again or the first time, with `--clear-question`
 - **THEN** the final comment holds no open question and the owner label is removed
 
 #### Scenario: Standing Dreams issue

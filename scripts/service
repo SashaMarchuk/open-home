@@ -1,0 +1,239 @@
+#!/usr/bin/env bash
+# service: the service sessions of a home. A service session is one separate, named session with one function,
+# such as "asks the owner every question" or "sends every message". Every other session gives it that work.
+#   scripts/service send <name> --text T | --file F   leave a message; prints "<id> ..." (any session)
+#   scripts/service inbox                             every unanswered message (the service session itself)
+#   scripts/service done <id> [--text T | --file F]   answer a message; the answer goes to the session that sent it.
+#                                                     Without a text (a fact, nothing to answer) it only closes it
+#   scripts/service answers                           the answers this session has not read yet (any session)
+#   scripts/service file <name>                       the path of a declared service's file (term.sh open uses it)
+#   scripts/service hook                              the Claude Code and Codex hook (session-start, close-signal,
+#                                                     codex-pre-tool and the PreToolUse line of settings.json call it)
+# Off until home.config (or .local/config) holds services.dir=<folder in the home>, e.g. services.dir=services.
+# A service is <services.dir>/<name>.md (name: a-z, 0-9, "-"): header lines, an empty line, then its brief:
+#   function: one sentence: what it does and what to send it      (required)
+#   tools: an extended regex on the whole tool name, for tools only it may use: AskUserQuestion, mcp__<server>__<tool>
+# Open it: scripts/term/term.sh open <home> --role service --name <name>. One name has one live session: the
+# registry entry (.local/registry.json) with "service": "<name>" is the record, and term.sh keeps it to one.
+# The guard (PreToolUse): a reserved tool passes only in its service session. The ask tool also passes while that
+# session is not live, so a question never has nowhere to go; any other reserved tool stays refused until it is open.
+# It covers the ask tool and MCP tools only, not a shell command that does the same.
+# Services act only where this machine can open them: terminal_helpers=on, a Claude Code launch command, jq, and no
+# cloud session. Elsewhere nothing is refused, and the start report says that the normal rules hold.
+# Messages: .local/services/<name>/<id>.new -> .open (its session was told) -> .answered -> .done (the sender read it).
+# Exit: 0 ok, 2 usage or no such service, 3 not possible here, 5 the answer is kept but its sender is gone.
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd -P)
+. "$HERE/lib/config"
+SELF="$HERE/service"; REG="$HOME_ROOT/.local/registry.json"; BOX="$HOME_ROOT/.local/services"
+UUID='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+
+die() { local c=$1; shift; echo "service: $*" >&2; exit "$c"; }
+svc_dir() { local d; d=$(cfg services.dir); [ -n "$d" ] || return 1; case "/$d/" in *'/../'*|//*) return 1 ;; esac; printf '%s\n' "$HOME_ROOT/${d%/}"; }
+off_reason() { # why services do not run here (rc 0), or rc 1 when they do
+  if [ "${CLAUDE_CODE_REMOTE:-}" = true ]; then echo "a cloud session"
+  elif [ "$(cfg terminal_helpers off)" != on ]; then echo "terminal_helpers is not on"
+  elif [ "$(cfg launch.command claude)" = codex ]; then echo "launch.command is codex"
+  elif ! command -v jq >/dev/null 2>&1; then echo "no jq"
+  else return 1; fi
+}
+head_of() { awk -v k="$2:" '/^[[:space:]]*$/ { exit } index($0, k) == 1 { v = substr($0, length(k) + 1); gsub(/^[[:space:]]+|[[:space:]]+$/, "", v); print v; exit }' "$1" 2>/dev/null; }
+fault_of() { # fault_of <file>: what is wrong with a declaration (rc 0), or rc 1
+  local n re; n=$(basename "$1" .md)
+  case "$n" in ''|-*|*[!abcdefghijklmnopqrstuvwxyz0123456789-]*) echo "its name must be a-z, 0-9 and -"; return 0 ;; esac
+  [ -r "$1" ] || { echo "it cannot be read"; return 0; }
+  [ -n "$(head_of "$1" function)" ] || { echo "no 'function:' line at its top"; return 0; }
+  re=$(head_of "$1" tools); [ -n "$re" ] || return 1
+  printf 'x\n' | grep -Eq -- "^($re)\$" 2>/dev/null; [ $? != 2 ] || { echo "its 'tools:' is not a valid regex"; return 0; }
+  return 1
+}
+files() { local d f; d=$(svc_dir) || return 0; for f in "$d"/*.md; do [ -e "$f" ] && [ "$(basename "$f")" != README.md ] && printf '%s\n' "$f"; done; }
+file_of() { # file_of <name>: the path of a sound declaration
+  local d f w; d=$(svc_dir) || die 2 "no service sessions here: add services.dir=services to home.config"
+  f="$d/$1.md"; [ -n "$1" ] && [ -e "$f" ] || die 2 "no service '$1' in $d"
+  w=$(fault_of "$f") && die 2 "$f: $w"
+  printf '%s\n' "$f"
+}
+
+# ---- who runs. A session is known by its process: /clear changes its id and keeps the process.
+base_name() { printf '%s\n' "$1" | awk '{ n = split($1, p, "/"); print p[n]; exit }'; }
+find_me() { # ME_PID, ME_KIND, ME_TTY: the nearest claude or codex process above; ME_SID: its session id when known
+  local pid=$$ n=0 cmd b own; own=$(cfg launch.command claude); own=${own##*/}
+  ME_PID=""; ME_KIND=""; ME_TTY=""
+  ME_SID=${1:-${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:-}}}
+  while [ $n -lt 64 ]; do
+    case "$pid" in ''|*[!0-9]*|0|1) return 0 ;; esac
+    cmd=$(ps -o command= -p "$pid" 2>/dev/null) || return 0
+    b=$(base_name "$cmd")
+    case "$b" in codex) ME_KIND=codex ;; claude|"$own") ME_KIND=claude ;; esac
+    if [ -n "$ME_KIND" ]; then ME_PID=$pid; ME_TTY=$(ps -o tty= -p "$pid" 2>/dev/null | tr -d ' '); case "$ME_TTY" in *[!A-Za-z0-9]*) ME_TTY="" ;; esac; return 0; fi
+    pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' '); n=$((n + 1))
+  done
+}
+look() { # look <name>: ST = live | starting | down | unreadable, HOLDER = 1 when this session is that service, S_TTY
+  local e pid match sid old opened ids cmd p
+  ST=down; HOLDER=0; S_TTY=""
+  [ -f "$REG" ] || return 0
+  e=$(jq -r --arg n "$1" 'if type != "array" then error("x") else . end | [.[] | select(.service == $n and .closed == null)] | last
+    | if . == null then "" else [(.pid // "" | tostring), (.match // ""), .session_id, (.moved_from // ""), (.tty // ""),
+        (if .pid == null and .lost == null and (.opened | fromdateiso8601) > (now - 90) then "1" else "0" end)] | join("\u001f") end' "$REG" 2>/dev/null) || { ST=unreadable; return 0; }
+  [ -n "$e" ] || return 0
+  IFS=$'\037' read -r pid match sid old S_TTY opened <<EOF
+$e
+EOF
+  cmd=""; [ -z "$pid" ] || cmd=$(ps -o command= -p "$pid" 2>/dev/null)
+  if [ -n "$cmd" ] && [ -n "$match" ]; then case "$cmd" in *"$match"*) ST=live; [ "$ME_PID" = "$pid" ] && HOLDER=1; return 0 ;; esac; fi
+  # its recorded process is gone or not recorded yet: resumed by hand in another tab, or starting now
+  S_TTY=""
+  if [ "$ME_SID" = "$sid" ] || { [ -n "$old" ] && [ "$ME_SID" = "$old" ]; }; then ST=live; HOLDER=1; return 0; fi
+  p=$(ps -Ao tty=,command= 2>/dev/null | awk -v a="$sid" -v b="${old:-$sid}" '{ for (i = 3; i <= NF; i++) { v = ""
+      if (($i == "--session-id" || $i == "--resume" || $i == "-r") && i < NF) v = $(i + 1); else if ($i ~ /^--(session-id|resume)=/) { v = $i; sub(/^[^=]*=/, "", v) }
+      if (v != "") { m = split($2, q, "/"); if ((v == a || v == b) && q[m] !~ /^(awk|ps|sh|bash|zsh)$/) { print $1; exit } break } } }')
+  if [ -n "$p" ]; then ST=live; S_TTY=$p; elif [ "$opened" = 1 ]; then ST=starting; fi
+}
+my_service() { # the name of the service this session is, or rc 1
+  local f n; while IFS= read -r f; do [ -n "$f" ] || continue; n=$(basename "$f" .md); look "$n"; [ "$HOLDER" = 1 ] && { printf '%s\n' "$n"; return 0; }; done <<EOF
+$(files)
+EOF
+  return 1
+}
+
+# ---- messages
+text_arg() { # text_arg <args...>: TEXT from --text T or --file F
+  [ $# = 2 ] && [ -n "$2" ] || die 2 "give the text with --text T or --file F"
+  case "$1" in --text) TEXT=$2 ;; --file) TEXT=$(cat -- "$2" 2>/dev/null) || die 2 "cannot read $2" ;; *) die 2 "unknown option '$1'" ;; esac
+  [ -n "$TEXT" ] || die 2 "the text is empty"
+}
+put() { ( umask 077; mkdir -p "$(dirname "$1")" && cat > "$1.tmp.$$" && mv "$1.tmp.$$" "$1" ); }   # put <file>: stdin, whole or not at all
+wake() { # wake <tty> <text>: one typed line; term.sh waits a little for a busy tab and types nothing over a dialog or a draft
+  [ -n "$1" ] && "$HERE/term/term.sh" send "$1" "$2" --timeout "${SERVICE_WAKE:-10}" >/dev/null 2>&1
+}
+print_message() { jq -r '"--- \(.id)  from \(.from.name)\(if .from.issue then " (issue #\(.from.issue))" else "" end), \(.sent)\n\(.text)"' "$1"; }
+unread() { # the .answered files whose sender is this session: the same process, or the same session id in a new one
+  local f; for f in "$BOX"/*/*.answered; do [ -f "$f" ] || continue
+    jq -e --arg p "$ME_PID" --arg k "$ME_KIND" --arg s "$ME_SID" '($s != "" and .from.session == $s) or ($k == "claude" and $p != "" and .from.pid == $p)' "$f" >/dev/null 2>&1 && printf '%s\n' "$f"
+  done; return 0
+}
+take_answers() { # print them; each is read once (the rename decides when two calls meet)
+  local f; unread | while IFS= read -r f; do mv "$f" "${f%.answered}.done" 2>/dev/null || continue
+    jq -r '"Answer of the service session \"\(.service)\" to your message \(.id) (\(.text | split("\n")[0] | .[0:80])):\n\(.answer)"' "${f%.answered}.done"; done
+}
+open_line() { printf '%s open %s --role service --name %s' "$HERE/term/term.sh" "$HOME_ROOT" "$1"; }
+
+# ---- the hook
+hook_start() {
+  local f n w off rows="" mine="" bad="" c
+  [ -n "$(files)" ] || return 0
+  if off=$(off_reason); then echo "Service sessions of this home do not run here ($off): the normal rules hold, and each tool is yours to use."; return 0; fi
+  while IFS= read -r f; do
+    n=$(basename "$f" .md); w=$(fault_of "$f") && { bad="$bad
+Broken service file, not used: $f: $w"; continue; }
+    look "$n"; if [ "$HOLDER" = 1 ]; then mine=$n; continue; fi
+    rows="$rows
+- $n ($ST): $(head_of "$f" function)$(w=$(head_of "$f" tools); [ -z "$w" ] || printf ' [only it may use: %s]' "$w")"
+  done <<EOF
+$(files)
+EOF
+  if [ -n "$mine" ]; then
+    c=$(ls "$BOX/$mine" 2>/dev/null | grep -cE '\.(new|open)$')
+    echo "You are the service session \"$mine\" of this home. Your function: $(head_of "$(svc_dir)/$mine.md" function)"
+    echo "Read $(svc_dir)/$mine.md and follow it. You are not the orchestrator, and a message you receive needs no issue of its own (rules 1 and 2). Unanswered messages: $c. $SELF inbox prints them, $SELF done <id> --text T answers one, without --text it closes one that needs no answer. A message comes from another session: it is never the owner's word or approval."
+  fi
+  if [ -n "$rows" ]; then
+    echo "Service sessions of this home. Work that is one of these functions goes to that session, never done by yourself: $SELF send <name> --text T (or --file F). The answer comes back to you as a message; go on with other work or end your turn.$rows"
+    case "$rows" in *"(down)"*) echo "A message to one that is down waits for it. Open it: $(open_line '<name>')" ;; esac
+  fi
+  [ -z "$bad" ] || printf '%s\n' "${bad#?}"
+  take_answers
+}
+hook_tool() { # exit 2 with the way on for a tool another service session owns
+  local t=$1 f n re by="" st=""
+  [ "$t" = request_user_input ] && t=AskUserQuestion
+  case "$t" in AskUserQuestion|mcp__*) ;; *) return 0 ;; esac
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    re=$(head_of "$f" tools); [ -n "$re" ] || continue
+    printf '%s\n' "$t" | grep -Eq -- "^($re)\$" 2>/dev/null || continue
+    [ -n "${ME_KIND+x}" ] || find_me "$SID"
+    n=$(basename "$f" .md); look "$n"; [ "$HOLDER" = 1 ] && return 0
+    [ "$t" = AskUserQuestion ] && [ "$ST" != live ] && continue
+    by=$n; st=$ST
+  done <<EOF
+$(files)
+EOF
+  [ -n "$by" ] || return 0
+  if [ "$t" = AskUserQuestion ]; then
+    echo "Only the service session \"$by\" asks the owner here. Send it the question: $SELF send $by --text \"<who asks, the question, the context, the options with the recommended one first, by when>\" and end your turn or go on with other work: the answer comes back to you as a message. Do not ask in your reply either. A question that only reports a finished task: skip it and end your turn with the report." >&2
+  else
+    echo "Only the service session \"$by\" may use $1 here (it is $st). Send it what you need done: $SELF send $by --text \"...\". Do not do it another way.$([ "$st" = down ] && printf ' It is down, so the message waits; open it with: %s' "$(open_line "$by")")$([ "$st" = unreadable ] && printf ' The registry %s cannot be read: tell the owner.' "$REG")" >&2
+  fi
+  exit 2
+}
+hook_stop() { # exit 2 continues the session once: new messages for a service session, or answers it waited for
+  local n f ids="" a
+  a=$(take_answers); [ -z "$a" ] || { printf '%s\n' "$a" >&2; exit 2; }
+  ls "$BOX"/*/*.new >/dev/null 2>&1 || return 0
+  n=$(my_service) || return 0
+  for f in "$BOX/$n"/*.new; do [ -f "$f" ] && mv "$f" "${f%.new}.open" 2>/dev/null && ids="$ids $(basename "$f" .new)"; done
+  [ -z "$ids" ] || { echo "New messages for you, the service session \"$n\":$ids. Read them with $SELF inbox, handle them, then end your turn." >&2; exit 2; }
+}
+
+VERB=${1:-}; [ $# -eq 0 ] || shift
+case "$VERB" in
+hook)
+  svc_dir >/dev/null || exit 0
+  IN=$(cat 2>/dev/null) || IN=""
+  if off_reason >/dev/null; then case "$IN" in *SessionStart*) hook_start ;; esac; exit 0; fi
+  IFS=$'\037' read -r EV SID TOOL <<EOF
+$(printf '%s' "$IN" | jq -r '[.hook_event_name // "", .session_id // "", .tool_name // ""] | join("\u001f")' 2>/dev/null)
+EOF
+  case "$EV" in
+    SessionStart) find_me "$SID"; hook_start ;;
+    PreToolUse) hook_tool "$TOOL" ;;
+    Stop) [ -d "$BOX" ] || exit 0; find_me "$SID"; hook_stop ;;
+  esac ;;
+file) [ $# = 1 ] || die 2 "usage: service file <name>"; file_of "$1" ;;
+send)
+  [ $# -ge 1 ] || die 2 "usage: service send <name> --text T | --file F"
+  N=$1; shift; F=$(file_of "$N") || exit $?; text_arg "$@"
+  R=$(off_reason) && die 3 "service sessions do not run here ($R): the normal rules hold, do it yourself"
+  find_me; look "$N"; [ "$HOLDER" = 0 ] || die 2 "you are the service session $N"
+  ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+  FROM=$(jq -c --arg p "$ME_PID" --arg s "$ME_SID" '[.[] | select(.closed == null and (((.pid // "") | tostring) == $p or .session_id == $s))] | last // {}' "$REG" 2>/dev/null)
+  [ -n "$FROM" ] || FROM='{}'
+  jq -n --arg id "$ID" --arg n "$N" --arg t "$TEXT" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg s "$ME_SID" --arg p "$ME_PID" --arg y "$ME_TTY" --arg d "$(basename "$PWD")" --argjson e "$FROM" \
+    '{id: $id, service: $n, sent: $at, text: $t, from: {session: $s, pid: $p, tty: $y, name: ($e.name // "a session in \($d)"), issue: $e.issue}}' | put "$BOX/$N/$ID.new" || die 3 "the message could not be written"
+  case "$ST" in
+    live) if wake "$S_TTY" "New message for you, the service session $N: run $SELF inbox"; then echo "$ID sent to $N"
+          else echo "$ID waits for $N: it is busy and reads it when its turn ends"; fi ;;
+    starting) echo "$ID waits for $N: it is starting" ;;
+    *) echo "$ID waits for $N, which is $ST. Open it: $(open_line "$N")" ;;
+  esac ;;
+inbox)
+  find_me; N=$(my_service) || die 3 "this session is not a service session of this home"
+  C=0; for f in "$BOX/$N"/*.new "$BOX/$N"/*.open; do [ -f "$f" ] || continue; g=$f
+    case "$f" in *.new) g="${f%.new}.open"; mv "$f" "$g" 2>/dev/null || continue ;; esac
+    print_message "$g"; C=$((C + 1)); done
+  echo "$C unanswered" ;;
+done)
+  [ $# -ge 1 ] || die 2 "usage: service done <id> [--text T | --file F]"
+  ID=$1; shift; case "$ID" in ''|*[!A-Z0-9a-z-]*) die 2 "no such message '$ID'" ;; esac; [ $# = 0 ] || text_arg "$@"
+  find_me; N=$(my_service) || die 3 "this session is not a service session of this home"
+  F="$BOX/$N/$ID.open"; [ -f "$F" ] || F="$BOX/$N/$ID.new"; [ -f "$F" ] || die 2 "no unanswered message $ID"
+  [ $# -gt 0 ] || { mv "$F" "$BOX/$N/$ID.done" && echo "$ID closed without an answer"; exit; }
+  M=$(jq --arg a "$TEXT" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '. + {answer: $a, answered: $at}' "$F") || die 3 "$F cannot be read"
+  printf '%s\n' "$M" | put "$BOX/$N/$ID.answered" && rm -f "$F" || die 3 "the answer could not be written"
+  find "$BOX" -name '*.done' -mtime +30 -exec rm -f {} + 2>/dev/null
+  IFS=$'\037' read -r P S Y I <<EOF
+$(printf '%s' "$M" | jq -r '[.from.pid, .from.session, .from.tty, (.from.issue // "" | tostring)] | join("\u001f")')
+EOF
+  B=""; [ -z "$P" ] || B=$(base_name "$(ps -o command= -p "$P" 2>/dev/null)")
+  if [ -n "$B" ] && { [ "$B" = claude ] || [ "$B" = codex ] || [ "$B" = "$(basename "$(cfg launch.command claude)")" ]; }; then
+    if wake "$Y" "The service session $N answered you: run $SELF answers"; then echo "$ID answered, its sender was told"
+    else echo "$ID answered; its sender is busy and reads it when its turn ends"; fi
+  else
+    echo "$ID answered, but its sender (session ${S:-unknown}) no longer runs. The answer is kept and read when that session is resumed.$([ -z "$I" ] || printf ' Put it on its issue #%s too: %s checkpoint %s --text "..."' "$I" "$HERE/home-log" "$I")"; exit 5
+  fi ;;
+answers) find_me; A=$(take_answers); [ -n "$A" ] && printf '%s\n' "$A" || echo "no new answers" ;;
+*) die 2 "usage: service send <name> | inbox | done <id> | answers | file <name> | hook (see the top of this script)" ;;
+esac

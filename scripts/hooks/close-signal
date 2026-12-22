@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # close-signal: the owner's read answer closes a finished session. A Claude Code and Codex hook; it never
-# blocks a session and always exits 0. Off with term.close_on_read=off.
+# blocks a session and exits 0. Off with term.close_on_read=off. In a home with service sessions its Stop first
+# asks scripts/service hook, which may continue the session once for a new message or answer (exit 2).
 #   PostToolUse (AskUserQuestion, Claude Code): the owner picked the read word (term.read_word) as the only
 #       answer, with no note, and this session's run wrote its final home-log record after its last prompt
 #       (.local/finished/<run>, written by home-log finish) -> the read mark .local/close/<session>.read
@@ -15,6 +16,7 @@ HERE=$(cd "$(dirname "$0")/.." && pwd -P)
 . "$HERE/lib/config"
 IN=$(cat 2>/dev/null) || IN=""
 cfg_has_home || exit 0
+if [ -n "$(cfg services.dir)" ]; then case "$IN" in *'"Stop"'*) printf '%s' "$IN" | "$HERE/service" hook || exit $? ;; esac; fi
 [ "$(cfg term.close_on_read on)" = on ] || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 EV=$(printf '%s' "$IN" | jq -r '.hook_event_name // empty' 2>/dev/null)

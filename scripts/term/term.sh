@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # term.sh: open, read, type into and close terminal tabs (iTerm2) for this home.
 #
-#   term.sh open <dir> [--issue N] [--role worker|orchestrator] [--group G] [--name TEXT] [--tmux] [--brief TEXT | --brief-file F]
+#   term.sh open <dir> [--issue N] [--role worker|orchestrator|service] [--group G] [--name TEXT] [--tmux] [--brief TEXT | --brief-file F]
 #                                    (placed in its group's window when term.groups is set or --group is given, in
 #                                    the window term.role.<role>.window names when that is set; started with
 #                                    --name: TEXT, else the default name, see "Session names" in sessions.sh;
@@ -1394,7 +1394,29 @@ EOF
   echo "$n"
 }
 
-reserve() { # reserve <json entry> <role>: add the entry unless the worker cap is reached
+service_holder() { # service_holder <service name> -> why its session counts as live (rc 0), or rc 1; caller holds the lock
+  # Live: its recorded process runs, it was opened a moment ago, or its session id runs in another tab (resumed by hand).
+  local e pid tty cmd sid ids
+  e=$(reg_read -c --arg n "$1" --argjson w "$((OPEN_WAIT + 60))" '[.[] | select(.service == $n and .closed == null)] | last // empty
+    | . + {fresh: (.pid == null and .lost == null and (.opened | fromdateiso8601) > (now - $w))}') || { echo "the registry cannot be read"; return 0; }
+  [ -n "$e" ] || return 1
+  sid=$(printf '%s' "$e" | jq -r .session_id)
+  if pid_alive_as "$(printf '%s' "$e" | jq -r '.pid // ""')" "$(printf '%s' "$e" | jq -r '.match // ""')"; then
+    echo "session $sid on $(printf '%s' "$e" | jq -r '.tty // "no tty"')"; return 0
+  fi
+  printf '%s' "$e" | jq -e .fresh >/dev/null && { echo "session $sid, still starting"; return 0; }
+  ids=$(printf '%s' "$e" | jq -r '.session_id, (.moved_from // empty)')
+  while read -r pid tty cmd; do
+    [ "$(first_base "$cmd")" = "$(launch_name)" ] || continue
+    sid=$(cmdline_sid "$cmd"); [ -n "$sid" ] || continue
+    printf '%s\n' "$ids" | grep -qxF -- "$sid" && { echo "session $sid, resumed by hand on $tty (term.sh adopt $tty records it)"; return 0; }
+  done <<EOF
+$(be_procs)
+EOF
+  return 1
+}
+
+reserve() { # reserve <json entry> <role>: add the entry unless the worker cap is reached or its service has a live session
   local cap n
   cap=$(cfg term.max_workers 4)
   reg_lock || die 3 "could not lock the registry"
@@ -1402,7 +1424,13 @@ reserve() { # reserve <json entry> <role>: add the entry unless the worker cap i
     n=$(count_live_workers)
     if [ "$n" -ge "$cap" ]; then reg_unlock; die 3 "worker cap reached ($n of $cap open); not opening a tab"; fi
   fi
-  reg_write --argjson e "$1" '. + [$e]' || { reg_unlock; die 3 "registry write failed"; }
+  if [ "$2" = service ]; then
+    n=$(service_holder "$(printf '%s' "$1" | jq -r .service)") && { reg_unlock; die 3 "this service has a live session already ($n); not opening a second one"; }
+  fi
+  # One service name sits on one entry: the entry that had it is closed as replaced, and resume, thaw and adopt refuse it.
+  reg_write --argjson e "$1" 'map(if $e.service != null and .service == $e.service
+      then del(.service) + {closed: (.closed // $e.opened), closed_reason: "replaced"} else . end) + [$e]' ||
+    { reg_unlock; die 3 "registry write failed"; }
   reg_unlock
 }
 
@@ -1453,15 +1481,23 @@ tag_entry() { # tag_entry <session id> <tty> <tab id>: tag the tab with its plac
     be_sleep "$POLL"
   done
 }
-close_signal_settings() { # " --settings '<json>'": the close-signal hooks for a Claude Code tab in any folder; empty when off
+close_signal_settings() { # close_signal_settings [<session id>] -> " --settings '<json>'": the close-signal hooks for a Claude Code tab in any folder; empty when off
   # A session started outside the home does not read the home's .claude/settings.json; these hooks reach it anyway.
-  local c
-  [ "$(cfg term.close_on_read on)" = on ] || return 0
+  # With service sessions declared (scripts/service) the tab gets their hook too: the guard everywhere, the start
+  # report only outside the home (there session-start prints it). A tab in another home follows that home's services.
+  local c s="" cwd
   c="$(shq "$TERM_SH_DIR/../hooks/close-signal")"
-  printf ' --settings %s' "$(shq "$(jq -cn --arg c "$c" '{hooks: {
+  if [ -n "$(cfg services.dir)" ]; then
+    cwd=$(reg_read -r --arg s "${1:-}" '[.[] | select(.session_id == $s)] | last | .cwd // ""')
+    if [ "$cwd" = "$(cd "$HOME_ROOT" && pwd -P)" ]; then s=guard; elif [ ! -f "$cwd/home.config" ]; then s=all; fi
+  fi
+  [ "$(cfg term.close_on_read on)" = on ] || [ -n "$s" ] || return 0
+  printf ' --settings %s' "$(shq "$(jq -cn --arg c "$c" --arg s "$s" --arg v "$(shq "$TERM_SH_DIR/../service") hook" '{hooks: ({
     PostToolUse: [{matcher: "AskUserQuestion", hooks: [{type: "command", command: $c}]}],
     UserPromptSubmit: [{hooks: [{type: "command", command: $c}]}],
-    Stop: [{hooks: [{type: "command", command: $c}]}]}}')")"
+    Stop: [{hooks: [{type: "command", command: $c}]}]}
+    + (if $s == "" then {} else {PreToolUse: [{matcher: "AskUserQuestion|mcp__.*", hooks: [{type: "command", command: $v}]}]} end)
+    + (if $s == "all" then {SessionStart: [{hooks: [{type: "command", command: $v}]}]} else {} end))}')")"
 }
 launch_tab() { # launch_tab <sid> <command line> <match> [<window id>|new|current] [process name] [prompt word]: open, record tty/tab/window/pid, print the triple
   # <command line> is the command and its options; [prompt word] is the brief or message as one shell word
@@ -1470,7 +1506,7 @@ launch_tab() { # launch_tab <sid> <command line> <match> [<window id>|new|curren
   [ -n "$name" ] || name=$(launch_name)
   # a Claude Code session starts with its name (see "Session names" in sessions.sh); a Codex one as recorded
   [ "$name" = codex ] || line=$(named_line "$line" "$sid")
-  [ "$name" = codex ] || line="$line$(close_signal_settings)"
+  [ "$name" = codex ] || line="$line$(close_signal_settings "$sid")"
   [ -z "${6:-}" ] || line="$line $6"
   tabcmd=$(launch_command "$line") || { reg_set "$sid" '{closed: $c}' --arg c "$(now_utc)"; die 3 "no tab was opened"; }
   out=$(be_open "$tabcmd" "${4:-current}") || { reg_set "$sid" '{closed: $c}' --arg c "$(now_utc)"; die 4 "could not open a tab"; }
@@ -1519,7 +1555,7 @@ record_profile() { # record_profile <sid> <pid> <role> <dir>: the resume line na
 cmd_open() {
   local dir="" issue="" role=worker brief="" brief_file="" sid prefix line resume match entry group="" gfrom win=current out
   local name="" place="" prompt tmux=0 tty
-  [ $# -ge 1 ] || die 2 "usage: open <dir> [--issue N] [--role worker|orchestrator] [--group G] [--name T] [--tmux] [--brief T|--brief-file F]"
+  [ $# -ge 1 ] || die 2 "usage: open <dir> [--issue N] [--role worker|orchestrator|service] [--group G] [--name T] [--tmux] [--brief T|--brief-file F]"
   dir=$1; shift
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1534,7 +1570,7 @@ cmd_open() {
     esac
   done
   need_helpers claude
-  case "$role" in worker|orchestrator) ;; *) die 2 "role must be worker or orchestrator" ;; esac
+  case "$role" in worker|orchestrator|service) ;; *) die 2 "role must be worker, orchestrator or service" ;; esac
   case "$issue" in *[!0-9]*) die 2 "issue must be a number" ;; esac
   case "$brief" in *"
 "*) die 2 "the brief must be one line; use --brief-file for more" ;; esac
@@ -1542,6 +1578,12 @@ cmd_open() {
 "*) die 2 "the name must be one line" ;; esac
   [ -z "$brief_file" ] || [ -f "$brief_file" ] || die 2 "no brief file '$brief_file'"
   dir=$(cd "$dir" 2>/dev/null && pwd -P) || die 2 "no such directory"
+  if [ "$role" = service ]; then   # a service session this home declares (scripts/service): it runs in the home, with no issue
+    out=$("$TERM_SH_DIR/../service" file "$name") || exit 2
+    [ -z "$issue" ] || die 2 "a service session has no issue"
+    [ "$dir" = "$(cd "$HOME_ROOT" && pwd -P)" ] || die 2 "a service session runs in the home that declares it ($HOME_ROOT)"
+    [ -n "$brief$brief_file" ] || brief="You are the service session $name. Read $out and follow it. Then run scripts/service inbox and handle what waits."
+  fi
   if [ -n "$group" ]; then
     group_known "$group" || die 2 "unknown group '$group' (term.groups in .local/config: $(groups_list | tr '\n' ' '))"
   fi
@@ -1577,7 +1619,7 @@ EOF
     '{session_id: $sid, tty: null, pid: null, cwd: $cwd, issue: (if $issue == "" then null else ($issue | tonumber) end),
       resume: $resume, opened: $opened, closed: null, role: $role, tab: null, match: $match,
       group: (if $group == "" then null else $group end), group_from: (if $gfrom == "" then null else $gfrom end)}
-      + (if $name == "" then {} else {name: $name} end)')
+      + (if $name == "" then {} else {name: $name} end) + (if $role == "service" then {service: $name} else {} end)')
   reserve "$entry" "$role"
   out=$(launch_tab "$sid" "$line" "$match" "$win" "" "$prompt") || exit $?
   record_profile "$sid" "${out##* }" "$role" "$dir"
@@ -1849,7 +1891,7 @@ cmd_close() {
     # a worker tab this home opened: only the final comment of its own run counts. The owner's own tab and an
     # orchestrator tab (it hands its issue to workers, so another run writes the final): a final of any run
     if [ "$T_ADOPTED" = 1 ] || [ "$T_ROLE" = orchestrator ]; then issue_finished "$repo" "$issue"; else issue_finished "$repo" "$issue" "$(run_id)"; fi
-  elif [ "$adopt" = 0 ] || [ "$T_ADOPTED" = 0 ]; then
+  elif [ "$T_ROLE" != service ] && { [ "$adopt" = 0 ] || [ "$T_ADOPTED" = 0 ]; }; then   # a service session has no issue
     die 2 "close needs the issue number (--issue N, or one recorded at open)"
   fi
   if [ "$T_ALIVE" = 1 ]; then
@@ -2207,6 +2249,9 @@ cmd_resume() {
   if [ "$role" = worker ] && [ "$(count_live_workers)" -ge "$(cfg term.max_workers 4)" ]; then
     reg_unlock; die 3 "worker cap reached; not resuming"
   fi
+  # read again under the lock: another resume may have reopened it, or a new session taken its service
+  reg_read -e --arg s "$sid" 'any(.[]; .session_id == $s and .closed != null and .closed_reason != "replaced")' >/dev/null ||
+    { reg_unlock; die 3 "session $sid was reopened meanwhile, or another session replaced it as a service; not resuming"; }
   reg_write --arg s "$sid" --arg o "$(now_utc)" \
     'map(if .session_id == $s then . + {closed: null, parked: false, opened: $o, pid: null, tty: null, tab: null, match: $s} else . end)' ||
     { reg_unlock; die 3 "registry write failed"; }

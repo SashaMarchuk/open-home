@@ -1,0 +1,202 @@
+#!/bin/bash
+# Tests for service sessions: scripts/service with its hook, and role "service" in scripts/term (fake backend; no real
+# tab is touched, nothing is signalled but the stand-in processes this file starts). Exit 0 when all pass.
+set -u
+ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
+mkdir -p "$ROOT/.local"
+T=$(mktemp -d "$ROOT/.local/service-test.XXXXXX") || exit 1
+KIDS=""
+trap 'for k in $KIDS; do kill "$k" 2>/dev/null; wait "$k" 2>/dev/null; done; rm -rf "${T:?}"' EXIT
+unset GH_CONFIG_DIR CLAUDE_CODE_SESSION_ID CLAUDE_CONFIG_DIR CODEX_THREAD_ID CLAUDE_CODE_REMOTE HOME_ROOT
+export PATH="$ROOT/scripts/tests/stubs:$PATH" GH_STUB_DIR="$T/gh" HOME_LOG_SETTLE=0 SERVICE_WAKE=0
+export TERM_SH_BACKEND=fake TERM_FAKE_DIR="$T/fake" TERM_SH_POLL=0.05 TERM_SH_SETTLE=0 TERM_SH_OPEN_WAIT=2 TERM_SH_EXIT_WAIT=1 TERM_SH_LOCK_TIMEOUT=10
+mkdir -p "$GH_STUB_DIR"
+PASS=0; FAIL=0
+ok() { PASS=$((PASS + 1)); }
+bad() { FAIL=$((FAIL + 1)); echo "FAIL: $*" >&2; }
+check() { local n=$1; shift; if "$@" >>"$T/check.log" 2>&1; then ok; else bad "$n"; fi; }
+not() { ! "$@"; }
+has() { case "$1" in *"$2"*) return 0 ;; esac; return 1; }
+
+H="$T/home"; mkdir -p "$H/.local" "$H/services" "$T/work"; cp -R "$ROOT/scripts" "$H/"; H=$(cd "$H" && pwd -P)
+SVC="$H/scripts/service"; TS="$H/scripts/term/term.sh"; REG="$H/.local/registry.json"; BOX="$H/.local/services"
+( cd "$H" && git init -q -b main )
+conf() { printf '%s\n' repo=test/home services.dir=services > "$H/home.config"; printf '%s\n' terminal_helpers=on term.max_workers=4 term.layout=tabs "$@" > "$H/.local/config"; }
+conf
+printf 'function: asks the owner every question\ntools: AskUserQuestion\n\nBrief: ask in bundles.\n' > "$H/services/questions.md"
+printf 'function: sends every message\ntools: mcp__chat__(post|reply)\n\nBrief.\n' > "$H/services/sender.md"
+printf 'function: keeps the timeline; send it every new fact\n\nBrief.\n' > "$H/services/timeline.md"
+A=abcdefab-cdef-4abc-8def-abcdefabcd01; B=abcdefab-cdef-4abc-8def-abcdefabcd02; C=abcdefab-cdef-4abc-8def-abcdefabcd03
+D=abcdefab-cdef-4abc-8def-abcdefabcd04; N=abcdefab-cdef-4abc-8def-abcdefabcd09
+
+# a stand-in session: a process named "claude" that runs the commands put into its folder, so scripts see it above them
+cat > "$T/agent.sh" <<'E'
+d=$1; echo $$ > "$d/pid"
+while :; do for f in "$d"/*.cmd; do [ -f "$f" ] || continue; b=${f%.cmd}; mv "$f" "$b.run"; /bin/bash "$b.run" > "$b.out" 2> "$b.err" < "$b.in"; echo $? > "$b.tmp"; mv "$b.tmp" "$b.rc"; done; sleep 0.05; done
+E
+agent() { # agent <name> <args...>
+  mkdir -p "$T/a/$1"; local n=$1 i=0; shift
+  ( exec -a claude /bin/bash "$T/agent.sh" "$T/a/$n" "$@" ) & KIDS="$KIDS $!"
+  until [ -s "$T/a/$n/pid" ] || [ $i -ge 100 ]; do sleep 0.05; i=$((i + 1)); done
+}
+K=0
+as() { # as <agent> <stdin> <shell text>: run it below that session; OUT, ERR, RC
+  local d="$T/a/$1" b i=0; K=$((K + 1)); b="$d/$K"
+  printf '%s' "$2" > "$b.in"; printf '%s\n' "$3" > "$b.new"; mv "$b.new" "$b.cmd"
+  until [ -f "$b.rc" ] || [ $i -ge 600 ]; do sleep 0.05; i=$((i + 1)); done
+  OUT=$(cat "$b.out"); ERR=$(cat "$b.err"); RC=$(cat "$b.rc" 2>/dev/null)
+}
+ev() { jq -nc --arg e "$1" --arg s "$2" --arg t "${3:-}" '{hook_event_name: $e, session_id: $s, tool_name: $t}'; }
+tool() { as "$1" "$(ev PreToolUse "$2" "$3")" "'$SVC' hook"; }
+start() { as "$1" "$(ev SessionStart "$2")" "'$SVC' hook"; }
+stop() { as "$1" "$(ev Stop "$2")" "'$H/scripts/hooks/close-signal'"; }
+reg() { printf '%s' "$1" > "$REG"; }
+rec() { # rec <sid> <pid> <service> [cwd]
+  jq -nc --arg s "$1" --argjson p "$2" --arg v "$3" --arg c "${4:-/x}" '{session_id: $s, tty: "none1", pid: $p, cwd: $c, issue: null, opened: "2026-01-01T00:00:00Z",
+    closed: null, role: "service", service: $v, name: $v, tab: "t", match: $s}'; }
+pid() { cat "$T/a/$1/pid"; }
+
+agent holder --session-id $A; agent other --session-id $B
+reg "[$(rec $A "$(pid holder)" questions)]"
+
+# ---------------------------------------------------------------- told
+start other $N
+check "start: every service with its function" has "$OUT" "questions (live): asks the owner every question"
+check "start: a down one says how to open it" has "$OUT" "--role service --name"
+check "start: the reserved tools" has "$OUT" "mcp__chat__(post|reply)"
+start holder $A
+check "start: the service session is told which one it is" has "$OUT" 'You are the service session "questions"'
+check "start: it is not listed to itself" not has "$OUT" "- questions ("
+start holder $N
+check "start: after /clear (another id, the same process) too" has "$OUT" 'You are the service session "questions"'
+printf 'no header here\n' > "$H/services/broken.md"; printf 'function: x\ntools: mcp__(\n\nb\n' > "$H/services/badre.md"
+start other $N
+check "start: a file without a function is named" has "$OUT" "broken.md: no 'function:' line"
+check "start: a bad regex is named" has "$OUT" "badre.md: its 'tools:' is not a valid regex"
+tool other $B mcp__x__y; check "guard: a bad regex refuses nothing" [ "$RC" = 0 ]
+"$SVC" file broken >/dev/null 2>&1; check "file: a broken declaration is refused" [ $? = 2 ]
+rm -f "$H/services/broken.md" "$H/services/badre.md"
+
+# ---------------------------------------------------------------- the guard
+tool other $B AskUserQuestion
+check "guard: the ask tool elsewhere is refused while its session is live" [ "$RC" = 2 ]
+check "guard: and the text holds the command to send it" has "$ERR" "$SVC send questions --text"
+tool holder $A AskUserQuestion; check "guard: the service session asks" [ "$RC" = 0 ]
+tool holder $N AskUserQuestion; check "guard: also after /clear" [ "$RC" = 0 ]
+tool other $B request_user_input; check "guard: Codex's ask tool counts as the ask tool" [ "$RC" = 2 ]
+tool other $B Bash; check "guard: another tool passes" [ "$RC" = 0 ]
+tool other $B mcp__chat__read; check "guard: an MCP tool nobody reserved passes" [ "$RC" = 0 ]
+tool other $B mcp__chat__post; check "guard: a reserved tool is refused while its session is down" [ "$RC" = 2 ]
+check "guard: and says how to open it" has "$ERR" "term.sh open $H --role service --name sender"
+tool other $B mcp__chat__post_more; check "guard: the regex is on the whole name" [ "$RC" = 0 ]
+tool holder $A mcp__chat__post; check "guard: one service may not use another's tool" [ "$RC" = 2 ]
+as other "$(ev PreToolUse $B mcp__chat__post)" "'$H/scripts/hooks/codex-pre-tool'"; check "guard: codex-pre-tool refuses too" [ "$RC" = 2 ]
+reg "[$(rec $A 999999 questions)]"
+agent byhand --resume $C; reg "[$(rec $C 999999 questions)]"
+tool byhand $C AskUserQuestion; check "guard: resumed by hand (the recorded process is gone): still the service" [ "$RC" = 0 ]
+tool other $B AskUserQuestion; check "guard: resumed by hand counts as live for others" [ "$RC" = 2 ]
+agent brief --session-id $D "You replace session $N, opened with --resume $N"; reg "[$(rec $N 999999 questions)]"
+tool other $B AskUserQuestion; check "guard: the ask tool passes while its session is down (its id in another's brief is not it)" [ "$RC" = 0 ]
+printf 'not json' > "$REG"
+tool other $B AskUserQuestion; check "guard: unreadable registry: the ask tool passes" [ "$RC" = 0 ]
+tool other $B mcp__chat__post; check "guard: unreadable registry: another reserved tool is refused" [ "$RC" = 2 ]
+reg "[$(rec $A "$(pid holder)" questions)]"
+for off in terminal_helpers=off launch.command=codex; do
+  conf; sed "/^${off%%=*}=/d" "$H/.local/config" > "$T/c"; { cat "$T/c"; echo "$off"; } > "$H/.local/config"
+  tool other $B mcp__chat__post; check "off ($off): nothing is refused" [ "$RC" = 0 ]
+  start other $B; check "off ($off): the start report says so" has "$OUT" "do not run here"
+done
+conf
+as other "$(ev PreToolUse $B AskUserQuestion)" "CLAUDE_CODE_REMOTE=true '$SVC' hook"; check "off (cloud): nothing is refused" [ "$RC" = 0 ]
+
+# ---------------------------------------------------------------- messages
+as other "" "CLAUDE_CODE_SESSION_ID=$B '$SVC' send questions --text 'Which colour?'"
+ID=${OUT%% *}
+check "send: stored" [ -f "$BOX/questions/$ID.new" ]
+check "send: readable by this account only" [ "$(ls -l "$BOX/questions/$ID.new" | cut -c5-10)" = "------" ]
+stop other $B; check "stop: a session that waits for an answer ends its turn" [ "$RC" = 0 ]
+stop holder $A; check "stop: the service session is continued for a new message" [ "$RC" = 2 ]
+stop holder $A; check "stop: once" [ "$RC" = 0 ]
+as holder "" "'$SVC' inbox"; check "inbox: prints it" has "$OUT" "Which colour?"
+as holder "" "'$SVC' inbox"; check "inbox: again, until it is answered (after a crash too)" has "$OUT" "1 unanswered"
+start holder $A; check "start: the count of unanswered messages" has "$OUT" "Unanswered messages: 1"
+as other "" "'$SVC' inbox"; check "inbox: only for a service session" [ "$RC" = 3 ]
+as other "" "'$SVC' done $ID --text x"; check "done: only for the service session" [ "$RC" = 3 ]
+as holder "" "'$SVC' done $ID --text 'Blue, he said'"; check "done: rc 0 while the sender runs" [ "$RC" = 0 ]
+stop holder $A; check "stop: the answer is not for the service session" [ "$RC" = 0 ]
+stop other $N
+check "stop: the sender reads the answer, also after /clear" has "$ERR" "Blue, he said"
+check "stop: and goes on" [ "$RC" = 2 ]
+stop other $N; check "stop: an answer is read once" [ "$RC" = 0 ]
+as holder "" "'$SVC' done $ID --text again"; check "done: an answered message is not answered twice" [ "$RC" = 2 ]
+as holder "" "'$SVC' done '../x' --text y"; check "done: an id is never a path" [ "$RC" = 2 ]
+as other "" "'$SVC' send questions --text 'A fact'"; ID=${OUT%% *}; as holder "" "'$SVC' done $ID"
+check "done: without a text the message is closed" [ -f "$BOX/questions/$ID.done" ]
+stop other $B; check "done: and its sender is not told" [ "$RC" = 0 ]
+agent gone --session-id $N; as gone "" "CLAUDE_CODE_SESSION_ID=$N '$SVC' send questions --text 'Late?'"; ID=${OUT%% *}; kill "$(pid gone)"; wait "$(pid gone)" 2>/dev/null
+as holder "" "'$SVC' done $ID --text 'Yes, late'"; check "done: the sender is gone: exit 5" [ "$RC" = 5 ]
+start brief $N; check "start: the resumed sender reads the kept answer" has "$OUT" "Yes, late"
+as holder "" "'$SVC' send questions --text x"; check "send: not to itself" [ "$RC" = 2 ]
+as other "" "'$SVC' send nobody --text x"; check "send: an undeclared name" [ "$RC" = 2 ]
+as other "" "'$SVC' send timeline --text 'A fact'"; check "send: to a down service: kept, with the open command" has "$OUT" "Open it: "
+
+# ---------------------------------------------------------------- nothing declared
+printf 'repo=test/home\n' > "$H/home.config"
+tool other $B mcp__chat__post; check "not declared: every tool passes, silently" [ "$RC$OUT$ERR" = 0 ]
+start other $B; check "not declared: the start hook is silent" [ "$RC$OUT$ERR" = 0 ]
+settings() { HOME_ROOT=$H bash -c 'eval "$(sed -n "/^close_signal_settings()/,/^}/p;/^shq()/p;/^reg_read()/,/^}/p" "$1")"; . "$2/scripts/lib/config"; REG=$3; TERM_SH_DIR=$2/scripts/term; close_signal_settings "$4"' _ "$TS" "$H" "$REG" "$1"; }
+hooks_of() { local s; s=$(settings "$1"); eval "set -- $s"; printf '%s' "$2" | jq -r '.hooks | keys | join(",")'; }
+check "not declared: a tab's --settings hold the close-signal hooks only" [ "$(hooks_of $A)" = PostToolUse,Stop,UserPromptSubmit ]
+echo term.close_on_read=off >> "$H/.local/config"
+check "not declared, close on read off: no --settings" [ -z "$(settings $A)" ]
+conf
+reg "[$(rec $A 1 x "$H"), $(rec $B 1 x "$T/work")]"
+check "declared: a tab in the home gets the guard" [ "$(hooks_of $A)" = PostToolUse,PreToolUse,Stop,UserPromptSubmit ]
+check "declared: a tab in another folder is told too" [ "$(hooks_of $B)" = PostToolUse,PreToolUse,SessionStart,Stop,UserPromptSubmit ]
+printf 'repo=test/other\n' > "$T/work/home.config"
+check "declared: a tab in another home follows that home" [ "$(hooks_of $B)" = PostToolUse,Stop,UserPromptSubmit ]
+
+# ---------------------------------------------------------------- term.sh: one live session per name
+ts() { /bin/bash "$TS" "$@"; }
+rc_of() { "$@" >"$T/out" 2>"$T/err"; echo $?; }
+opens() { ts open "$H" --role service --name "$1"; }
+F=0; fresh() { F=$((F + 1)); TERM_FAKE_DIR="$T/fake$F"; mkdir -p "$TERM_FAKE_DIR" "$T/gone$F"; reg '[]'; conf "$@"; }   # a new terminal, an empty registry
+crash() { mv "$TERM_FAKE_DIR/tabs/$1" "$TERM_FAKE_DIR/proc/$2" "$T/gone$F/"; }   # crash <tty> <pid>: the tab and the process are gone
+live_n() { local n=0 f; for f in "$TERM_FAKE_DIR"/tabs/*/mode; do [ "$(cat "$f" 2>/dev/null)" = claude ] && n=$((n + 1)); done; echo $n; }   # tabs with a session
+fresh
+check "open: a service session" [ "$(rc_of opens sender)" = 0 ]; read -r S1 Y1 P1 < "$T/out"
+check "open: recorded with its service" [ "$(jq -r '.[0] | "\(.role) \(.service) \(.issue)"' "$REG")" = "service sender null" ]
+check "open: named after the service and the home" grep -q "sender · " "$TERM_FAKE_DIR/proc/$P1/cmd"
+check "open: a second one is refused" [ "$(rc_of opens sender)" = 3 ]
+check "open: another service opens" [ "$(rc_of opens timeline)" = 0 ]
+check "open: an undeclared name is refused" [ "$(rc_of opens nobody)" = 2 ]
+check "open: no issue" [ "$(rc_of ts open "$H" --role service --name sender --issue 4)" = 2 ]
+check "open: only in its home" [ "$(rc_of ts open "$T/work" --role service --name sender)" = 2 ]
+crash "$Y1" "$P1"
+check "replaced: a new session takes the name" [ "$(rc_of opens sender)" = 0 ]; read -r S2 Y2 P2 < "$T/out"
+check "replaced: the name sits on one entry" [ "$(jq '[.[] | select(.service == "sender")] | length' "$REG")" = 1 ]
+n=$(live_n); ts reopen --lost > "$T/out" 2>&1
+check "replaced: reopen --lost does not bring the old one back" [ "$(live_n)" = "$n" ]
+check "replaced: resume refuses it" [ "$(rc_of ts resume "$S1")" = 3 ]
+crash "$Y2" "$P2"; ts reopen --lost > "$T/out" 2>&1
+check "lost: reopen brings the current one back as the service" [ "$(jq -r --arg s "$S2" '.[] | select(.session_id == $s) | "\(.service) \(.closed) \(.pid != null)"' "$REG")" = "sender null true" ]
+check "lost: and it holds the name" [ "$(rc_of opens sender)" = 3 ]
+fresh; reg "[$(rec $A null sender "$H" | jq -c '.tty = null | .tab = null')]"
+check "a killed open does not lock the name for ever" [ "$(rc_of opens sender)" = 0 ]
+fresh; W=""; for i in 1 2 3 4 5 6; do ( opens sender > "$T/o$i" 2>&1; echo $? > "$T/rc$i" ) & W="$W $!"; done; wait $W
+check "race: six opens at once open one session" [ "$(cat "$T"/rc[1-6] | grep -c '^0$')/$(live_n)" = 1/1 ]
+fresh; opens sender > "$T/out" 2>&1; read -r S Y P < "$T/out"; crash "$Y" "$P"
+mkdir -p "$TERM_FAKE_DIR/proc/7777"; printf 'claude --resume %s' "$S" > "$TERM_FAKE_DIR/proc/7777/cmd"; printf ttyh1 > "$TERM_FAKE_DIR/proc/7777/tty"
+check "resumed by hand in another tab: open is refused" [ "$(rc_of opens sender)" = 3 ]
+check "and the text names adopt" grep -q "term.sh adopt ttyh1" "$T/err"
+fresh; opens sender > "$T/out" 2>&1; read -r S Y P < "$T/out"
+check "finished: a service session stays open" has "$(ts finished 2>/dev/null)" keep:no-issue
+check "close: without an issue" [ "$(rc_of ts close "$Y")" = 0 ]
+( ts resume "$S" >"$T/o1" 2>&1; echo $? > "$T/rc1" ) & w1=$!; ( ts resume "$S" >"$T/o2" 2>&1; echo $? > "$T/rc2" ) & w2=$!; wait $w1 $w2
+check "race: two resumes at once open one tab" [ "$(cat "$T/rc1" "$T/rc2" | grep -c '^0$')/$(live_n)" = 1/1 ]
+lay() { HOME_ROOT=$H bash -c '. "$1/scripts/lib/config"; LOCAL_DIR=$1/.local; eval "$(sed -n "/^local_cfg()/,/^}/p" "$1/scripts/term/term.sh" "$1/scripts/term/sessions.sh"; sed -n "/^layout_of()/,/^}/p" "$1/scripts/term/sessions.sh")"; layout_of service ""' _ "$H"; }
+check "layout: two service sessions share a tab by default" [ "$(lay)" = "grid 2 1" ]
+conf term.role.service.layout=tabs; check "layout: the home's own setting wins" [ "$(lay)" = tabs ]
+
+echo "service: $PASS passed, $FAIL failed"
+[ "$FAIL" = 0 ]

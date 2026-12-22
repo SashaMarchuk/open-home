@@ -11,6 +11,8 @@ This follows the `handoff` idea (Matt Pocock): write only what the next session 
 
 **Who closes the old tab.** The new session, with `term.sh close`, because a session never closes itself. So a main orchestrator needs no extra helper session: the fresh session is the helper.
 
+**A service session** (`service` in its registry entry; `scripts/service`) needs no handoff: its brief and its unanswered messages are files. When it is idle, `scripts/term/term.sh close <tty>`, then `scripts/term/term.sh open <home folder> --role service --name <name>`. Skip the steps below.
+
 ## 1. The issue
 Open it per rule 1: `scripts/home-log new --title "Restart <role> session «<tab title>»" --body "<the owner's words>" --start`. Its number is `<n>` below.
 

@@ -48,8 +48,9 @@ fault_of() { # fault_of <file>: what is wrong with a declaration (rc 0), or rc 1
   return 1
 }
 files() { local d f; d=$(svc_dir) || return 0; for f in "$d"/*.md; do [ -e "$f" ] && [ "$(basename "$f")" != README.md ] && printf '%s\n' "$f"; done; }
+sound() { local f; files | while IFS= read -r f; do fault_of "$f" >/dev/null || printf '%s\n' "$f"; done; }   # the declarations that count
 file_of() { # file_of <name>: the path of a sound declaration
-  local d f w; d=$(svc_dir) || die 2 "no service sessions here: add services.dir=services to home.config"
+  local d f w; case "$1" in */*) die 2 "no service '$1'" ;; esac; d=$(svc_dir) || die 2 "no service sessions here: add services.dir=services to home.config"
   f="$d/$1.md"; [ -n "$1" ] && [ -e "$f" ] || die 2 "no service '$1' in $d"
   w=$(fault_of "$f") && die 2 "$f: $w"
   printf '%s\n' "$f"
@@ -66,7 +67,12 @@ find_me() { # ME_PID, ME_KIND, ME_TTY: the nearest claude or codex process above
     cmd=$(ps -o command= -p "$pid" 2>/dev/null) || return 0
     b=$(base_name "$cmd")
     case "$b" in codex) ME_KIND=codex ;; claude|"$own") ME_KIND=claude ;; esac
-    if [ -n "$ME_KIND" ]; then ME_PID=$pid; ME_TTY=$(ps -o tty= -p "$pid" 2>/dev/null | tr -d ' '); case "$ME_TTY" in *[!A-Za-z0-9]*) ME_TTY="" ;; esac; return 0; fi
+    if [ -n "$ME_KIND" ]; then ME_PID=$pid; ME_TTY=$(ps -o tty= -p "$pid" 2>/dev/null | tr -d ' '); case "$ME_TTY" in *[!A-Za-z0-9]*) ME_TTY="" ;; esac
+      # no id in the environment: the registry entry of this process, else the id on its command line
+      [ -n "$ME_SID" ] || ME_SID=$(jq -r --arg p "$pid" '[.[] | select(.closed == null and ((.pid // "") | tostring) == $p)] | last | .session_id // empty' "$REG" 2>/dev/null)
+      [ -n "$ME_SID" ] || ME_SID=$(printf '%s\n' "$cmd" | awk '{ for (i = 1; i < NF; i++) if ($i == "--session-id" || $i == "--resume" || $i == "-r") { print $(i + 1); exit } }' | grep -E "$UUID")
+      return 0
+    fi
     pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' '); n=$((n + 1))
   done
 }
@@ -93,7 +99,7 @@ EOF
 }
 my_service() { # the name of the service this session is, or rc 1
   local f n; while IFS= read -r f; do [ -n "$f" ] || continue; n=$(basename "$f" .md); look "$n"; [ "$HOLDER" = 1 ] && { printf '%s\n' "$n"; return 0; }; done <<EOF
-$(files)
+$(sound)
 EOF
   return 1
 }
@@ -134,6 +140,8 @@ Broken service file, not used: $f: $w"; continue; }
   done <<EOF
 $(files)
 EOF
+  jq -e --arg s "$ME_SID" 'any(.[]; .session_id == $s and .closed_reason == "replaced")' "$REG" >/dev/null 2>&1 &&
+    echo "This session was a service session and another one replaced it. Do none of its work: say so and end your turn."
   if [ -n "$mine" ]; then
     c=$(ls "$BOX/$mine" 2>/dev/null | grep -cE '\.(new|open)$')
     echo "You are the service session \"$mine\" of this home. Your function: $(head_of "$(svc_dir)/$mine.md" function)"
@@ -159,7 +167,7 @@ hook_tool() { # exit 2 with the way on for a tool another service session owns
     [ "$t" = AskUserQuestion ] && [ "$ST" != live ] && continue
     by=$n; st=$ST
   done <<EOF
-$(files)
+$(sound)
 EOF
   [ -n "$by" ] || return 0
   if [ "$t" = AskUserQuestion ]; then

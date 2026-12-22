@@ -171,7 +171,7 @@
 # Launch keys, read from .local/config only (never home.config):
 #   launch.command=claude          the command that starts a session (one word)
 #   launch.profile_flag=           flag put before the profile value; empty = no profile is passed
-#   launch.profile.orchestrator / launch.profile.worker   the profile value per role
+#   launch.profile.orchestrator / launch.profile.worker / launch.profile.service   the profile value per role
 #   launch.model                   passed as "--model <alias>" when set
 #   term.sessions_dirs             where Claude Code writes <pid>.json per live session (see sessions.sh)
 # close reads the issue with gh (repo: --repo, else repo in home.config).

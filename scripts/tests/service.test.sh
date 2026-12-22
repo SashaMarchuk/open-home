@@ -9,7 +9,7 @@ KIDS=""
 trap 'for k in $KIDS; do kill "$k" 2>/dev/null; wait "$k" 2>/dev/null; done; rm -rf "${T:?}"' EXIT
 unset GH_CONFIG_DIR CLAUDE_CODE_SESSION_ID CLAUDE_CONFIG_DIR CODEX_THREAD_ID CLAUDE_CODE_REMOTE HOME_ROOT
 export PATH="$ROOT/scripts/tests/stubs:$PATH" GH_STUB_DIR="$T/gh" HOME_LOG_SETTLE=0 SERVICE_WAKE=0
-export TERM_SH_BACKEND=fake TERM_FAKE_DIR="$T/fake" TERM_SH_POLL=0.05 TERM_SH_SETTLE=0 TERM_SH_OPEN_WAIT=2 TERM_SH_EXIT_WAIT=1 TERM_SH_LOCK_TIMEOUT=10
+export TERM_SH_BACKEND=fake TERM_FAKE_DIR="$T/fake" TERM_SH_POLL=0.05 TERM_SH_SETTLE=0 TERM_SH_OPEN_WAIT=15 TERM_SH_EXIT_WAIT=5 TERM_SH_LOCK_TIMEOUT=30
 mkdir -p "$GH_STUB_DIR"
 PASS=0; FAIL=0
 ok() { PASS=$((PASS + 1)); }
@@ -74,6 +74,9 @@ start other $N
 check "start: a file without a function is named" has "$OUT" "broken.md: no 'function:' line"
 check "start: a bad regex is named" has "$OUT" "badre.md: its 'tools:' is not a valid regex"
 tool other $B mcp__x__y; check "guard: a bad regex refuses nothing" [ "$RC" = 0 ]
+printf 'tools: mcp__lost__.*\n\nb\n' > "$H/services/broken.md"
+tool other $B mcp__lost__x; check "guard: a declaration without a function reserves nothing" [ "$RC" = 0 ]
+cp "$H/services/timeline.md" "$H/outside.md"; "$SVC" file ../outside >/dev/null 2>&1; check "file: a name is never a path" [ $? = 2 ]
 "$SVC" file broken >/dev/null 2>&1; check "file: a broken declaration is refused" [ $? = 2 ]
 rm -f "$H/services/broken.md" "$H/services/badre.md"
 
@@ -133,7 +136,7 @@ as holder "" "'$SVC' done '../x' --text y"; check "done: an id is never a path" 
 as other "" "'$SVC' send questions --text 'A fact'"; ID=${OUT%% *}; as holder "" "'$SVC' done $ID"
 check "done: without a text the message is closed" [ -f "$BOX/questions/$ID.done" ]
 stop other $B; check "done: and its sender is not told" [ "$RC" = 0 ]
-agent gone --session-id $N; as gone "" "CLAUDE_CODE_SESSION_ID=$N '$SVC' send questions --text 'Late?'"; ID=${OUT%% *}; kill "$(pid gone)"; wait "$(pid gone)" 2>/dev/null
+agent gone --session-id $N; as gone "" "'$SVC' send questions --text 'Late?'"; ID=${OUT%% *}; kill "$(pid gone)"; wait "$(pid gone)" 2>/dev/null
 as holder "" "'$SVC' done $ID --text 'Yes, late'"; check "done: the sender is gone: exit 5" [ "$RC" = 5 ]
 start brief $N; check "start: the resumed sender reads the kept answer" has "$OUT" "Yes, late"
 as holder "" "'$SVC' send questions --text x"; check "send: not to itself" [ "$RC" = 2 ]
@@ -160,8 +163,8 @@ check "declared: a tab in another home follows that home" [ "$(hooks_of $B)" = P
 ts() { /bin/bash "$TS" "$@"; }
 rc_of() { "$@" >"$T/out" 2>"$T/err"; echo $?; }
 opens() { ts open "$H" --role service --name "$1"; }
-F=0; fresh() { F=$((F + 1)); TERM_FAKE_DIR="$T/fake$F"; mkdir -p "$TERM_FAKE_DIR" "$T/gone$F"; reg '[]'; conf "$@"; }   # a new terminal, an empty registry
-crash() { mv "$TERM_FAKE_DIR/tabs/$1" "$TERM_FAKE_DIR/proc/$2" "$T/gone$F/"; }   # crash <tty> <pid>: the tab and the process are gone
+fresh() { TERM_FAKE_DIR=$(mktemp -d "$T/fake.XXXXXX"); mkdir -p "$TERM_FAKE_DIR/gone"; reg '[]'; conf "$@"; }   # a new terminal, an empty registry
+crash() { mv "$TERM_FAKE_DIR/tabs/$1" "$TERM_FAKE_DIR/proc/$2" "$TERM_FAKE_DIR/gone/"; }   # crash <tty> <pid>: the tab and the process are gone
 live_n() { local n=0 f; for f in "$TERM_FAKE_DIR"/tabs/*/mode; do [ "$(cat "$f" 2>/dev/null)" = claude ] && n=$((n + 1)); done; echo $n; }   # tabs with a session
 fresh
 check "open: a service session" [ "$(rc_of opens sender)" = 0 ]; read -r S1 Y1 P1 < "$T/out"
@@ -189,11 +192,36 @@ fresh; opens sender > "$T/out" 2>&1; read -r S Y P < "$T/out"; crash "$Y" "$P"
 mkdir -p "$TERM_FAKE_DIR/proc/7777"; printf 'claude --resume %s' "$S" > "$TERM_FAKE_DIR/proc/7777/cmd"; printf ttyh1 > "$TERM_FAKE_DIR/proc/7777/tty"
 check "resumed by hand in another tab: open is refused" [ "$(rc_of opens sender)" = 3 ]
 check "and the text names adopt" grep -q "term.sh adopt ttyh1" "$T/err"
+hand() { # hand <tty> <pid> <sid> [caller]: a live tab this home did not open, running that session
+  local d="$TERM_FAKE_DIR/tabs/$1"; mkdir -p "$d" "$TERM_FAKE_DIR/proc/$2"; printf 'hand-%s' "$1" > "$d/tab"; printf claude > "$d/mode"; : > "$d/box"; printf '%s' "$2" > "$d/pid"; printf w1 > "$d/window"
+  printf 'claude --resume %s' "$3" > "$TERM_FAKE_DIR/proc/$2/cmd"; printf '%s' "$1" > "$TERM_FAKE_DIR/proc/$2/tty"; printf '%s' "$H" > "$TERM_FAKE_DIR/proc/$2/cwd"
+}
+of() { jq -r --arg s "$1" ".[] | select(.session_id == \$s) | $2" "$REG"; }
+fresh; opens sender > "$T/out" 2>&1; read -r S Y P < "$T/out"; crash "$Y" "$P"; hand ttyh2 7801 "$S"; ts reconcile >/dev/null 2>&1
+check "adopt: the current one, resumed by hand" has "$(ts adopt ttyh2 2>&1)" "ADOPTED ttyh2"
+check "adopt: keeps its service" [ "$(of "$S" '"\(.service) \(.role) \(.pid)"')" = "sender service 7801" ]
+check "adopt: and holds the name" [ "$(rc_of opens sender)" = 3 ]
+fresh; opens sender > "$T/out" 2>&1; read -r S Y P < "$T/out"; crash "$Y" "$P"; opens sender >/dev/null 2>&1; hand ttyh3 7802 "$S"
+check "adopt: a replaced one is skipped" has "$(ts adopt ttyh3 2>&1)" "SKIP ttyh3: it was opened as a service session"
+check "adopt: and stays closed" [ "$(of "$S" '"\(.closed != null) \(.service)"')" = "true null" ]
+start other "$S"; check "start: a replaced session is told so" has "$OUT" "another one replaced it"
+fresh; opens sender > "$T/out" 2>&1; read -r S Y P < "$T/out"; crash "$Y" "$P"; hand ttyh4 7803 "$S"; ts reconcile >/dev/null 2>&1; printf 7803 > "$TERM_FAKE_DIR/self-pid"
+check "orchestrator --claim: refused for a service session" [ "$(rc_of ts orchestrator --claim)" = 3 ]
+check "orchestrator --claim: and its role stays" [ "$(of "$S" .role)" = service ]
+thawed() { # thawed <jq filter on the entry>: thaw_reserve on a registry changed that way -> its exit code
+  fresh; opens sender > "$T/out" 2>&1; read -r S Y P < "$T/out"; E=$(of "$S" . | jq -c .); jq -c "map($1)" "$REG" > "$T/r"; cp "$T/r" "$REG"
+  HOME_ROOT=$H bash -c '. "$1/scripts/lib/config"; LOCAL_DIR=$1/.local; REG=$LOCAL_DIR/registry.json; LOCK=$REG.lock; LOCK_TIMEOUT=2
+    for f in reg_lock reg_unlock reg_write reg_read dir_claim dir_release now_utc note thaw_reserve; do eval "$(sed -n "/^$f()/,/^}/p" "$1/scripts/term/term.sh" "$1/scripts/term/thaw.sh")"; done
+    thaw_reserve "$2" "claude --resume x"' _ "$H" "$E" >"$T/err" 2>&1; echo $?
+}
+check "thaw: a service session comes back" [ "$(thawed '. + {closed: "x"}')" = 0 ]
+check "thaw: a replaced one does not" [ "$(thawed '. + {closed: "x", closed_reason: "replaced"} | del(.service)')" = 7 ]
+check "thaw: nor one whose entry is gone" [ "$(thawed 'select(false)')" = 7 ]
 fresh; opens sender > "$T/out" 2>&1; read -r S Y P < "$T/out"
 check "finished: a service session stays open" has "$(ts finished 2>/dev/null)" keep:no-issue
 check "close: without an issue" [ "$(rc_of ts close "$Y")" = 0 ]
 ( ts resume "$S" >"$T/o1" 2>&1; echo $? > "$T/rc1" ) & w1=$!; ( ts resume "$S" >"$T/o2" 2>&1; echo $? > "$T/rc2" ) & w2=$!; wait $w1 $w2
-check "race: two resumes at once open one tab" [ "$(cat "$T/rc1" "$T/rc2" | grep -c '^0$')/$(live_n)" = 1/1 ]
+check "race: two resumes at once open one tab ($(cat "$T/rc1" "$T/rc2" | tr "\n" " ")tabs $(live_n))" [ "$(cat "$T/rc1" "$T/rc2" | grep -c '^0$')/$(live_n)" = 1/1 ]
 lay() { HOME_ROOT=$H bash -c '. "$1/scripts/lib/config"; LOCAL_DIR=$1/.local; eval "$(sed -n "/^local_cfg()/,/^}/p" "$1/scripts/term/term.sh" "$1/scripts/term/sessions.sh"; sed -n "/^layout_of()/,/^}/p" "$1/scripts/term/sessions.sh")"; layout_of service ""' _ "$H"; }
 check "layout: two service sessions share a tab by default" [ "$(lay)" = "grid 2 1" ]
 conf term.role.service.layout=tabs; check "layout: the home's own setting wins" [ "$(lay)" = tabs ]

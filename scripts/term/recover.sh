@@ -128,6 +128,9 @@ adopt_row() { # adopt_row <survey row> <issue> <repo> <group> <named 0|1> [role]
   [ "$5" = 1 ] || ! printf '%s' "$r" | jq -e .caller >/dev/null || { echo "SKIP $tty: this session's own tab (name its tty to adopt it)"; return 3; }
   is_uuid "$sid" || { echo "SKIP $tty: no session id, so it could not be reopened; not adopted"; return 3; }
   old=$(reg_read -c --arg s "$sid" '[.[] | select(.session_id == $s)] | last // empty')
+  if [ -n "$old" ] && printf '%s' "$old" | jq -e --arg r "$role" '.role == "service" and ($r == "orchestrator" or .service == null)' >/dev/null; then
+    echo "SKIP $tty: it was opened as a service session (with no service in its entry, another session replaced it: close this tab)"; return 3
+  fi
   if [ -n "$old" ] && printf '%s' "$old" | jq -e '.closed == null and .lost == null' >/dev/null; then
     # resumed by hand in its own tab after a crash (the entry names this tty and tab and its recorded PID is dead), or
     # a reservation whose tab opened while the registry could not record it (no tty and no PID recorded)

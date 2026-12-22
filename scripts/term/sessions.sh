@@ -55,7 +55,8 @@
 #                                    2 rows, filled row by row; a full tab: the next tab in the same window. Up to 8
 #                                    sessions of a place are on one screen.
 #   term.layout=tabs                  one session per tab (each tab one pane)
-#   term.role.<role>.layout=...       the layout of every session of that role (worker, orchestrator); it wins over:
+#   term.role.<role>.layout=...       the layout of every session of that role (worker, orchestrator, service: grid:2x1
+#                                     by default, so two service sessions share a tab); it wins over:
 #   term.group.<g>.layout=...         the layout of the sessions of group <g>
 # grid:<C>x<R>, C and R from 1 to 8. A grid tab is a tab whose panes carry the tag of that place (an untagged pane that
 # runs only a login shell, as the owner's own idle shell, is allowed), as columns of rows: a pane is added there only
@@ -349,7 +350,10 @@ role_window() { # role_window <role> -> the window name term.role.<role>.window 
 
 layout_of() { # layout_of <role> <group> -> "tabs" or "grid <columns> <rows>" (see "Layout" above)
   local v=""
-  case "$1" in worker|orchestrator) v=$(local_cfg "term.role.$1.layout") ;; esac
+  case "$1" in
+    worker|orchestrator) v=$(local_cfg "term.role.$1.layout") ;;
+    service) v=$(local_cfg term.role.service.layout grid:2x1) ;;   # two service sessions share a tab, never with workers
+  esac
   [ -n "$v" ] || [ -z "$2" ] || v=$(local_cfg "term.group.$2.layout")
   [ -n "$v" ] || v=$(local_cfg term.layout grid:4x2)
   case "$v" in
@@ -594,6 +598,7 @@ EOF
   case "$role" in
     named) ;;
     orchestrator) [ -n "$name" ] || name="Orchestrator $MIDDOT $(home_name "${cwd:-.}")" ;;
+    service) [ -n "$name" ] || return 0; name="$name $MIDDOT $(home_name "${cwd:-.}")" ;;
     worker)
       h=${HOME_REPO##*/}; [ -n "$h" ] || h=$(basename "$HOME_ROOT")
       if [ -n "$name" ]; then :; elif [ -n "$issue" ]; then name="$h #$issue"; else name="$h $MIDDOT $(basename "${cwd:-.}")"; fi ;;

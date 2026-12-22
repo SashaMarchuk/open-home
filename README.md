@@ -100,6 +100,23 @@ homes.<name>.topics=word,word,two words   requests about these go to that home
 
 Tell the agent ("add my work home as a child: repo you/work-home, folder ~/homes/work-home, topics standup, sprint, acme"), or put the lines in the answers file before `configure`.
 
+### Several homes on one machine: one layout for the terminal windows
+
+When several homes open tabs on one machine, put the tab layout in one file that every home reads: `~/.config/open-home/term.conf` (or `$XDG_CONFIG_HOME/open-home/term.conf`). Same `key=value` lines as `.local/config`:
+
+```
+term.groups=general,work,brands
+term.group.general.cwd=~/homes/home              # the personal home's own folder
+term.group.work.cwd=~/homes/work-home,~/code/work
+term.group.work.title=Work
+term.group.brands.cwd=~/homes/studio-home,~/homes/family-home
+term.group.brands.title=Brands
+term.role.orchestrator.window=Orchestrators
+term.layout=grid:3x1
+```
+
+While the file exists, the groups, titles, role windows and layouts come from it only (a home's own copies in `.local/config` are ignored), so every home puts every tab in the same window and `term.sh regroup --all --dry-run` plans the same moves from any home. It holds only these layout keys: every other key (such as `term.iterm_python` or `term.max_workers`) stays in each home's `.local/config`. A tab opened in a folder no group names goes to the group of its own home's folder. Without the file, each home uses its own `.local/config` as before.
+
 ### Example: three homes
 
 <details>

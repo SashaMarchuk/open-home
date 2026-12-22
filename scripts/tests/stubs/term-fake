@@ -251,13 +251,13 @@ be_tags() { # the tab's file "place" (the user.home_place tag); $TERM_FAKE_DIR/t
   for d in "$TERM_FAKE_DIR"/tabs/*; do
     [ -f "$d/place" ] || continue
     [ "$(cat "$d/mode" 2>/dev/null)" = closed ] && continue
-    printf '%s\t%s\n' "$(cat "$d/tab" 2>/dev/null)" "$(cat "$d/place")"
+    printf '%s\t%s\t%s\n' "$(cat "$d/tab" 2>/dev/null)" "$(cat "$d/place")" "$(cat "$d/place_by" 2>/dev/null)"
   done
 }
 
 be_tag() { # writes the tab's files "place" and (given) "layout"; logged to $TERM_FAKE_DIR/tagged
   fake_live "$1" "$2" || return 1
-  fake_put "$1" place "$3"; [ -z "${4:-}" ] || fake_put "$1" layout "$4"; printf '%s %s\n' "$1" "$3" >> "$TERM_FAKE_DIR/tagged"
+  fake_put "$1" place "$3"; fake_put "$1" place_by "${5:-}"; [ -z "${4:-}" ] || fake_put "$1" layout "$4"; printf '%s %s\n' "$1" "$3" >> "$TERM_FAKE_DIR/tagged"
 }
 
 be_move() { # <anchor tty|new> <tty> [first]: $TERM_FAKE_DIR/no-mover: no mover (rc 3); a tab file "split": rc 5; logged to $TERM_FAKE_DIR/moves

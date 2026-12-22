@@ -43,10 +43,12 @@
 # forget: a lost entry that must not come back (its work is done or taken over) is closed with closed_reason
 # "forgotten[: <reason>]" (lost is cleared, lost_tty, lost_tab and lost_pid stay); nothing is typed and no tab is touched. An entry that is not lost is refused (exit 3).
 #
-# regroup: lists the registered live tabs that are not in their group's window (the window holding most of the
-# group's tabs). The iTerm2 AppleScript backend cannot move a tab to another window (its dictionary has no move
-# for a tab), so nothing is moved: --dry-run prints the plan and exits 0; without it the plan is printed and it
-# exits 3 saying so.
+# regroup: moves the registered live tabs (--all: every live agent tab whose place is sure) that are not in their
+# place's window: a window that holds only its sure tabs, else the window it owns (a role owns any window with its
+# tabs; else the place with the most sure tabs there, no tie), else the one with most of its tabs (a tie: the lowest
+# window id); a tab whose target window another place owns goes to a new window. With the
+# machine's layout file every home plans the same moves. Moving needs the iTerm2 Python API (term.iterm_python);
+# without it nothing is moved and it exits 3. --dry-run prints the plan only.
 
 lost_scan() { # lost_scan <live tabs> <procs> -> one JSON line per open entry whose session runs nowhere it was recorded
   # Alive: a live tab has the recorded tab id on the recorded tty AND the session runs there (its recorded PID runs
@@ -502,6 +504,7 @@ cmd_regroup() {
     case "$1" in --dry-run) dry=1; shift ;; --all) all=1; shift ;; *) die 2 "usage: regroup [--all] [--dry-run]" ;; esac
   done
   need_helpers
+  shadow_note
   # without the place tags another home's tabs would count by their folders: plan nothing rather than plan wrong
   SURVEY_TAGS=$(retry_read be_tags) || die 4 "the place tags cannot be read; nothing planned (run regroup again)"
   SURVEY_TAGS_READ=1
@@ -511,20 +514,32 @@ cmd_regroup() {
   # The group's window: the one holding most of those tabs (as open and thaw pick it). A window shared with live
   # sessions of another group or place that stay there (a tab planned to leave does not count) is no group's
   # window: the tabs go to a new window ("-> new").
-  plan=$(printf '%s\n' "$rows" | jq -sr --argjson all "$all" '
+  plan=$(printf '%s\n' "$rows" | jq -sr --argjson all "$all" --arg roles "$(role_windows | paste -sd, -)" '
     map(select((.window // "") | tostring | startswith("tmux:") | not))   # tmux panes have no window to move to
     # a tab is placed for sure by this home'"'"'s entry, a place tag or a folder a group names; a tab that is general only
     # because no group names its folder is neither moved nor counted (another home may know it)
-    | map(. + {sure: ((.registered and (.registry_stale | not)) or .tag != null or .group_from == "cwd" or .group_from == "explicit" or .group_from == "classify" or .folder_group != null)})
+    # (sure comes from tab_json: with the machine layout file a plain tag no longer makes a tab sure)
+    | map(. + {sure: (if .sure != null then .sure else ((.registered and (.registry_stale | not)) or .tag != null or .group_from == "cwd" or .group_from == "explicit" or .group_from == "classify" or .folder_group != null) end)})
     | [.[] | select((.place // .group // .folder_group) != null and .kind != "shell"
         and ((.registered and (.registry_stale | not)) or ($all == 1 and .sure))) | . + {k: (.place // .group // .folder_group)}] as $t
-    | ($t | group_by(.k) | map({key: .[0].k, value: (group_by(.window) | map({w: .[0].window, n: length}) | sort_by(-.n) | .[0].w)}) | from_entries) as $win
+    # the owner of a window: a role (the orchestrators) when its tabs are there, else the place with the most of its sure
+    # tabs (a tie: none). A place goes to a window that holds only its tabs, else the window it owns
+    # it owns; else the window with most of its tabs, a tie to the lowest window id (every home picks the same)
+    | ([.[] | select(.kind != "shell" and .sure and (.place // .group // .folder_group) != null) | . + {k: (.place // .group // .folder_group)}]
+        | group_by(.window) | map({key: (.[0].window | tostring), value: (group_by(.k) | map({k: .[0].k, n: length}) | sort_by(-.n)
+          | (map(select(.k as $k | ($roles | split(",")) | index($k)))) as $role
+          | if ($role | length) == 1 then $role[0].k elif length > 1 and .[0].n == .[1].n then null else .[0].k end)}) | from_entries) as $owner
+    | ([.[] | select(.kind != "shell" and .sure and (.place // .group // .folder_group) != null) | {w: (.window | tostring), k: (.place // .group // .folder_group)}]
+        | group_by(.w) | map({key: .[0].w, value: ([.[].k] | unique | length)}) | from_entries) as $kinds
+    | ($t | group_by(.k) | map({key: .[0].k, value: (group_by(.window) | map({w: .[0].window, n: length,
+          sole: ($kinds[.[0].window | tostring] == 1), own: ($owner[.[0].window | tostring] == .[0].k)})
+        | sort_by((if .sole then 0 elif .own then 1 else 2 end), -.n, ((.w | tostring | tonumber?) // 1e18), (.w | tostring)) | .[0].w)}) | from_entries) as $win
     | [$t[] | select(.window != $win[.k]) | .tty] as $leaving
     | [.[] | select(.kind != "shell" and .sure and (.place // .group // .folder_group) != null) | select(.tty as $y | $leaving | index($y) | not)
         | {window, k: (.place // .group // .folder_group)}] as $all
     | $t[] | . as $r
     | ([$all[] | select(.window == $win[$r.k] and .k != $r.k) | .k] | unique) as $others
-    | (if ($others | length) > 0 then "new" else $win[.k] end) as $to
+    | (if ($others | length) > 0 and $owner[$win[.k] | tostring] != .k then "new" else $win[.k] end) as $to
     | select(.window != $to)
     | [.tty, (.session_id // "-"), .k, .window, $to, ($others | join(", ")), .tab, $win[.k], (.role // ""), (.group // .folder_group // "")]
     | join("\u001f")')
@@ -614,12 +629,16 @@ cmd_names() { # names [--dry-run]: check and fix the names of this home's live t
 }
 
 tag_own() { # tag_own <survey rows>: tag each registered live tab of this home with its place, so every home reads it
-  local tty tab p
-  while IFS=$'\t' read -r tty tab p; do
+  # (only the home that registered a tab writes its tag; a place --group, classify or the home's own group chose gets
+  # the mark "explicit:<place>": no folder rule finds it in another home)
+  local tty tab p by
+  while IFS=$'\t' read -r tty tab p by; do
     [ -n "$p" ] || continue
-    be_tag "$tty" "$tab" "$p" || note "tab $tty not tagged with its place '$p'"
+    be_tag "$tty" "$tab" "$p" "" "$by" || note "tab $tty not tagged with its place '$p'"
   done <<EOF
-$(printf '%s\n' "$1" | jq -r 'select(.registered and (.registry_stale | not) and .kind != "shell" and (.place // .group // .folder_group) != null
-    and .tag != (.place // .group // .folder_group)) | [.tty, .tab, (.place // .group // .folder_group)] | @tsv')
+$(printf '%s\n' "$1" | jq -r 'select(.registered and (.registry_stale | not) and .kind != "shell" and (.place // .group // .folder_group) != null)
+    | (.place // .group // .folder_group) as $p
+    | (if (.group_from == "explicit" or .group_from == "classify" or .group_from == "home") and .group == $p then "explicit:" + $p else "" end) as $by
+    | select(.tag != $p or (.tag_by // "") != $by) | [.tty, .tab, $p, $by] | @tsv')
 EOF
 }

@@ -236,6 +236,11 @@ if [ "$MACHINE_MODE" = 1 ]; then
           esac ;;
       esac
     fi
+    # the machine's layout file of term.sh (README, "Several homes on one machine") hides these keys in .local/config
+    case "$k" in term.groups|term.group.*)
+      [ -f "${TERM_SH_MACHINE_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/open-home/term.conf}" ] &&
+        echo "configure: note: $k is written, but the machine's layout file (~/.config/open-home/term.conf) holds the window layout, so term.sh ignores it; change it there" >&2 ;;
+    esac
     KEYS+=("$k"); VALS+=("$v")
   done
   if [ ${#BAD[@]} -gt 0 ]; then

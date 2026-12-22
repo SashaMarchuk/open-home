@@ -491,7 +491,8 @@ OSA
   tmux_titles
 }
 
-be_tags() { # -> "<tab id> TAB <place>" for every iTerm2 session that carries the tag user.home_place; rc 1 when unreadable
+be_tags() { # -> "<tab id> TAB <place> TAB <mark>" for every iTerm2 session that carries the tag user.home_place; rc 1 when unreadable
+  # (<mark>: user.home_place_by, "explicit:<place>" when --group or classify chose the place, else empty)
   # (the tag is a session variable any home's term.sh sets when it opens a tab: every home reads the same place)
   local run
   run=$(osascript -e 'application "iTerm2" is running' 2>/dev/null) || return 1
@@ -504,7 +505,11 @@ tell application "iTerm2"
     repeat with t in tabs of w
       repeat with s in sessions of t
         tell s to set v to (variable named "user.home_place")
-        if v is not missing value and v is not "" then set out to out & (id of s) & sep & v & linefeed
+        if v is not missing value and v is not "" then
+          tell s to set b to (variable named "user.home_place_by")
+          if b is missing value then set b to ""
+          set out to out & (id of s) & sep & v & sep & b & linefeed
+        end if
       end repeat
     end repeat
   end repeat
@@ -512,10 +517,10 @@ end tell
 return out
 OSA
 }
-be_tag() { # be_tag <tty> <tab id> <place> [layout]: set the session variables user.home_place and, given, user.home_layout
-  # (nothing is typed); tmux panes are skipped
+be_tag() { # be_tag <tty> <tab id> <place> [layout] [mark]: set the session variables user.home_place, user.home_place_by
+  # (the mark, "explicit:<place>" or empty) and, given, user.home_layout (nothing is typed); tmux panes are skipped
   tmux_pane "$2" >/dev/null && return 0
-  [ "$(osascript - "/dev/$1" "$2" "$3" "${4:-}" <<'OSA' 2>/dev/null
+  [ "$(osascript - "/dev/$1" "$2" "$3" "${4:-}" "${5:-}" <<'OSA' 2>/dev/null
 on run argv
   tell application "iTerm2"
     repeat with w in windows
@@ -523,6 +528,7 @@ on run argv
         repeat with s in sessions of t
           if (tty of s) is (item 1 of argv) and (id of s) is (item 2 of argv) then
             tell s to set variable named "user.home_place" to (item 3 of argv)
+            tell s to set variable named "user.home_place_by" to (item 5 of argv)
             if (item 4 of argv) is not "" then tell s to set variable named "user.home_layout" to (item 4 of argv)
             return "TERM-SH-OK"
           end if
@@ -1345,9 +1351,29 @@ exit_session() { # exit_session <exit word> <seconds> [stop 0|1]: type it, verif
 
 # ------------------------------------------------------------------ launching (rules 11 and 14)
 
-local_cfg() { # local_cfg <key> [default]: from .local/config only (rule 14)
+# The machine's layout file: one answer for every home on this machine (which window each kind of tab goes to).
+# When it exists, the placement keys (placement_key) come from it only; a home's own copies are ignored, so every home
+# places every tab the same way. It holds nothing else: every other key stays in each home's .local/config.
+MACHINE_CONF=${TERM_SH_MACHINE_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/open-home/term.conf}
+machine_on() { [ -f "$MACHINE_CONF" ]; }
+placement_key() { case "$1" in term.groups|term.group.*|term.layout|term.role.*.window|term.role.*.layout|term.role.*.first) return 0 ;; esac; return 1; }
+
+shadow_note() { # one note when the machine's layout file hides placement keys still written in this home's .local/config
+  local k ks=""
+  machine_on || return 0
+  for k in $(sed -n 's/^[[:space:]]*\([A-Za-z0-9._<>-]*\)[[:space:]]*=.*/\1/p' "$LOCAL_DIR/config" 2>/dev/null); do
+    placement_key "$k" && ks="$ks${ks:+, }$k"
+  done
+  [ -z "$ks" ] || note "the machine's layout file ($MACHINE_CONF) holds the window layout; these keys of .local/config are ignored: $ks"
+}
+
+local_cfg() { # local_cfg <key> [default]: from .local/config (rule 14); a placement key from the machine's layout file
   local v
-  v=$(cfg_read_file "$LOCAL_DIR/config" "$1") || v=${2:-}
+  if machine_on && placement_key "$1"; then
+    v=$(cfg_read_file "$MACHINE_CONF" "$1") || v=${2:-}
+  else
+    v=$(cfg_read_file "$LOCAL_DIR/config" "$1") || v=${2:-}
+  fi
   printf '%s\n' "$v"
 }
 
@@ -1442,13 +1468,16 @@ entry_place() { # entry_place <session id> -> the window key of its registry ent
   printf '%s\n' "$g"
 }
 tag_entry() { # tag_entry <session id> <tty> <tab id>: tag the tab with its place so every home reads it; a failure is a note only
-  local p n=0 lk
+  local p n=0 lk by
   # a session with no place of its own (no groups, no role window) is tagged "general": a grid tab knows its panes by it
   p=$(entry_place "$1"); [ -n "$p" ] || p=general
   # and with its layout, so a grid of another layout (a role's grid in a group's window) never takes its tab
   lk=$(entry_layout "$1")
+  # a place --group, classify or the home's own group chose is marked: no folder rule finds it again in another home
+  by=$(reg_read -r --arg s "$1" '[.[] | select(.session_id == $s)] | last | select(.group_from == "explicit" or .group_from == "classify" or .group_from == "home") | .group // empty')
+  [ -n "$by" ] && [ "$by" = "$p" ] && by="explicit:$p" || by=""
   # a tab created a moment ago can be missing from iTerm2's list of sessions for some seconds: try again before a note
-  until be_tag "$2" "$3" "$p" "$lk"; do
+  until be_tag "$2" "$3" "$p" "$lk" "$by"; do
     n=$((n + 1)); [ "$n" -ge 6 ] && { note "tab $2 not tagged with its place '$p'"; return 0; }
     be_sleep "$POLL"
   done
@@ -1534,6 +1563,7 @@ cmd_open() {
     esac
   done
   need_helpers claude
+  shadow_note
   case "$role" in worker|orchestrator) ;; *) die 2 "role must be worker or orchestrator" ;; esac
   case "$issue" in *[!0-9]*) die 2 "issue must be a number" ;; esac
   case "$brief" in *"
@@ -1553,6 +1583,8 @@ cmd_open() {
 $(group_of_cwd "$dir")
 EOF
       [ "$gfrom" = fallback ] && out=$(classify_dir "$dir") && { group=$out; gfrom=classify; }
+      # with the machine's layout file: its home's group, never the "general" other homes' tabs share
+      [ "$gfrom" = fallback ] && out=$(home_group) && { group=$out; gfrom=home; }
     fi
     place=$group
   fi

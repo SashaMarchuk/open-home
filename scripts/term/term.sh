@@ -25,6 +25,8 @@
 #   term.sh finished [--json] [--probe] -> "<tty> <session_id> <issue|-> <verdict>" per open tab of the registry;
 #                                       verdict: closable | keep:<reason> | unsure:<what could not be read>,
 #                                       from the checks of close; read only (no key, no write, nothing closed);
+#                                       keep:post-final = the session got work after its final record (a prompt,
+#                                       an agent, a busy session file); unsure:post-final = that was unreadable;
 #                                       --probe: a tab whose only doubt is text in its box (unsure:box) gets the box
 #                                       probe (one x, rule 19): empty or suggestion -> closable, a draft -> keep:draft
 #   term.sh autoclose <session_id> --tty T --pid P [--read-at S]
@@ -772,7 +774,14 @@ has_dialog() { # a question or a notice with options; Codex draws its keys in lo
 }
 has_headsup() { screen_tail "$1" 15 | grep -q '0: Dismiss'; }
 is_busy() { screen_tail "$1" 12 | grep -qi 'esc to interrupt'; }
-bg_count() { screen_tail "$1" 6 | grep -oE '[0-9]+ (shells?|background tasks?)' | head -1 | awk '{ print $1 + 0 }'; }
+# Background work: "2 shells", "3 background tasks" in the status line, "Waiting for 1 background agent to finish"
+# above the box. The status line's "← N agents" alone is no work (it counts the main session and the agent list,
+# finished agents too), so it is never matched. 15 lines: an open agent list pushes the status line up.
+# Only the status line's form ("· 2 background tasks ·", or the whole line) and the "Waiting for" line count:
+# prose in the last answer ("launched 3 background agents") does not.
+BG_RE='(^[[:space:]]*|· |, )[0-9]+ (shells?|background (tasks?|agents?))[[:space:]]*(·|,|$)|Waiting for [0-9]+ background agents? to finish'
+bg_count() { screen_tail "$1" 15 | grep -E "$BG_RE" | grep -oE '[0-9]+ (shells?|background (tasks?|agents?))' | head -1 | awk '{ print $1 + 0 }'; }
+bg_agents() { screen_tail "$1" 15 | grep -E "$BG_RE" | grep -qE '[0-9]+ background agents?'; }   # subagents still run: never closed
 bg_listed() { screen_tail "$1" 6 | grep -qE '[0-9]+ background tasks?'; }   # this Claude Code lists them at /exit
 
 box_raw() { # box_raw <screen> -> the input box's lines as drawn, prompt character removed; rc 1 when no box is drawn
@@ -1813,6 +1822,92 @@ issue_state() { # issue_state <repo> <n> [run id] -> final | no-final | other-fi
   echo final
 }
 
+final_at() { # final_at <repo> <n> [run id] -> when the newest final home-log comment (of that run) became final, epoch seconds; rc 1 unreadable
+  # home-log edits its claim comment into the final one, so the comment's last edit is the final record's time
+  local raw
+  raw=$(gh api --paginate "repos/$1/issues/$2/comments?per_page=100" 2>/dev/null) || return 1
+  printf '%s' "$raw" | jq -s -r --arg r "${3:-}" '[(add // [])[] | select(.body | if $r == "" then test("^<!-- home-log run=[^ ]+ state=final -->")
+      else startswith("<!-- home-log run=" + $r + " state=final -->") end) | (.updated_at // .created_at) | fromdateiso8601] | max // empty' 2>/dev/null |
+    grep -E '^[0-9]+$'
+}
+
+read_word() { # the owner's read answer: term.read_word, else "Read it", the same default as scripts/hooks/close-signal
+  local w
+  w=$(cfg term.read_word)
+  printf '%s' "${w:-Read it}"
+}
+
+file_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }   # GNU first: BSD stat has no -c
+
+PF_WHY=""
+post_final() { # post_final <pid> <session id> <since, epoch seconds>: did the session get work after its final record?
+  # rc 0 no sign of work, 1 work (PF_WHY says which), 2 cannot tell (PF_WHY says what could not be read).
+  # The final record is the worker's own word that its task is done; it holds only while nothing came after it:
+  # a new prompt (the owner's, a peer's, a task notice), an answer other than the read word to a question asked
+  # since, an agent started, an agent transcript written since, or a session file that says busy. The read word as
+  # a prompt, the answers to the session's other tools and commands that start no work (/exit, /login) are none.
+  local sf st pdir f tr out t pw
+  PF_WHY=""
+  sf=$(session_of_pid "$1") || { PF_WHY="no session file"; return 2; }
+  IFS=$US read -r f st f f f pdir <<EOF
+$sf
+EOF
+  # busy with an idle screen is a turn or background agents still running; the other states (idle, waiting for a
+  # dialog, shell for background tasks) are what the screen checks before this one already judged
+  case "$st" in
+    busy) PF_WHY="the session file says busy"; return 1 ;;
+    '') PF_WHY="no status in the session file"; return 2 ;;
+  esac
+  tr=""
+  for f in "$pdir"/projects/*/"$2".jsonl; do [ -f "$f" ] && { tr=$f; break; }; done
+  [ -n "$tr" ] || { PF_WHY="no transcript"; return 2; }
+  # a monitor event passes as close-signal and exit_work judge a task: "monitor · <description>" against
+  # term.close.pass_work (empty or an invalid regex: nothing passes)
+  pw=$(cfg term.close.pass_work '^monitor · live updates for artifact')
+  [ -n "$pw" ] || pw='^$'
+  printf 'x\n' | grep -qE -- "$pw" 2>/dev/null; [ $? = 2 ] && pw='^$'
+  # the comment's time has whole seconds: an event in that same second counts as after it
+  out=$(jq -rs --argjson s "$3" --arg rw "$(read_word)" --arg pw "$pw" '
+      def txt: if type == "string" then . elif type == "array" then [.[]? | select(.type == "text") | .text] | join("") else "" end;
+      # commands that start no work: a session ended and resumed, a login, a model switch
+      def nowork: test("^<local-command-") or test("^<command-name>/(exit|quit|login|logout|model|remote-control|status|context|cost|usage|help|config|mcp|rename|resume|compact|autocompact)</command-name>");
+      def passive: test("^<task-notification>") and (([try capture("Monitor event: \\\\?\"?(?<d>[^\"<\\\\\\n]+)")] | .[0]) as $c
+        | $c != null and (("monitor · " + ($c.d | gsub("\\s+$"; ""))) | test($pw)));
+      [.[] | select((.timestamp // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $s)] as $late
+      | [$late[] | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use" and .name == "AskUserQuestion") | .id] as $asks
+      | $late[]
+      | if .type == "user" and (.isMeta | not) and (.isCompactSummary | not) then
+          if (.message.content | type) == "array" and any(.message.content[]?; .type == "tool_result") then
+            # the answer to a question asked after the final record: only the read word alone is no new work
+            .message.content[]? | select(.type == "tool_result" and (.tool_use_id as $i | $asks | index($i)))
+            | (.content | txt) as $r
+            | if ($r | contains("\"=\"" + $rw + "\"")) and (($r | split("\"=\"") | length) == 2)
+                and ($r | contains("\"=\"" + $rw + "\" notes:") | not) then empty
+              else "an answer other than the read word" end
+          elif (.message.content | type) == "array" and any(.message.content[]?; .type == "image") then "a new prompt"
+          else (.message.content | txt | gsub("^\\s+|\\s+$"; "")) as $t
+            # an event of a monitor that term.close.pass_work lets pass is no prompt; any other notice is
+            | if $t == "" or $t == $rw or ($t | nowork) or ($t | passive) then empty
+              else "a new prompt" end
+          end
+        elif .type == "assistant" then (.message.content[]? | select(.type == "tool_use" and (.name == "Agent" or .name == "Task" or .name == "Workflow")) | "an agent started")
+        else empty end' "$tr" 2>/dev/null) || { PF_WHY="transcript unreadable"; return 2; }
+  [ -z "$out" ] || { PF_WHY="${out%%$'\n'*} after the final record"; return 1; }
+  for f in "$pdir"/projects/*/"$2"/subagents; do   # agents, and a workflow's agents in folders below
+    [ -d "$f" ] || continue
+    t=$(find "$f" -type f -name '*.jsonl' 2>/dev/null) || { PF_WHY="agent transcripts unreadable"; return 2; }
+    out="$out$t"$'\n'
+  done
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    t=$(file_mtime "$f") || { PF_WHY="agent transcript unreadable"; return 2; }
+    [ "$t" -ge "$3" ] && { PF_WHY="an agent wrote after the final record"; return 1; }
+  done <<EOF
+$out
+EOF
+  return 0
+}
+
 issue_finished() { # issue_finished <repo> <n> [run id]: a final home-log comment (of that run) exists and no owner label (rule 8)
   local repo=$1 n=$2
   case "$(issue_state "$repo" "$n" "${3:-}")" in
@@ -1861,7 +1956,7 @@ not_caller() { # after resolve: refuse the session that runs this call (an orche
 }
 
 cmd_close() {
-  local target issue="" repo=$HOME_REPO timeout=$EXIT_WAIT scr n adopt=0 word box=none stop=0
+  local target issue="" repo=$HOME_REPO timeout=$EXIT_WAIT scr n adopt=0 word box=none stop=0 since
   [ $# -ge 1 ] || die 2 "usage: close <target> [--issue N] [--adopt] [--repo OWNER/REPO] [--timeout S] [--stop-tasks]"
   target=$1; shift
   while [ $# -gt 0 ]; do
@@ -1901,9 +1996,20 @@ cmd_close() {
     has_dialog "$scr" && die 3 "a question is open on $T_TTY; not closing"
     is_busy "$scr" && die 3 "a turn is running on $T_TTY; not closing"
     n=$(bg_count "$scr")
+    bg_agents "$scr" && die 3 "background agents still run on $T_TTY; not closing"
     # a Claude Code that counts "background tasks" lists them in a dialog at /exit, and exit_work decides there
     if [ -n "$n" ] && [ "$n" -gt 0 ] && { [ "$word" != /exit ] || ! bg_listed "$scr"; }; then
       die 3 "$n background job(s) on $T_TTY; not closing"
+    fi
+    if [ "$T_KIND" = claude ] && [ "$word" = /exit ] && [ -n "$issue" ]; then   # work given after the final record (home#58)
+      if [ "$T_ADOPTED" = 1 ] || [ "$T_ROLE" = orchestrator ]; then since=$(final_at "$repo" "$issue"); else since=$(final_at "$repo" "$issue" "$(run_id)"); fi ||
+        die 3 "cannot read the time of the final comment on $repo#$issue; not closing"
+      post_final "$T_PID" "$T_SID" "$since"   # the live id: after a move its transcript holds the new work
+      case $? in
+        0) ;;
+        1) die 3 "the session on $T_TTY got work after its final record ($PF_WHY); not closing" ;;
+        *) die 3 "cannot tell whether the session on $T_TTY got work after its final record ($PF_WHY); not closing" ;;
+      esac
     fi
     if [ "$word" != exit ]; then
       box_text "$scr" >/dev/null || die 3 "no input box on $T_TTY; not closing"
@@ -1965,6 +2071,7 @@ cmd_park() {
     q=$(dialog_question "$scr") || q="(open question on screen; see the session)"
   else
     is_busy "$scr" && die 3 "session is busy; park it when idle"
+    bg_agents "$scr" && die 3 "background agents still run on $T_TTY; park it when they are done"
     box_text "$scr" >/dev/null || die 3 "no input box on $T_TTY; not parking"
     close_with_draft >/dev/null
     adopt_record   # recorded before the first key (rule 15)
@@ -1997,7 +2104,7 @@ F_VERDICT=""; F_REPO=""
 finished_verdict() { # finished_verdict <registry entry json> <live tabs>: sets F_VERDICT and F_REPO; reads only
   # The checks of close, in its order: the tab and the process, the issue, the screen. keep:<reason> = close
   # would refuse and the reason is known; unsure:<what> = it could not be read here (close decides itself).
-  local e=$1 tty tab sid pid match issue role kind cwd run adopted live alive=0 scr n b ct sf
+  local e=$1 tty tab sid pid match issue role kind cwd run adopted live alive=0 scr n b ct sf since
   F_VERDICT=""; F_REPO=""
   IFS=$US read -r tty tab sid pid match issue role kind cwd run adopted <<EOF
 $(printf '%s' "$e" | jq -r '[.tty, (.tab // ""), .session_id, (.pid // "" | tostring), (.match // ""), (.issue // "" | tostring),
@@ -2042,6 +2149,11 @@ EOF
   is_busy "$scr" && { F_VERDICT=keep:busy; return 0; }
   n=$(bg_count "$scr")
   [ -n "$n" ] && [ "$n" -gt 0 ] && { F_VERDICT=keep:background; return 0; }
+  if [ "$kind" = claude ]; then   # work given after the final record (home#58): the final alone is not enough
+    since=$(final_at "$F_REPO" "$issue" "$run") || { F_VERDICT=unsure:post-final; return 0; }
+    post_final "$pid" "$sid" "$since"
+    case $? in 0) ;; 1) F_VERDICT=keep:post-final; return 0 ;; *) F_VERDICT=unsure:post-final; return 0 ;; esac
+  fi
   b=$(box_text "$scr") || { F_VERDICT=unsure:no-box; return 0; }
   [ -z "$b" ] || { F_VERDICT=unsure:box; return 0; }   # a suggestion or a draft: only the probe of close can tell
   F_VERDICT=closable

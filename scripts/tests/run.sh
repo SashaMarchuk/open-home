@@ -858,17 +858,19 @@ EOS
   # between that call and its result. Without that evidence it is asked about as before.
   printf '#!/bin/bash\nsleep 300\n' > "$T/srv.sh"; chmod +x "$T/srv.sh"
   iso() { date -u -r "$1" +%Y-%m-%dT%H:%M:%S.000Z 2>/dev/null || date -u -d "@$1" +%Y-%m-%dT%H:%M:%S.000Z; }
-  tline() { # tline <use time> <result time> <command> <id>: an assistant Bash call and its result
+  tline() { # tline <use time> <result time> <command> <id> <result text>: an assistant Bash call and its result
     jq -nc --arg t "$(iso "$1")" --arg c "$3" --arg i "$4" '{type:"assistant",timestamp:$t,message:{content:[{type:"tool_use",id:$i,name:"Bash",input:{command:$c}}]}}'
-    jq -nc --arg t "$(iso "$2")" --arg i "$4" '{type:"user",timestamp:$t,message:{content:[{type:"tool_result",tool_use_id:$i,content:"ok"}]}}'; }
+    jq -nc --arg t "$(iso "$2")" --arg i "$4" --arg r "$5" '{type:"user",timestamp:$t,message:{content:[{type:"tool_result",tool_use_id:$i,content:[{type:"text",text:$r}]}]}}'; }
   t0=$(date +%s)
   ORPH=$(bash -c '"$1" guard-orphan-test >/dev/null 2>&1 & echo $!' _ "$T/srv.sh")
   sleep 1; t1=$(date +%s)
   n=0; until [ "$(ps -o ppid= -p "$ORPH" 2>/dev/null | tr -d ' ')" != "" ] || [ $n -ge 20 ]; do sleep 0.1; n=$((n + 1)); done
   OPP=$(ps -o ppid= -p "$ORPH" | tr -d ' '); OPC=$(ps -o command= -p "$OPP" 2>/dev/null | awk '{ n = split($1, a, "/"); print a[n]; exit }')
-  { tline "$t0" "$((t1 + 1))" "\"$T/srv.sh\" guard-orphan-test >/dev/null 2>&1 &" t-start; } > "$T/tr-own.jsonl"
-  { tline "$((t0 - 3600))" "$((t0 - 3590))" "\"$T/srv.sh\" guard-orphan-test &" t-old; } > "$T/tr-old.jsonl"
-  { tline "$t0" "$((t1 + 1))" "\"$T/srv.sh\" another-server &" t-other; } > "$T/tr-other.jsonl"
+  { tline "$t0" "$((t1 + 1))" "\"$T/srv.sh\" guard-orphan-test >/dev/null 2>&1 & echo \$!" t-start "$ORPH"; } > "$T/tr-own.jsonl"
+  { tline "$t0" "$((t1 + 1))" "\"$T/srv.sh\" guard-orphan-test >/dev/null 2>&1 &" t-nopid ""; } > "$T/tr-nopid.jsonl"
+  { tline "$t0" "$((t1 + 1))" "\"$T/srv.sh\" guard-orphan-test >/dev/null 2>&1 & echo \$!" t-otherpid "1${ORPH}"; } > "$T/tr-otherpid.jsonl"
+  { tline "$((t0 - 3600))" "$((t0 - 3590))" "\"$T/srv.sh\" guard-orphan-test & echo \$!" t-old "$ORPH"; } > "$T/tr-old.jsonl"
+  { tline "$t0" "$((t1 + 1))" "\"$T/srv.sh\" another-server & echo \$!" t-other "$ORPH"; } > "$T/tr-other.jsonl"
   if [ "$OPP" = 1 ] || [ "$OPC" = launchd ] || [ "$OPC" = init ] || [ "$OPC" = systemd ]; then
     GUARD_TP="$T/tr-own.jsonl" kg allow claude "kill $ORPH"
     GUARD_TP="$T/tr-own.jsonl" kg allow codex "kill $ORPH"
@@ -876,6 +878,8 @@ EOS
     echo "skip: the orphan hangs under $OPP ($OPC), not PID 1, init or launchd"
   fi
   GUARD_TP="$T/tr-old.jsonl" kg ask claude "kill $ORPH"
+  GUARD_TP="$T/tr-nopid.jsonl" kg ask claude "kill $ORPH"
+  GUARD_TP="$T/tr-otherpid.jsonl" kg ask claude "kill $ORPH"
   GUARD_TP="$T/tr-other.jsonl" kg ask claude "kill $ORPH"
   GUARD_TP="$T/tr-other.jsonl" kg block codex "kill $ORPH"
   GUARD_TP="$T/missing.jsonl" kg ask claude "kill $ORPH"

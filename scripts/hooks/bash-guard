@@ -8,7 +8,8 @@
 # .local/registry.json (not an adopted tab; same tty; command line still holds its match), or a
 # process the session started with "cmd &" whose shell has ended (so it hangs under PID 1, init or
 # launchd): this session's own transcript (.transcript_path) holds a Bash call whose command contains
-# the process's arguments, and the process started between that call and its result (2 s slack).
+# the process's arguments, whose result prints that PID (echo $!), and the process started between that
+# call and its result (2 s slack).
 # Any other PID: Claude Code is answered "ask" (JSON on stdout, exit 0; the user confirms),
 # Codex is refused (exit 2). Ownership that cannot be determined is refused. Signal 0 only
 # probes and always passes. A command that holds the word kill where the guard cannot read it
@@ -163,14 +164,16 @@ started_here() { # started_here <pid> <its command>: 0 when this session's trans
   rest=${2#*[[:space:]]}; [ "$rest" != "$2" ] || return 1
   needle=$(printf '%s' "$rest" | tr -d "\"'" | tr -s '[:space:]' ' ' | sed -E 's/^ //; s/ $//')
   [ ${#needle} -ge 6 ] || return 1
-  jq -en --arg n "$needle" --argjson st "$start" '
+  jq -en --arg n "$needle" --arg pid "$1" --argjson st "$start" '
     def norm: gsub("[\"\u0027]"; "") | gsub("\\s+"; " ");
     def ep: (. // "") | sub("\\.[0-9]+"; "") | (try fromdateiso8601 catch null);
+    def txt: if type == "string" then . elif type == "array" then [.[]? | select(type == "object") | .text // ""] | join(" ") else "" end;
     reduce (inputs | select(.message.content | type == "array")) as $o ({u: {}, r: {}};
       reduce $o.message.content[] as $b (.;
         if $b.type == "tool_use" and $b.name == "Bash" and (($b.input.command // "") | tostring | norm | contains($n))
           then .u[$b.id] = ($o.timestamp | ep)
-        elif $b.type == "tool_result" and (.u[$b.tool_use_id // ""] != null) then .r[$b.tool_use_id] = ($o.timestamp | ep)
+        elif $b.type == "tool_result" and (.u[$b.tool_use_id // ""] != null)
+          and ($b.content | txt | test("(^|[^0-9])" + $pid + "([^0-9]|$)")) then .r[$b.tool_use_id] = ($o.timestamp | ep)
         else . end))
     | . as $x | any($x.u | to_entries[]; .value != null and $x.r[.key] != null and .value - 2 <= $st and $st <= $x.r[.key] + 2)
   ' "$tp" >/dev/null 2>&1
@@ -199,7 +202,7 @@ foreign=${foreign%, }; UNREAD=${UNREAD%, }
 [ -z "$UNREAD" ] || block "${foreign:+kill of a process this session did not start: PID $foreign; and }a kill the guard cannot read: $UNREAD" \
   "Write it as kill <PID> on its own. If the word is only text (a message, test data), pass that text through a file instead of the command line (rule 9)."
 why="this session did not start PID $foreign"
-HINT="A process started with & in a Bash call outlives its shell and can no longer be traced: start it with run_in_background and stop it with TaskStop."
+HINT="A process started with & in a Bash call outlives its shell and can no longer be traced: start it with run_in_background and stop it with TaskStop, or print its PID (echo \$!) in the call that starts it."
 if [ "$AGENT_NAME" = claude ] && [ "${BASH_GUARD_SURFACE:-}" != codex ] && [ -z "${CODEX_THREAD_ID:-}" ]; then
   jq -nc --arg r "bash-guard: $why. Confirm only if exactly this process must end (rule 9). $HINT" \
     '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: $r}}'

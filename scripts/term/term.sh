@@ -1846,7 +1846,7 @@ post_final() { # post_final <pid> <session id> <since, epoch seconds>: did the s
   # a new prompt (the owner's, a peer's, a task notice), an answer other than the read word to a question asked
   # since, an agent started, an agent transcript written since, or a session file that says busy. The read word as
   # a prompt, the answers to the session's other tools and commands that start no work (/exit, /login) are none.
-  local sf st pdir f tr out t
+  local sf st pdir f tr out t pw
   PF_WHY=""
   sf=$(session_of_pid "$1") || { PF_WHY="no session file"; return 2; }
   IFS=$US read -r f st f f f pdir <<EOF
@@ -1861,11 +1861,18 @@ EOF
   tr=""
   for f in "$pdir"/projects/*/"$2".jsonl; do [ -f "$f" ] && { tr=$f; break; }; done
   [ -n "$tr" ] || { PF_WHY="no transcript"; return 2; }
+  # a monitor event passes as close-signal and exit_work judge a task: "monitor · <description>" against
+  # term.close.pass_work (empty or an invalid regex: nothing passes)
+  pw=$(cfg term.close.pass_work '^monitor · live updates for artifact')
+  [ -n "$pw" ] || pw='^$'
+  printf 'x\n' | grep -qE -- "$pw" 2>/dev/null; [ $? = 2 ] && pw='^$'
   # the comment's time has whole seconds: an event in that same second counts as after it
-  out=$(jq -rs --argjson s "$3" --arg rw "$(read_word)" '
+  out=$(jq -rs --argjson s "$3" --arg rw "$(read_word)" --arg pw "$pw" '
       def txt: if type == "string" then . elif type == "array" then [.[]? | select(.type == "text") | .text] | join("") else "" end;
       # commands that start no work: a session ended and resumed, a login, a model switch
       def nowork: test("^<local-command-") or test("^<command-name>/(exit|quit|login|logout|model|remote-control|status|context|cost|usage|help|config|mcp|rename|resume|compact|autocompact)</command-name>");
+      def passive: test("^<task-notification>") and (([try capture("Monitor event: \\\\?\"?(?<d>[^\"<\\\\\\n]+)")] | .[0]) as $c
+        | $c != null and (("monitor · " + ($c.d | gsub("\\s+$"; ""))) | test($pw)));
       [.[] | select((.timestamp // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $s)] as $late
       | [$late[] | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use" and .name == "AskUserQuestion") | .id] as $asks
       | $late[]
@@ -1879,8 +1886,8 @@ EOF
               else "an answer other than the read word" end
           elif (.message.content | type) == "array" and any(.message.content[]?; .type == "image") then "a new prompt"
           else (.message.content | txt | gsub("^\\s+|\\s+$"; "")) as $t
-            # an event of the passive artifact monitor (as term.close.pass_work) is no prompt; any other notice is
-            | if $t == "" or $t == $rw or ($t | nowork) or ($t | test("^<task-notification>") and test("Monitor event: \\\\?\"?live updates for artifact")) then empty
+            # an event of a monitor that term.close.pass_work lets pass is no prompt; any other notice is
+            | if $t == "" or $t == $rw or ($t | nowork) or ($t | passive) then empty
               else "a new prompt" end
           end
         elif .type == "assistant" then (.message.content[]? | select(.type == "tool_use" and (.name == "Agent" or .name == "Task" or .name == "Workflow")) | "an agent started")

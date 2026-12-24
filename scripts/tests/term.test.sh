@@ -572,6 +572,10 @@ reset; new_tab --issue 12; issue 12 final; transcript "$SID" "$(prompt_at "$LATE
 check "finished: a passive monitor's event after the final record -> closable" untouched_by_finished closable
 reset; new_tab --issue 12; issue 12 final; transcript "$SID" "$(prompt_at "$LATE" $'<task-notification>\n<summary>Monitor event: "harness lane markers"</summary>\n</task-notification>')"
 check "finished: another monitor's event after the final record -> keep:post-final" untouched_by_finished keep:post-final
+reset 'term.close.pass_work=^monitor · harmless heartbeat'; new_tab --issue 12; issue 12 final; transcript "$SID" "$(prompt_at "$LATE" $'<task-notification>\n<summary>Monitor event: "harmless heartbeat"</summary>\n</task-notification>')"
+check "finished: a monitor term.close.pass_work lets pass -> closable" untouched_by_finished closable
+reset 'term.close.pass_work=^monitor · harmless heartbeat'; new_tab --issue 12; issue 12 final; transcript "$SID" "$(prompt_at "$LATE" $'<task-notification>\n<summary>Monitor event: live updates for artifact</summary>\n</task-notification>')"
+check "finished: the artifact monitor when term.close.pass_work names another -> keep:post-final" untouched_by_finished keep:post-final
 reset; new_tab --issue 12; issue 12 final; transcript "$SID" "$(prompt_at "$LATE" $'<task-notification>\n<summary>Agent "x" finished</summary>\n</task-notification>')"
 check "finished: an agent's notice after the final record -> keep:post-final" untouched_by_finished keep:post-final
 reset; new_tab --issue 12; issue 12 final; mkdir -p "$TERM_FAKE_DIR/profiles/p/projects/x/$SID/subagents/workflows/wf_1"; : > "$TERM_FAKE_DIR/profiles/p/projects/x/$SID/subagents/workflows/wf_1/agent-a2.jsonl"

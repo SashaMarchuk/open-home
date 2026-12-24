@@ -4,6 +4,15 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.21.0] - 2026-12-24
+
+### Added
+- The `home-checks` and `home-sweep` workflows run on the runner named by the repository variable `HOME_RUNNER` (a JSON label list such as `["self-hosted", "linux"]`), so a home can use its own runner instead of GitHub-hosted minutes. Unset, they run on `ubuntu-latest` as before.
+
+### Fixed
+- `term.sh finished`, `close` and `park`: background agents ("Waiting for N background agents") now keep a tab; "← N agents" alone does not. A session that got new work after its final record (a new prompt, an answer other than the read word, an agent started, a session file that says busy) is `keep:post-final`; when that cannot be read, `unsure:post-final`. Before, such a tab read `closable` and `close` typed `/exit` into it. Commands that start no work (`/exit`, `/login`), a `/compact` summary and the events of a monitor that `term.close.pass_work` lets pass (the passive artifact monitor by default) are no new work; a Workflow's agents are. The read word is `term.read_word`, else "Read it", as the close-signal hook reads it.
+- `bash-guard` no longer asks about a kill of a process the session started itself with `cmd &` in a Bash call and whose PID that call printed (`echo $!`). Once that shell ends, the process hangs under PID 1, init or launchd and could not be traced, so unattended workers stood on a dialog nobody answered. It now passes when the session's own transcript holds the Bash call that started it: the call's command holds the process's arguments, its result prints that PID, and the process started between the call and its result. Without that evidence it is asked about (Claude Code) or refused (Codex) as before. The ask and refusal texts say to start such a process with run_in_background and stop it with TaskStop, or to print its PID in the call that starts it.
+
 ## [1.20.0] - 2026-12-22
 
 ### Added

@@ -1,0 +1,3 @@
+bump: patch
+### Fixed
+- `bash-guard` no longer asks about a kill of a process the session started itself with `cmd &` in a Bash call. Once that shell ends, the process hangs under PID 1, init or launchd and could not be traced, so unattended workers stood on a dialog nobody answered. It now passes when the session's own transcript holds the Bash call that started it: the call's command holds the process's arguments, and the process started between the call and its result. Without that evidence it is asked about (Claude Code) or refused (Codex) as before. The ask and refusal texts now say to start such a process with run_in_background and stop it with TaskStop.

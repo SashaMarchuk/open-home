@@ -788,7 +788,7 @@ sleep 300 & own=$!; disown
 n=0; until [ -s "$0.deep" ] || [ $n -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
 deep=$(cat "$0.deep"); rm -f "$0.deep"
 c=${2//@OWN@/$own}; c=${c//@DEEP@/$deep}; c=${c//@SELF@/$$}
-jq -n --arg c "$c" '{tool_name:"Bash",tool_input:{command:$c}}' | "$1"; rc=$?
+jq -n --arg c "$c" '{tool_name:"Bash",tool_input:{command:$c}} + (if (env.GUARD_TP // "") != "" then {transcript_path: env.GUARD_TP} else {} end)' | "$1"; rc=$?
 kill "$own" "$deep" 2>/dev/null
 exit $rc
 EOS
@@ -853,6 +853,37 @@ EOS
     printf '%s\n' "$r" > "$H/.local/registry.json"; kg block claude 'kill @FOR@'; kg allow claude 'kill @OWN@'
   done
   rm -f "$H/.local/registry.json"
+  # A process the session started with "cmd &" whose shell ended hangs under PID 1 (init, launchd): it is the
+  # session's own when the session's transcript holds the Bash call that started it, and the process started
+  # between that call and its result. Without that evidence it is asked about as before.
+  printf '#!/bin/bash\nsleep 300\n' > "$T/srv.sh"; chmod +x "$T/srv.sh"
+  iso() { date -u -r "$1" +%Y-%m-%dT%H:%M:%S.000Z 2>/dev/null || date -u -d "@$1" +%Y-%m-%dT%H:%M:%S.000Z; }
+  tline() { # tline <use time> <result time> <command> <id>: an assistant Bash call and its result
+    jq -nc --arg t "$(iso "$1")" --arg c "$3" --arg i "$4" '{type:"assistant",timestamp:$t,message:{content:[{type:"tool_use",id:$i,name:"Bash",input:{command:$c}}]}}'
+    jq -nc --arg t "$(iso "$2")" --arg i "$4" '{type:"user",timestamp:$t,message:{content:[{type:"tool_result",tool_use_id:$i,content:"ok"}]}}'; }
+  t0=$(date +%s)
+  ORPH=$(bash -c '"$1" guard-orphan-test >/dev/null 2>&1 & echo $!' _ "$T/srv.sh")
+  sleep 1; t1=$(date +%s)
+  n=0; until [ "$(ps -o ppid= -p "$ORPH" 2>/dev/null | tr -d ' ')" != "" ] || [ $n -ge 20 ]; do sleep 0.1; n=$((n + 1)); done
+  OPP=$(ps -o ppid= -p "$ORPH" | tr -d ' '); OPC=$(ps -o command= -p "$OPP" 2>/dev/null | awk '{ n = split($1, a, "/"); print a[n]; exit }')
+  { tline "$t0" "$((t1 + 1))" "\"$T/srv.sh\" guard-orphan-test >/dev/null 2>&1 &" t-start; } > "$T/tr-own.jsonl"
+  { tline "$((t0 - 3600))" "$((t0 - 3590))" "\"$T/srv.sh\" guard-orphan-test &" t-old; } > "$T/tr-old.jsonl"
+  { tline "$t0" "$((t1 + 1))" "\"$T/srv.sh\" another-server &" t-other; } > "$T/tr-other.jsonl"
+  if [ "$OPP" = 1 ] || [ "$OPC" = launchd ] || [ "$OPC" = init ] || [ "$OPC" = systemd ]; then
+    GUARD_TP="$T/tr-own.jsonl" kg allow claude "kill $ORPH"
+    GUARD_TP="$T/tr-own.jsonl" kg allow codex "kill $ORPH"
+  else
+    echo "skip: the orphan hangs under $OPP ($OPC), not PID 1, init or launchd"
+  fi
+  GUARD_TP="$T/tr-old.jsonl" kg ask claude "kill $ORPH"
+  GUARD_TP="$T/tr-other.jsonl" kg ask claude "kill $ORPH"
+  GUARD_TP="$T/tr-other.jsonl" kg block codex "kill $ORPH"
+  GUARD_TP="$T/missing.jsonl" kg ask claude "kill $ORPH"
+  kg ask claude "kill $ORPH"
+  GUARD_TP="$T/tr-own.jsonl" kg ask claude 'kill @FOR@'
+  out=$(bash -c 'exec -a claude bash "$@"' _ "$T/agent.sh" "$BG" "kill $FOR" 2>/dev/null)
+  printf '%s' "$out" | jq -e '.hookSpecificOutput.permissionDecisionReason | contains("run_in_background") and contains("TaskStop")' >/dev/null && ok || bad "the ask reason must name run_in_background and TaskStop: $out"
+  kill "$ORPH" 2>/dev/null
   kill "$FOR"
   SG="$H/scripts/hooks/sensitive-guard"
   printf 'secret-literal-value\n' > "$H/.local/pv"; printf 'guard.private_values=%s\n' "$H/.local/pv" > "$H/.local/config"

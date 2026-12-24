@@ -1831,11 +1831,10 @@ final_at() { # final_at <repo> <n> [run id] -> when the newest final home-log co
     grep -E '^[0-9]+$'
 }
 
-read_word() { # the owner's read answer (term.read_word, else by lang.owner), as the close-signal hook reads it
+read_word() { # the owner's read answer: term.read_word, else "Read it", the same default as scripts/hooks/close-signal
   local w
   w=$(cfg term.read_word)
-  if [ -z "$w" ]; then case "$(cfg lang.owner en)" in uk) w="Прочитав" ;; *) w="Read it" ;; esac; fi
-  printf '%s' "$w"
+  printf '%s' "${w:-Read it}"
 }
 
 file_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }   # GNU first: BSD stat has no -c

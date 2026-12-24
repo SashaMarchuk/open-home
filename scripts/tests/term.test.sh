@@ -533,6 +533,10 @@ reset; new_tab --issue 12; issue 12 final; transcript "$SID" "$(prompt_at "$EARL
 check "finished: a prompt before the final record -> closable" untouched_by_finished closable
 reset; new_tab --issue 12; issue 12 final; transcript "$SID" "$(prompt_at "$LATE" "  Read it ")"
 check "finished: the read word typed as a prompt -> closable" untouched_by_finished closable
+reset lang.owner=uk; new_tab --issue 12; issue 12 final; transcript "$SID" "$(prompt_at "$LATE" "Read it")"
+check "finished: no term.read_word in a uk home -> the default Read it, as close-signal reads it, is closable" untouched_by_finished closable
+reset term.read_word=Прочитав; new_tab --issue 12; issue 12 final; transcript "$SID" "$(prompt_at "$LATE" "Прочитав")"
+check "finished: the home's own term.read_word as a prompt -> closable" untouched_by_finished closable
 reset; new_tab --issue 12; issue 12 final; transcript "$SID" '{"type":"user","timestamp":"'"$LATE"'","message":{"content":[{"type":"tool_result","content":"Read it"}]}}'
 check "finished: the answer to the session's own question -> closable" untouched_by_finished closable
 reset; new_tab --issue 12; issue 12 final; transcript "$SID" '{"type":"user","isMeta":true,"timestamp":"'"$LATE"'","message":{"content":"caveat"}}'

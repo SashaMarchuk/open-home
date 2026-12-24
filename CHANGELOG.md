@@ -4,6 +4,45 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.20.0] - 2026-12-22
+
+### Added
+- Service sessions: a home can declare separate, named sessions with one function each (`services.dir`, one `services/<name>.md` each), and every other session is told their names and functions at start and gives them that work with `scripts/service send`; the answer comes back to the sender. Without the setting nothing changes (HOME-572, HOME-575).
+- A tool a service session reserves (`tools:`; the ask tool or MCP tools) is refused in every other session, with the way to send the work. The ask tool passes while its session is not live (HOME-574).
+- `term.sh open <home> --role service --name <name>` opens one; a name has one live session, and a replaced session is not resumed, thawed or adopted. Two share a tab by default (HOME-573).
+
+### Changed
+- `term.sh resume` reads the entry again under the registry lock, so two resumes of one session at the same moment open one tab (HOME-573).
+- A home that wants service sessions adds the `AskUserQuestion|mcp__.*` entry of `templates/settings.json` to its `.claude/settings.json`; a home that does not needs nothing (HOME-574).
+
+## [1.19.0] - 2026-12-21
+
+### Added
+- The `repo-hygiene` skill: `scan.sh` flags quoted words, attribution, session ids, private paths and text in another script in a staged change or a whole repo, and the skill says how to clean a repo of them. Optional `hygiene.names` and `hygiene.private_paths` add names and paths to flag (HOME-552).
+- Taking over a stale claim: only the orchestrator, only on this machine, never a claim that waits on the owner, both signals read with `term.sh reconcile --dry-run`, resume only on the session's own account, and a release keeps the dead run's record (HOME-551).
+- Recommendation `takeover`: dead claims are taken over at session start without asking and named in the status. A home with no `rec.default` gets it on; `rec.takeover=off` turns it off.
+
+### Changed
+- The `decide` skill and `templates/DECISIONS.md` record a decision as `Decision:` (the final rule in professional English) and `Source:` (the issue), with no `Quote:` or `Gloss:`. A `DECISIONS.md` whose own Entry format keeps quotes still gets them (HOME-021).
+- A finished session whose issue keeps the owner label stays open: `term.sh close` refuses it and autoclose keeps it until the question is answered or cleared.
+- The read word that closes a finished session is "Read it" in every owner language until the home sets `term.read_word` (in `home.config`) or one person sets it for themselves (in `.local/config`). The base text holds no word of one owner's language. The close-signal tests cover a non-ASCII word set in `.local/config`.
+- `sweep.stale_hours` defaults to 24 and is also the age from which a takeover may happen; `0` turns both off (HOME-008). A home configured earlier keeps the value in its `home.config` (6): set it to 24 to follow the new default.
+
+### Fixed
+- `term.sh orchestrator --claim` marks dead entries lost first, as `term.sh adopt` does. After a reboot it no longer exits 3 on the orchestrator's own entry left open on a dead tab; the entry follows the live tab (HOME-550).
+- `home-log finish` keeps an open question stored before it (`checkpoint --question`) or given with `finish --question`: the final comment still shows it and the closed issue keeps the owner label. Before, finish erased it, so a worker's question asked while the owner was away vanished from every owner view (HOME-005, HOME-017). `finish --clear-question` or the owner's answer removes it; `--release` still clears it.
+- The owner views list such closed questions: session-start after the open ones, marked `(closed)`; `home-status` as `question #<n> <title> (closed)`; `home-sweep` as `SWEEP question-closed <repo>#<n>` (HOME-019).
+- term.sh locks (registry, freeze, autoclose) hold on systems whose `mkdir` can report success to two processes at once, such as uutils on Ubuntu 26.04: a lock is taken only by creating its pid file. This ends the flaky "12 parallel writers" test (home#153).
+- Base text holds no owner-language words, no company name and no term the publish guard refuses: the restart skill's trigger list, four OpenSpec proposals and one spec scenario are reworded.
+- The orchestrate text for a dead claim named `term.sh state` printing `gone`, which needs an open tab; the checks could never all hold at once.
+- `term.sh` and `home-log`: a two-word option written last without its value (`close <tty> --issue`) now exits 2 with "needs a value". Before, `term.sh` looped at full CPU forever and `home-log` stopped with "unbound variable".
+
+### Security
+- The orchestrator treats a comment on an issue with the owner label as the owner's answer only when the owner wrote it (the account the home uses, or an owner account the home's rules name); a comment by anyone else is never relayed or acted on (HOME-018).
+
+### Do by hand
+- A home whose owner answers in another language and used the old built-in word sets it once: `term.read_word=<the word>` in `home.config` (the whole home) or `.local/config` (one person). Without it the read word is "Read it", and the old word no longer closes a tab.
+
 ## [1.18.0] - 2026-12-19
 
 ### Fixed

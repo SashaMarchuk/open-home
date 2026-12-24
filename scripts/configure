@@ -39,7 +39,7 @@
 #   scripts/configure --get <key> [--get <key> ...]
 # --set changes machine keys in .local/config only (every other line there is kept;
 # committed files are never touched). Allowed keys: launch.profile.orchestrator,
-# launch.profile.worker, launch.profile_flag, launch.command, launch.model,
+# launch.profile.worker, launch.profile.service, launch.profile_flag, launch.command, launch.model,
 # terminal_helpers, limits.reader, gh.config_dir, transcripts.paths,
 # transcripts.exclude, and the session keys of scripts/term/term.sh: term.sessions_dirs,
 # term.groups, term.group.<name>.cwd, term.group.<name>.home, term.freeze.drafts,
@@ -147,7 +147,7 @@ device_ok() { # terminal helpers need macOS, osascript and iTerm2
 }
 
 # ---------- --set / --get: machine keys in .local/config only ----------
-SETTABLE="launch.profile.orchestrator launch.profile.worker launch.profile_flag launch.command launch.model terminal_helpers limits.reader gh.config_dir transcripts.paths transcripts.exclude term.sessions_dirs term.groups term.group.<name>.cwd term.group.<name>.home term.freeze.drafts term.freeze.busy term.freeze.default_mode term.freeze.soft_timeout term.freeze.hard_grace"
+SETTABLE="launch.profile.orchestrator launch.profile.worker launch.profile.service launch.profile_flag launch.command launch.model terminal_helpers limits.reader gh.config_dir transcripts.paths transcripts.exclude term.sessions_dirs term.groups term.group.<name>.cwd term.group.<name>.home term.freeze.drafts term.freeze.busy term.freeze.default_mode term.freeze.soft_timeout term.freeze.hard_grace"
 # defaults of the term.* keys, as scripts/term/term.sh applies them (never written by --set)
 TERM_DEFAULTS="term.freeze.drafts=skip
 term.freeze.busy=wait
@@ -193,7 +193,7 @@ if [ "$MACHINE_MODE" = 1 ]; then
     case "$v" in *" #"*|*$'\t#'*) BAD+=("$k=$v (' #' starts a comment in the config files)"); continue ;; esac
     if [ -n "$v" ]; then
       case "$k" in
-        launch.profile.orchestrator|launch.profile.worker)
+        launch.profile.orchestrator|launch.profile.worker|launch.profile.service)
           printf '%s' "$v" | grep -Eq '^[A-Za-z0-9._@-]+$' || BAD+=("$k=$v (one word: the profile name)") ;;
         launch.command)
           printf '%s' "$v" | grep -Eq '^[A-Za-z0-9._-]+$' || BAD+=("$k=$v (one command word, such as claude or codex)") ;;

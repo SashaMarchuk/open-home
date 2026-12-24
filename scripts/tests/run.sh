@@ -93,7 +93,15 @@ if sel home-log; then
   expect "finish" 0 "$HL" finish 1 --run-id r1 --text "Done."
   grep -qx 'issue=1' "$H/.local/finished/r1" && grep -qx 'repo=test/hl' "$H/.local/finished/r1" && grep -Eq '^at=[0-9]+$' "$H/.local/finished/r1" \
     && ok || bad "finish must record the run's final time in .local/finished/<run> (close-signal)"
+  q1() { gh api repos/test/hl/issues/1/comments --jq '.[0].body' | grep -cx -- '- Open question for the owner: A or B?'; }
+  l1() { gh api repos/test/hl/issues/1 --jq '[.labels[].name]|sort|join(",")'; }
+  [ "$(q1)" = 1 ] && [ "$(l1)" = needs-test ] && [ "$(gh api repos/test/hl/issues/1 --jq .state)" = closed ] \
+    && ok || bad "finish must keep the stored question and the owner label on the closed issue (q=$(q1) labels=$(l1))"
   expect "finish again: same result" 0 "$HL" finish 1 --run-id r1
+  [ "$(q1)" = 1 ] && [ "$(l1)" = needs-test ] && ok || bad "a second finish must keep the question (q=$(q1) labels=$(l1))"
+  expect "finish --clear-question on the closed issue" 0 "$HL" finish 1 --run-id r1 --clear-question
+  [ "$(q1)" = 0 ] && [ -z "$(l1)" ] && gh api repos/test/hl/issues/1/comments --jq '.[0].body' | grep -qx 'Done.' \
+    && ok || bad "finish --clear-question must drop the question and the owner label and keep the text (q=$(q1) labels=$(l1))"
   expect "finish by another run refused" 5 "$HL" finish 1 --run-id r9
   c=$(gh api repos/test/hl/issues/1/comments --jq 'length'); s=$(gh api repos/test/hl/issues/1 --jq .state)
   [ "$c" = 1 ] && [ "$s" = closed ] && ok || bad "one comment per run and closed (comments=$c state=$s)"
@@ -114,7 +122,10 @@ if sel home-log; then
   before=$(gh api repos/test/hl/issues/3/comments --jq length)
   expect "a failed comment read stops finish (exit 6)" 6 env GH_STUB_FAIL_MATCH='issues/3/comments' "$HL" finish 3 --text "x"
   [ "$(gh api repos/test/hl/issues/3/comments --jq length)" = "$before" ] && ok || bad "a failed read must not post a comment"
-  "$HL" finish 3 >/dev/null
+  "$HL" finish 3 --question "Ship it as is?" >/dev/null
+  gh api repos/test/hl/issues/3/comments --jq '.[0].body' | grep -qx -- '- Open question for the owner: Ship it as is?' \
+    && [ "$(gh api repos/test/hl/issues/3 --jq '[.labels[].name]|join(",")')" = needs-test ] \
+    && ok || bad "finish --question must write the question and add the owner label"
   # delegation and repair path
   "$HL" new --title "Parent" --body "p" --ready >/dev/null
   "$HL" start 4 --run-id p1 >/dev/null
@@ -216,6 +227,15 @@ if sel home-log; then
   "$HL" new --title "Dies in codex" --body b --start --run-id codex-x >/dev/null 2>&1
   echo '{}' | env -u CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID=codex-x "$H/scripts/hooks/session-end"
   gh api repos/test/hl/issues/17/comments --jq '.[0].body' | grep -q 'codex resume codex-x' && ok || bad "session-end with only CODEX_THREAD_ID (no session id, no surface) must write a codex resume command"
+  # An answered question (the orchestrator removed only the label) is not restored by a later finish.
+  "$HL" new --title "Answered" --body "a" --ready >/dev/null
+  na=$(gh api 'repos/test/hl/issues?state=all' --jq 'map(select(.title == "Answered"))[0].number')
+  "$HL" start "$na" --run-id ans >/dev/null; "$HL" checkpoint "$na" --run-id ans --question "Red or blue?" >/dev/null
+  gh api -X DELETE "repos/test/hl/issues/$na/labels/needs-test" >/dev/null
+  "$HL" finish "$na" --run-id ans --text "Blue." >/dev/null
+  ! gh api "repos/test/hl/issues/$na/comments" --jq '.[0].body' | grep -q 'Open question for the owner' \
+    && [ -z "$(gh api "repos/test/hl/issues/$na" --jq '[.labels[].name]|join(",")')" ] \
+    && ok || bad "finish must drop a stored question whose owner label was removed (answered)"
 fi
 
 # ---------------------------------------------------------------- options
@@ -242,38 +262,44 @@ if sel close-signal; then
   prompt() { jq -cn --arg s "$S1" --arg p "$1" '{hook_event_name: "UserPromptSubmit", session_id: $s, prompt: $p}' | "$CS"; }
   stop() { jq -cn --arg s "$S1" --argjson b "${1:-[]}" '{hook_event_name: "Stop", session_id: $s, background_tasks: $b, session_crons: []}' | "$CS"; }
   fin_at() { mkdir -p "$H/.local/finished"; printf 'repo=test/home\nissue=5\nat=%s\n' "$1" > "$H/.local/finished/$S1"; }
-  printf 'lang.owner=uk\n' >> "$H/home.config"
-  HOME_ROOT=$H ask "Прочитав"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a read answer before the run's final record must not mark"
+  # the read word is "Read it" in any owner language until a home or a person sets term.read_word (home#238)
+  printf 'lang.owner=uk\n' >> "$H/home.config"; RW="Read it"
+  HOME_ROOT=$H ask "$RW"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a read answer before the run's final record must not mark"
   fin_at "$(date +%s)"
-  HOME_ROOT=$H ask "Прочитав, сам не переглядаю"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a longer label is not the read word"
-  HOME_ROOT=$H ask "Прочитав" "one more thing"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a read answer with a note must not mark"
-  HOME_ROOT=$H ask "Прочитав"; [ -f "$D/$S1.read" ] && ok || bad "close-signal: the read word after the final record must mark"
+  HOME_ROOT=$H ask "$RW, no need to look again"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a longer label is not the read word"
+  HOME_ROOT=$H ask "$RW" "one more thing"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a read answer with a note must not mark"
+  HOME_ROOT=$H ask "$RW"; [ -f "$D/$S1.read" ] && ok || bad "close-signal: the read word after the final record must mark"
   HOME_ROOT=$H prompt "and one more task"; [ ! -f "$D/$S1.read" ] && [ -f "$D/$S1.prompt" ] && ok || bad "close-signal: a new prompt must drop the mark"
-  fin_at 1; HOME_ROOT=$H prompt "Прочитав"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a final record older than the last prompt must not mark"
-  fin_at "$(date +%s)"; HOME_ROOT=$H prompt "  Прочитав "; [ -f "$D/$S1.read" ] && ok || bad "close-signal: the typed read word (Codex) must mark"
+  fin_at 1; HOME_ROOT=$H prompt "$RW"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a final record older than the last prompt must not mark"
+  fin_at "$(date +%s)"; HOME_ROOT=$H prompt "  $RW "; [ -f "$D/$S1.read" ] && ok || bad "close-signal: the typed read word (Codex) must mark"
   HOME_ROOT=$H stop '[{"id":"b1"}]'; [ ! -f "$D/$S1.read" ] && [ ! -f "$H/closer.calls" ] && ok || bad "close-signal: a turn with background work must use up the mark and start no closer"
   # a passive artifact monitor does not keep the tab (term.close.pass_work); any other task or a cron does (home#213)
   last_log() { tail -1 "$D/log.jsonl" | jq -r .result; }
   MON='{"type":"monitor","description":"live updates for artifact https://claude.ai/artifact/x"}'
-  HOME_ROOT=$H prompt "Прочитав"; HOME_ROOT=$H stop "[$MON]"
+  HOME_ROOT=$H prompt "$RW"; HOME_ROOT=$H stop "[$MON]"
   case "$(last_log)" in "turn ended with"*) bad "close-signal: a passive artifact monitor must not keep the tab: $(last_log)" ;; *) ok ;; esac
-  HOME_ROOT=$H prompt "Прочитав"; HOME_ROOT=$H stop "[$MON,{\"type\":\"shell\",\"description\":\"npm run dev\"}]"
+  HOME_ROOT=$H prompt "$RW"; HOME_ROOT=$H stop "[$MON,{\"type\":\"shell\",\"description\":\"npm run dev\"}]"
   case "$(last_log)" in "turn ended with 1 background"*"shell · npm run dev"*) ok ;; *) bad "close-signal: a shell beside the monitor must keep the tab: $(last_log)" ;; esac
-  HOME_ROOT=$H prompt "Прочитав"; HOME_ROOT=$H stop '[{"type":"monitor","description":"tail the deploy log"}]'
+  HOME_ROOT=$H prompt "$RW"; HOME_ROOT=$H stop '[{"type":"monitor","description":"tail the deploy log"}]'
   case "$(last_log)" in "turn ended with 1 background"*) ok ;; *) bad "close-signal: another monitor must keep the tab: $(last_log)" ;; esac
-  HOME_ROOT=$H prompt "Прочитав"
+  HOME_ROOT=$H prompt "$RW"
   jq -cn --arg s "$S1" --argjson m "$MON" '{hook_event_name: "Stop", session_id: $s, background_tasks: [$m], session_crons: [{id: "c1", cron: "7 * * * *", prompt: "watch"}]}' | HOME_ROOT=$H "$CS"
   case "$(last_log)" in "turn ended with 1 background"*"scheduled task · 7 * * * * · watch"*) ok ;; *) bad "close-signal: a cron must keep the tab: $(last_log)" ;; esac
-  printf 'term.close.pass_work=[\n' >> "$H/home.config"; HOME_ROOT=$H prompt "Прочитав"; HOME_ROOT=$H stop "[$MON]"
+  printf 'term.close.pass_work=[\n' >> "$H/home.config"; HOME_ROOT=$H prompt "$RW"; HOME_ROOT=$H stop "[$MON]"
   case "$(last_log)" in "turn ended with 1 background"*) ok ;; *) bad "close-signal: an invalid pass_work must let nothing pass: $(last_log)" ;; esac
   sed -i.bak '/^term.close.pass_work=/d' "$H/home.config"; rm -f "$H/home.config.bak"
   sleep 1; rm -f "$H/closer.calls"   # the monitor case may have started a closer (when a session runs above the tests)
-  HOME_ROOT=$H prompt "Прочитав"; HOME_ROOT=$H stop; sleep 1
+  HOME_ROOT=$H prompt "$RW"; HOME_ROOT=$H stop; sleep 1
   [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: Stop must use up the mark"
   grep -c . "$D/log.jsonl" >/dev/null && ok || bad "close-signal: decisions go to the log"
   HOME_ROOT=$H stop; sleep 1; [ "$(grep -c . "$H/closer.calls" 2>/dev/null || echo 0)" -le 1 ] && ok || bad "close-signal: a second Stop without a new mark must start no closer"
+  # one person's own word in .local/config overrides the home; a non-ASCII word, made from its bytes at run time
+  W2=$(printf '\320\223\320\276\321\202\320\276\320\262\320\276'); mkdir -p "$H/.local"; printf 'term.read_word=%s\n' "$W2" >> "$H/.local/config"
+  fin_at "$(date +%s)"; HOME_ROOT=$H prompt "$RW"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: the default word must not mark once term.read_word is set"
+  fin_at "$(date +%s)"; HOME_ROOT=$H prompt "$W2"; [ -f "$D/$S1.read" ] && ok || bad "close-signal: the word set in .local/config must mark"
+  sed -i.bak '/^term.read_word=/d' "$H/.local/config"; rm -f "$H/.local/config.bak" "$D/$S1.read"
   printf 'term.close_on_read=off\n' >> "$H/home.config"; rm -f "$D/$S1.read"
-  HOME_ROOT=$H prompt "Прочитав"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: off must do nothing"
+  HOME_ROOT=$H prompt "$RW"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: off must do nothing"
   printf '{"hook_event_name":"Stop","session_id":"../../x"}' | HOME_ROOT=$H "$CS"; [ $? = 0 ] && ok || bad "close-signal: a bad session id must exit 0 and do nothing"
 fi
 
@@ -317,6 +343,14 @@ if sel sweep; then
   printf 'sweep.stale_hours=0\n' >> "$H/home.config"
   out5=$(cd "$H" && scripts/home-sweep)
   printf '%s\n' "$out5" | grep -q 'stale-claim' && bad "sweep.stale_hours=0 must turn the stale check off: $out5" || ok
+  # A question kept at finish: the closed issue keeps the owner label and the sweep names it until it is cleared.
+  "$HL" new --title "kept question" --body "x" --ready >/dev/null
+  "$HL" start 5 --run-id q >/dev/null; "$HL" checkpoint 5 --run-id q --question "Which one?" >/dev/null; "$HL" finish 5 --run-id q --text ok >/dev/null
+  out6=$(cd "$H" && scripts/home-sweep)
+  printf '%s\n' "$out6" | grep -qx 'SWEEP question-closed test/sw#5' && ok || bad "sweep must report a closed issue with a kept question: $out6"
+  "$HL" finish 5 --run-id q --clear-question >/dev/null
+  out6=$(cd "$H" && scripts/home-sweep)
+  printf '%s\n' "$out6" | grep -q 'question-closed' && bad "sweep must not report a cleared question: $out6" || ok
   # session-start: base-ahead and drift always show, then at most 12 other lines; limits line shows the verdict.
   H="$T/ss"; mkhome "$H" test/ss
   { for i in $(seq 1 15); do echo "SWEEP stale-claim test/ss#$i silent for 9h"; done
@@ -327,6 +361,17 @@ if sel sweep; then
   printf '%s\n' "$ss" | grep -qx 'SWEEP drift test/ss scripts/' && ok || bad "session-start must show drift past 12 lines"
   [ "$(printf '%s\n' "$ss" | grep -c '^SWEEP stale-claim')" = 12 ] && ok || bad "session-start must cap other sweep lines at 12"
   printf '%s\n' "$ss" | grep -qx 'limits: none (ok)' && ok || bad "session-start limits line must show the verdict: $ss"
+  # Owner questions: open issues with the owner label, then closed ones (a question kept at finish), marked; the
+  # sweep's question-closed lines are not repeated.
+  gh api -X POST repos/test/ss/issues -f title="Open ask" -f body=x -f 'labels[]=needs-test' >/dev/null
+  gh api -X POST repos/test/ss/issues -f title="Kept ask" -f body=x -f 'labels[]=needs-test' >/dev/null
+  gh api -X POST repos/test/ss/issues -f title="Done, no ask" -f body=x >/dev/null
+  gh api -X PATCH repos/test/ss/issues/2 -f state=closed >/dev/null; gh api -X PATCH repos/test/ss/issues/3 -f state=closed >/dev/null
+  echo "SWEEP question-closed test/ss#2" >> "$T/sweep-lines"
+  ss=$(echo '{}' | "$H/scripts/hooks/session-start")
+  printf '%s\n' "$ss" | grep -A2 -x 'Open owner questions (needs-test):' | tail -2 | tr '\n' '|' | grep -qx -- '- #1 Open ask|- #2 Kept ask (closed)|' \
+    && ok || bad "session-start must list open, then closed owner questions: $ss"
+  printf '%s\n' "$ss" | grep -q 'Done, no ask\|SWEEP question-closed' && bad "session-start must skip closed issues without the label and the sweep's question lines: $ss" || ok
   mkdir -p "$T/nohome/scripts" && cp -R "$SRC/scripts/." "$T/nohome/scripts/"
   expect "sweep exits 0 without home.config" 0 "$T/nohome/scripts/home-sweep"
   # gh failing is said, never silent (home#33 item 3): a sweep line, and a session-start line.
@@ -404,6 +449,8 @@ if sel status; then
   mk test/stkid "Night summary" dreams
   mk test/stkid "Freeze f1" status:parked
   mk test/stmom "Parent work" status:claimed
+  mk test/stkid "Kept question" kid-q; mk test/stkid "Closed plain" status:ready
+  gh api -X PATCH repos/test/stkid/issues/5 -f state=closed >/dev/null; gh api -X PATCH repos/test/stkid/issues/6 -f state=closed >/dev/null
   python3 -c 'import time; time.sleep(60)' status-live-marker & LIVE=$!
   jq -n --arg p "$LIVE" '[
     {session_id: "s-live", tty: "/dev/ttys101", pid: ($p|tonumber), match: "status-live-marker", issue: 2, role: "worker", closed: null},
@@ -419,6 +466,7 @@ ready #1 Plan the week
 sessions: none open
 == kid test/stkid (child)
 question #1 Pick a supplier
+question #5 Kept question (closed)
 claimed #2 Fix the build
 frozen #4 Freeze f1
 session live ttys101 s-live #2 worker

@@ -1,6 +1,6 @@
 ---
 name: decide
-description: Record one owner decision in DECISIONS.md with the verbatim quote. Use when the owner decides something ("let's go with X", "from now on", "decided"), or a worker or other surface needs to log a decision the owner made.
+description: Record one owner decision in DECISIONS.md as a final rule in professional English. Use when the owner decides something ("let's go with X", "from now on", "decided"), or a worker or other surface needs to log a decision the owner made.
 ---
 
 # decide
@@ -11,15 +11,14 @@ description: Record one owner decision in DECISIONS.md with the verbatim quote. 
 4. Append at the end in the file's own entry format (the "Entry format" block at its top). Use the `###` template lines inside that block. Default, when the file has none:
    ```
    ### <ID> — <title>
-   Quote: «the owner's words, verbatim, in the language spoken»
-   Gloss: English rendering (required when the quote is not in English)
-   Source: issue link, session id or document
+   Decision: the final rule, in professional English
+   Source: the issue reference (owner/repo#93)
    Status: active
    Kind: owner | delegated
-   Decider: (delegated only) who decided, under which delegating quote
+   Decider: (delegated only) who decided, under which delegating entry or issue
    Supersedes: (optional) the older id this entry replaces
    ```
-   Plain lines, no bullets.
+   Plain lines, no bullets. The `Decision:` line states the rule as it now holds: no quoted words, no name, no date, no session id, no local path (the `repo-hygiene` skill, rule 5). A file whose Entry format block keeps `Quote:` and `Gloss:` lines has chosen to keep quotes: fill them in that file as its block says.
    A standing approval (the owner says an action needs no confirm from now on: "don't ask", "just do it", "if X, you have my yes") adds these lines after `Kind:`, titled `Standing: <action> without confirm`:
    ```
    Standing: yes
@@ -28,9 +27,9 @@ description: Record one owner decision in DECISIONS.md with the verbatim quote. 
    Unless: <conditions that send it back to a question>
    Until: none (a limit only when the owner states one)
    ```
-   The `Quote:` is the owner's own words: the statement, or the yes. Write only the scope the owner named; never widen it.
+   The `Decision:` states what the owner allowed: the statement, or the yes. Write only the scope the owner named; never widen it.
 5. If it supersedes an older entry: change only that entry's line to `Status: superseded-by <ID>`. Never edit or delete anything else (append-only).
 6. **Standing approvals list.** For an active standing entry, add one line to the `### Standing approvals` list in the home section of `CLAUDE.md` (create the heading at the end of the home section when absent): `- <ID>: <action>, <where>; unless <condition>.` Only active entries are listed. An entry whose `Status:` is not `active` gets no line.
-7. **Undo.** When the owner withdraws a standing approval ("ask me again about X", "cancel that"), append a new entry with the owner's words that supersedes it (step 5), and remove its line from the list. Never `git revert` an entry: the file is append-only. When the owner says no to, edits or undoes an action done under an entry, stop using that entry for this task only, and record the owner's words as a plain entry; the standing entry stays active until the owner withdraws it.
-8. No personal values in the quote; cut or paraphrase that part and say so.
+7. **Undo.** When the owner withdraws a standing approval ("ask me again about X", "cancel that"), append a new entry that supersedes it (step 5), and remove its line from the list. Never `git revert` an entry: the file is append-only. When the owner says no to, edits or undoes an action done under an entry, stop using that entry for this task only, and record that as a plain entry; the standing entry stays active until the owner withdraws it.
+8. No personal values in an entry. In a file that keeps quotes, cut or paraphrase that part of the quote and say so.
 9. Commit: `decision <ID>: <title>` (a withdrawal: `decision <ID>: revoke <old ID>`), with the `CLAUDE.md` line in the same commit.

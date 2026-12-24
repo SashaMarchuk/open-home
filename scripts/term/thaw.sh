@@ -39,6 +39,10 @@ thaw_reserve() { # thaw_reserve <entry json> <resume line> [lost]: registry entr
     reg_unlock; return 7
   fi
   if [ "$role" = worker ] && [ "$(count_live_workers)" -ge "$(cfg term.max_workers 4)" ]; then reg_unlock; return 6; fi
+  # a service session comes back only on the entry that still has its service: never a replaced or a forgotten one
+  if [ "$role" = service ] && ! reg_read -e --arg s "$sid" 'any(.[]; .session_id == $s and .service != null)' >/dev/null; then
+    reg_unlock; return 7
+  fi
   if [ "$(reg_read --arg s "$sid" '[.[] | select(.session_id == $s)] | length')" -gt 0 ]; then
     reg_write --arg s "$sid" --arg o "$(now_utc)" --arg r "$2" --arg g "$(printf '%s' "$e" | jq -r '.group // ""')" \
       --arg gf "$(printf '%s' "$e" | jq -r '.group_from // ""')" \
@@ -162,6 +166,7 @@ cmd_thaw() {
     fi
     thaw_reserve "$e" "$line"; rc=$?
     if [ "$rc" = 6 ]; then thaw_mark "$sid" queued:worker-cap; echo "QUEUED $sid: the worker cap is reached"; continue; fi
+    if [ "$rc" = 7 ]; then echo "SKIP $sid: another session has its service now (or its entry is gone); term.sh open --role service opens it"; continue; fi
     [ "$rc" = 0 ] || { echo "SKIP $sid: the registry could not be written"; continue; }
     win=$(layout_target "$p" "$(printf '%s' "$e" | jq -r '.role // ""')" "$g" "$(survey_json)")
     out=$(tmux_again "$sid") && win=$out

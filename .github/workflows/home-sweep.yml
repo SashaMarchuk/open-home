@@ -15,7 +15,9 @@ permissions:
   pull-requests: read
 jobs:
   sweep:
-    runs-on: ubuntu-latest
+    # The repository variable HOME_RUNNER, a JSON label list such as ["self-hosted", "linux"],
+    # sends the job to your own runner; unset, it runs on GitHub-hosted ubuntu-latest.
+    runs-on: ${{ vars.HOME_RUNNER && fromJSON(vars.HOME_RUNNER) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v5
       - name: Sweep this repo's issues (report only)

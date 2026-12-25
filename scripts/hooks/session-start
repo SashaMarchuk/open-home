@@ -42,23 +42,19 @@ echo "== home: ${HOME_REPO:-?} =="
 echo "Every request gets an issue first: first call scripts/home-log new --title T --body B --start (opens and claims it); last scripts/home-log finish <n> --text ..., a question or an explanation included. Work another home owns: its one issue goes there (new --repo <its repo> --ready), none here."
 [ -z "$(cfg services.dir)" ] || printf '%s' "$IN" | "$HERE/service" hook   # who else works here, before the slow parts below
 # The owner's questions as counts (the texts: scripts/questions list), and interviews nobody collected. The parts
-# run at the same time, each to its own file; a part that is cut off is named, never shown as zero.
-gh api "repos/$HOME_REPO/issues?per_page=1" --jq length >/dev/null 2>&1 \
+# run at the same time, each with its own time limit and files of this start only; a part that did not finish is
+# named, never shown as zero.
+"$HERE/lib/limited" 10 gh api "repos/$HOME_REPO/issues?per_page=1" --jq length >/dev/null 2>&1 \
   || echo "gh: cannot read the issues of ${HOME_REPO:-?} (not logged in, no access or offline; run gh auth status): the questions and the sweep below are empty"
-( "$HERE/questions" count > .local/questions.out 2>/dev/null ) & q1=$!
-( "$HERE/questions" children > .local/questions-children.out 2>/dev/null ) & q2=$!
-( "$HERE/questions" pending --all > .local/questions-pending.out 2>/dev/null ) & q3=$!
-part() { # part <file> <what> <seconds> <pid>: waits for it, prints its file, and says so when it did not finish
-  local f=$1 what=$2 secs=$3 pid=$4 i=0
-  while kill -0 "$pid" 2>/dev/null && [ $i -lt "$secs" ]; do sleep 1; i=$((i + 1)); done
-  if kill -0 "$pid" 2>/dev/null; then kill "$pid" 2>/dev/null; echo "$what not finished (scripts/questions)"; return; fi
-  sed -n -e 's/^PENDING \([^ ]*\) \([^ ]*\) .*/Interview not collected in \1: \2 (questions skill)/' \
-    -e 's/^LIVE \([^ ]*\) \([^ ]*\)$/Interview still going on in \1: \2/' -e '1,20p' "$f"
-  wait "$pid" || echo "$what not finished (scripts/questions)"
-}
-part .local/questions.out "question check" 20 "$q1"
-part .local/questions-children.out "question check of the child homes" 10 "$q2"
-part .local/questions-pending.out "interview check" 10 "$q3"
+if QD=$(mktemp -d "${TMPDIR:-/tmp}/home-questions.XXXXXX"); then
+  trap 'rm -rf "$QD"' EXIT
+  ( "$HERE/lib/limited" 20 "$HERE/questions" count > "$QD/1" 2>/dev/null || echo "question check not finished (scripts/questions list)" >> "$QD/1" ) &
+  ( "$HERE/lib/limited" 20 "$HERE/questions" children > "$QD/2" 2>/dev/null || echo "question check of the child homes not finished (scripts/questions children)" >> "$QD/2" ) &
+  ( "$HERE/lib/limited" 20 "$HERE/questions" pending --all > "$QD/3" 2>/dev/null || echo "interview check not finished (scripts/questions pending --all)" >> "$QD/3" ) &
+  wait
+  sed -e 's/^PENDING \([^ ]*\) \([^ ]*\) .*/Interview not collected in \1: \2 (questions skill)/' \
+    -e 's/^LIVE \([^ ]*\) \([^ ]*\) .*/Interview still going on in \1: \2/' "$QD/1" "$QD/2" "$QD/3" | sed -n '1,30p'
+fi
 for f in .local/unsent/*.retry; do [ ! -f "$f" ] || echo "Question not sent to GitHub: $(cat "$f")"; done
 # TODOs whose date has come: report only (the orchestrator's queue step and the daily workflow move them).
 ( "$HERE/home-due" > "$HOME_ROOT/.local/due.out" 2>/dev/null ) & dp=$!

@@ -31,7 +31,7 @@ def answers: [.[] | select(owner_side) | select(.body | test("^<!-- home-log ans
     work: ($a.work // null), until: ($a.until // null), waits: ($a.waits == "yes"), by: ($a.by // null),
     at: .created_at, text: (.body | rest)}];
 # a comment a person wrote: no home-log marker
-def people: [.[] | select(.body | test("^\\s*<!-- home-log") | not) | {id, at: .created_at, login: (.user.login // "-"), body}];
+def people: [.[] | select(.body | test("^\\s*<!-- home-log") | not) | {id, at: .created_at, login: (.user.login // "-"), ours: owner_side, body}];
 
 # questions($issue; $labels; $needs; $today): every question on the issue with its computed state.
 #   $issue = {number, title, state, closed_at}, $labels = [names], $needs = the owner label
@@ -55,6 +55,8 @@ def questions($issue; $labels; $needs; $today):
       | .waiting = ($last != null and $last.kind == "answered" and $last.work != "no"
                     and ([$runs[] | select(.at > $last.at)] | length == 0))
       | .newer = ([$people[] | select(.at > $q.asked)] | last)
+      # only an owner's comment, or one by the person asked, is worth reading out in an interview
+      | .note = ([$people[] | select(.at > $q.asked and (.ours or (.login | ascii_downcase) == ($q.f.for // "" | ascii_downcase)))] | last)
       | .closed_after = ($issue.state == "closed" and ($issue.closed_at // "") > $q.asked))
   | sort_by(.id);
 

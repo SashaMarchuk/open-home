@@ -13,8 +13,9 @@
 #       that some questions may be settled already. No open question: one line, the clipboard stays as it is.
 #   scripts/questions pending [--all]
 #       interviews of the last 14 days with words of the owner that nobody collected:
-#         PENDING <home> <code> <record> #<from>-<to>    or    LIVE <home> <code>  (still going on)
-#   scripts/questions collected <code> <last ordinal>    everything up to there is recorded
+#         PENDING <home> <code> <record> #<from>-<to>    or    LIVE ... the same  (still going on)
+#   scripts/questions collected <code> <last ordinal> [<record>]    that part of the interview is recorded up to
+#       there; name the record when the same code was pasted into two chats
 #
 # Order: questions that stop work, then those never heard, one-line ones after them, then the skipped ones;
 # the oldest first, questions of one issue together.
@@ -38,6 +39,16 @@ while [ $# -gt 0 ]; do
     *) ARGS+=("$1"); shift ;;
   esac
 done
+used() { # used <verb> <options it takes>: another option is an error, never ignored
+  local v=$1 o; shift
+  [ "$VERB" = "$v" ] || return 0
+  for o in "for:$FOR" "issue:$ISSUE_N" "home:$CHILD" "json:${JSON#0}" "all:${ALL#0}" "copy:${COPY#0}" "reviewed:${REVIEWED#0}"; do
+    [ -z "${o#*:}" ] || case " $* " in *" ${o%%:*} "*) ;; *) die 2 "'$v' does not take --${o%%:*}" ;; esac
+  done
+  [ "$v" = collected ] || [ ${#ARGS[@]} -eq 0 ] || die 2 "'$v' takes no '${ARGS[0]}'"
+}
+used list for issue json all; used count for issue; used children; used prompt copy reviewed for issue home; used pending all; used collected
+[ "$JSON$ALL" != 11 ] || die 2 "--json shows this home only; leave out --all"
 case "$ISSUE_N" in *[!0-9]*) die 2 "--issue takes a number" ;; esac
 [ -n "$HOME_REPO" ] || die 2 "no repo: set repo=<owner>/<name> in home.config"
 NAME=$(printf '%s' "${HOME_REPO#*/}" | tr 'A-Z' 'a-z')
@@ -92,11 +103,11 @@ count_line() {
 
 list() {
   load
-  if [ "$JSON" = 1 ]; then get '.questions | map(select(.open) | {id: .short, issue, title, asked, stops, held, flags: {no_context, newer: (.newer != null), closed_after, missing_label}, fields: .f, last: .last.text})'; return 0; fi
-  get --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg many "$(get '.people | length')" 'def age: ((($now | fromdateiso8601) - (.asked | fromdateiso8601)) / 86400 | floor) as $d | "\($d)d";
+  if [ "$JSON" = 1 ]; then get '.questions | map(select(.open) | {id: .short, issue, title, asked, stops, held, flags: {no_context, newer: (.newer.login // false), closed_after, missing_label}, fields: .f, last: .last.text})'; return 0; fi
+  get --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" 'def age: ((($now | fromdateiso8601) - (.asked | fromdateiso8601)) / 86400 | floor) as $d | "\($d)d";
     def one: gsub("\\s+"; " ") | if length > 200 then .[:199] + "…" else . end;
     def flags: [(if .stops then "stops work" else empty end), (if .no_context then "no context" else empty end),
-      (if .newer then "newer comment" + (if ($many | tonumber) > 1 then " by \(.newer.login)" else "" end) else empty end),
+      (if .newer then "newer comment by \(.newer.login)" else empty end),
       (if .closed_after then "issue closed after it" else empty end), (if .missing_label then "label missing" else empty end),
       (if .heard then "skipped before" else empty end)] | if length > 0 then "  [" + join("; ") + "]" else "" end;
     (.questions[] | select(.open and (.held | not)) | "\(.short)  \(age)  \(.f.question // .text | one)\(flags)"),
@@ -112,16 +123,21 @@ child_run() { # child_run <child> <args>: this script over the child's own setti
   local root; root=$(child_root "$1") || return 3; shift
   env -u GH_CONFIG_DIR HOME_ROOT="$root" "$HERE/questions" "$@"
 }
+child_quick() { # child_run for the start report: one child that hangs does not hide the others
+  local root; root=$(child_root "$1") || return 3; shift
+  env -u GH_CONFIG_DIR HOME_ROOT="$root" "$HERE/lib/limited" 15 "$HERE/questions" "$@"
+}
 children_counts() { # one count line per child, read at the same time; no text of their questions
   local d c rc=0; d=$(mktemp -d "${TMPDIR:-/tmp}/questions.XXXXXX") || return 5
-  for c in $(children); do ( child_run "$c" count > "$d/$c" 2>/dev/null || echo "questions not readable here" > "$d/$c" ) & done
+  for c in $(children); do ( if ! child_root "$c" >/dev/null; then echo "no local folder here, not read" > "$d/$c"
+      elif ! child_quick "$c" count > "$d/$c" 2>/dev/null; then echo "questions could not be read" > "$d/$c"; : > "$d/$c.failed"; fi ) & done
   wait
-  for c in $(children); do echo "$c: $(cat "$d/$c")"; [ "$(cat "$d/$c")" != "questions not readable here" ] || rc=5; done
+  for c in $(children); do echo "$c: $(cat "$d/$c")"; [ ! -e "$d/$c.failed" ] || rc=5; done
   rm -rf "$d"; return $rc
 }
 
 clip() { local c
-  for c in pbcopy wl-copy "xclip -selection clipboard" clip.exe; do command -v "${c%% *}" >/dev/null 2>&1 && { $c; return; }; done; return 1; }
+  for c in pbcopy wl-copy "xclip -selection clipboard" clip.exe; do command -v "${c%% *}" >/dev/null 2>&1 && { $c >/dev/null 2>&1; return; }; done; return 1; }
 
 prompt() {
   if [ -n "$CHILD" ]; then
@@ -143,10 +159,10 @@ prompt() {
       [.questions[] | select(.open and (.held | not))] | to_entries[] | .key as $k | .value |
       "\n## Question \($k + 1) of '"$n"' [\(.short)]\n" + ((.text
         + (if .no_context then "\n\nNo context was stored. The task: \(.title)\n\((.issue_body // "") | split("\n") | map(select(test("\\S"))) | .[:6] | join("\n") | .[:600])" else "" end)
-        + (if .newer then "\n\nNewer note: \(.newer.body | gsub("\\s+"; " ") | .[:300])" else "" end)) | gsub("\r"; "") | quoted)')
+        + (if .note then "\n\nNewer note by \(.note.login): \(.note.body | gsub("\\s+"; " ") | .[:300])" else "" end)) | gsub("\r"; "") | quoted)')
   note="not reviewed by a session: some of them may be settled already"
   if [ "$COPY" = 1 ]; then
-    printf '%s\n' "$text" | clip || die 1 "no clipboard command here (pbcopy, wl-copy, xclip); run it without --copy"
+    printf '%s\n' "$text" | clip || die 1 "nothing copied: no working clipboard command (pbcopy, wl-copy, xclip); run it without --copy"
     echo "Copied: $n question(s) of $NAME, code $code$([ "$REVIEWED" = 1 ] || echo "; $note"). Paste it into a new voice chat."
   else
     [ "$REVIEWED" = 1 ] || echo "questions: $note" >&2
@@ -155,28 +171,31 @@ prompt() {
 }
 
 DONE_FILE="$HOME_ROOT/.local/interviews/collected"
-collected_to() { [ ! -f "$DONE_FILE" ] && echo 0 || awk -v c="$1" -v r="$2" '$1 == c && ($2 == r) && $3 > m { m = $3 } END { print m + 0 }' "$DONE_FILE"; }
+collected_to() { # collected_to <code> <record name> <first ordinal of that paste>
+  [ ! -f "$DONE_FILE" ] && echo 0 || awk -v c="$1" -v r="$2" -v a="$3" '$1 == c && $2 == r && $3 == a && $4 > m { m = $4 } END { print m + 0 }' "$DONE_FILE"; }
 record_name() { local b; b=${1##*/}; b=${b%.zst}; echo "${b%.jsonl}"; }   # the same record before and after Codex compresses it
 pending() {
   local out rc=0 code f from to words live done_to c
   out=$("$HERE/voice-collect" --find "Q-$NAME-") || { rc=$?; echo "questions: interview check not finished: some records could not be read" >&2; rc=5; }
   while IFS=$'\t' read -r code f from to words live; do
     [ -n "$code" ] && printf '%s' "$code" | grep -Eq "^Q-$NAME-[0-9]{6}-[a-z0-9]{4}\$" || continue
-    if [ "$live" = live ]; then echo "LIVE $NAME $code"; continue; fi
-    done_to=$(collected_to "$code" "$(record_name "$f")"); [ "$done_to" -ge "$from" ] && from=$((done_to + 1))
-    [ "$words" -lt "$from" ] || echo "PENDING $NAME $code $f #$from-$to"
+    done_to=$(collected_to "$code" "$(record_name "$f")" "$from"); [ "$done_to" -ge "$from" ] && from=$((done_to + 1))
+    [ "$words" -lt "$from" ] || echo "$([ "$live" = live ] && echo LIVE || echo PENDING) $NAME $code $f #$from-$to"
   done <<< "$out"
-  if [ "$ALL" = 1 ]; then for c in $(children); do child_run "$c" pending || rc=5; done; fi
+  if [ "$ALL" = 1 ]; then for c in $(children); do child_root "$c" >/dev/null || continue; child_run "$c" pending || rc=5; done; fi
   return $rc
 }
 collected() {
   local code=${ARGS[0]:-} n=${ARGS[1]:-} f rows
   printf '%s' "$code" | grep -Eq "^Q-$NAME-[0-9]{6}-[a-z0-9]{4}\$" || die 2 "collected takes a code of this home: Q-$NAME-<yymmdd>-<4 characters>"
   case "$n" in ''|*[!0-9]*) die 2 "collected takes the last ordinal that was read" ;; esac
-  rows=$("$HERE/voice-collect" --find "$code" | awk -F'\t' -v n="$n" '$3 <= n && $4 >= n { print $2 }' | sort -u)
-  [ "$(printf '%s\n' "$rows" | grep -c .)" = 1 ] || die 2 "$(printf '%s\n' "$rows" | grep -c .) records of $code hold #$n; expected one"
-  mkdir -p "${DONE_FILE%/*}"; f=$(record_name "$rows")
-  printf '%s %s %s\n' "$code" "$f" "$n" >> "$DONE_FILE" || die 5 "cannot write $DONE_FILE"
+  rows=$("$HERE/voice-collect" --find "$code" | awk -F'\t' -v n="$n" '$3 <= n && $4 >= n { print $2 "\t" $3 }')
+  [ -z "${ARGS[2]:-}" ] || rows=$(printf '%s\n' "$rows" | while IFS=$'\t' read -r f from; do
+    [ "$(record_name "$f")" != "$(record_name "${ARGS[2]}")" ] || printf '%s\t%s\n' "$f" "$from"; done)
+  [ -n "$rows" ] || die 2 "no record of $code holds #$n${ARGS[2]:+ in ${ARGS[2]}}"
+  [ "$(printf '%s\n' "$rows" | grep -c .)" = 1 ] || die 2 "several records of $code hold #$n; name one: $(printf '%s\n' "$rows" | cut -f1 | tr '\n' ' ')"
+  mkdir -p "${DONE_FILE%/*}"; f=$(record_name "${rows%%$'\t'*}")
+  printf '%s %s %s %s\n' "$code" "$f" "${rows##*$'\t'}" "$n" >> "$DONE_FILE" || die 5 "cannot write $DONE_FILE"
   echo "collected $code up to #$n"
 }
 

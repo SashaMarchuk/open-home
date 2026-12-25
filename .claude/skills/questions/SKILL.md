@@ -40,21 +40,21 @@ Record it in the same turn, wherever it was given: `scripts/home-log answer <id>
 Review also at the orchestrator's first look and at the end of an unattended run.
 
 ## Collect
-`scripts/questions pending` finds interviews by the code in their first line; the owner need not say that one is done. `LIVE` is left alone unless the owner says "collect now".
+`scripts/questions pending` finds interviews by the code in their first line; the owner need not say that one is done. A `LIVE` one is left alone unless the owner says "collect now".
 1. `scripts/home-log new --title "Collect interview <code>" --body "<record path> #<from>-<to>" --start`. Exit 3: another session has it.
-2. `scripts/voice-collect <record> --out <path outside git>` and the check of the raw record by a fresh agent (orchestrate, section 9). The record is the source, not the interviewer's notes. The pasted text maps each question to its id.
+2. `scripts/voice-collect <record> --out <path outside git>` and the check of the raw record by a fresh agent (orchestrate, section 9). The record is the source, not the interviewer's notes. The pasted text maps each question to its id; when the record holds only the title of a pasted file, its path stands next to that title.
 3. Every turn of the owner from #<from> to #<to> gets one outcome. A restatement the owner did not confirm is no answer. The last thing said about a question counts.
    - answered, or "you decide" (then the recommendation is the decision): `answer` with `--quote "<deciding words>" --source voice:<code>#<a>-<b>`
-   - skipped or "later": `--later end`, or the date or event the owner named; not reached: nothing
-   - needs research first: `--later "the research in #<task>"`; when it is done, `ask --replaces` with the finding in `Context`
+   - skipped or "later": `--later end`, or the date or event the owner named, always with the same `--quote` and `--source voice:...`, so it gets the time it was said; not reached: nothing
+   - needs research first: `--later "the research in #<task>"`, with quote and source; when it is done, `ask --replaces` with the finding in `Context`
    - "decide it after you looked into it": an answer that says so, with `--work` when nobody works on the issue
    - lacked context: `ask --replaces` with what was missing
    - "already answered": find that answer and record it with its source; not found: leave it open
    - against `DECISIONS.md`: the `decide` skill when the owner clearly spoke about that rule, else one new question that shows both
 4. Then the rest, "do it now" first: tasks through `route`, new questions through `ask`, lasting rules through `decide`. Put `Source: <code>#<ordinal>` in each new issue and search for that text before you create it, so a second pass adds nothing.
-5. Follow each `NEXT` line. Read the answers back, run `scripts/questions collected <code> <to>`, and finish the collect issue with its counts. Later turns of the same chat show up as pending again.
+5. Follow each `NEXT` line. Read the answers back, run `scripts/questions collected <code> <to> <record path>`, and finish the collect issue with its counts. Later turns of the same chat show up as pending again.
 
 A chat without a record on this computer: the owner says "print the answers" there and pastes the block here (`--source pasted`). A block with another home's code goes to that home.
 
 ## Move old questions over (once per home)
-For every issue with the owner label, open or closed, and every package in `.local/interviews/` with unanswered items: keep and rewrite with `ask` (an old one-line question: `ask --replaces <its id>`), split one that holds several decisions, or drop it with a link. An old label without a question: take it off. Then read `scripts/questions list` back: no `no context`, no `labelled without a question`.
+For every issue with the owner label, open or closed, and every package in `.local/interviews/` with unanswered items: keep and rewrite with `ask` (an old one-line question: `ask --replaces <its id>`), split one that holds several decisions, or drop it with a link. An old label without a question is the one case where you take it off yourself: `gh api -X DELETE repos/<repo>/issues/<n>/labels/<label>`. Then read `scripts/questions list` back: no `no context`, no `labelled without a question`.

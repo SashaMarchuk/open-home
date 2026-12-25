@@ -169,6 +169,8 @@ n=$(new Split); "$HL" start "$n" --run-id w >/dev/null; "$HL" checkpoint "$n" --
 "$HL" ask "$n" --file "$T/m" --replaces "$(qs "$n" '.[0].short')" --run-id orch >/dev/null; eq "--replaces splits a question, and each part stops the work" "$(qs "$n" '[.[] | select(.open) | "\(.f.question)\(.stops)"] | join(" ")')" "This?true That?true"
 n=$(new Twice); "$HL" start "$n" --run-id w >/dev/null; "$HL" checkpoint "$n" --run-id w --question "Twice parked?" >/dev/null 2>&1; for i in 1 2; do "$HL" checkpoint "$n" --run-id w --park >/dev/null; done
 "$HL" answer "$(qs "$n" '.[0].short')" --text Yes --source ask-tool >/dev/null; eq "parked twice after asking: still ready with the answer" "$(labels "$n")" status:ready
+n=$(new Both); "$HL" start "$n" --run-id w >/dev/null; "$HL" checkpoint "$n" --run-id w --question "Both one?" >/dev/null 2>&1; "$HL" checkpoint "$n" --run-id w --park >/dev/null; b=$("$HL" ask "$n" --file "$T/q" --park --run-id w)
+"$HL" answer "$b" --text Yes --source ask-tool >/dev/null; eq "a second question of a parked run: it still waits for the first" "$(labels "$n")" "needs-test,status:parked"
 n=$(new Late); "$HL" start "$n" --run-id w >/dev/null; GH_STUB_FAIL_MATCH='labels.*status:parked' "$HL" ask "$n" --file "$T/q" --park --run-id w >/dev/null 2>&1; retry=$(cat "$H"/.local/unsent/*.retry)
 "$HL" answer "$(qs "$n" '.[0].short')" --text Yes --source ask-tool >/dev/null; eq "a retry after the answer does not park again" "$(rc sh -c "$retry") $(labels "$n")" "0 status:ready"
 n=$(new Future); id=$("$HL" ask "$n" --file "$T/q" --run-id a); gh api "$R/issues/$n/comments" -f "body=$(printf '<!-- home-log answer=%s kind=later said=9999-01-01T00:00:00Z source=ask-tool -->' "$(qs "$n" '.[0].id')")" >/dev/null; sleep 1

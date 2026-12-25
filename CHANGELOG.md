@@ -4,6 +4,14 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.22.1] - 2026-12-26
+
+### Changed
+- The `questions` skill says what makes a question answerable by ear (an example, who does the work, what a no means), when `--work` is needed, and to close a task that is no longer real after its question is dropped.
+
+### Fixed
+- `home-log ask` keeps a list under `Options:` on its own lines.
+
 ## [1.22.0] - 2026-12-26
 
 ### Added

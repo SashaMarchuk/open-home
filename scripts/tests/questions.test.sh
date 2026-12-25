@@ -141,6 +141,11 @@ soft=$("$HL" ask "$n" --file "$T/q" --run-id w); ids=$("$HL" ask "$n" --file "$T
 "$HL" answer "$b" --later end >/dev/null; eq "a put off question still stops the work" "$(labels "$n")" "needs-test,status:parked"
 "$HL" answer "$b" --text Two. --source ask-tool > "$T/out"; check "the last stopping question: ready, one owner of the restart" grep -q "^NEXT $n ready: the queue resumes run w, or starts a new one" "$T/out"
 eq "ready, though a question that stops nothing is open" "$(labels "$n") $(qs "$n" '[.[] | select(.open) | .short] | join(",")')" "needs-test,status:ready $soft"
+n=$(new Dropped); "$HL" start "$n" --run-id w >/dev/null; id=$("$HL" ask "$n" --file "$T/q" --park --run-id w)
+GH_STUB_FAIL_MATCH='labels.*status:ready' "$HL" answer "$id" --drop "no longer real" >/dev/null 2>&1; "$HL" answer "$id" --drop "no longer real" > "$T/out"
+eq "a drop that failed before the status is finished by the retry" "$(labels "$n") $(comments "$n")" "status:ready 3"; check "and says what is next" grep -q "^NEXT $n ready" "$T/out"
+n=$(new Then); "$HL" start "$n" --run-id w >/dev/null; "$HL" checkpoint "$n" --run-id w --question "First asked?" >/dev/null 2>&1; "$HL" checkpoint "$n" --run-id w --park >/dev/null
+eq "parked after asking: the question stops it" "$(qs "$n" '.[0].stops')" true; "$HL" answer "$(qs "$n" '.[0].short')" --text Yes --source ask-tool >/dev/null; eq "and its answer makes it ready" "$(labels "$n")" status:ready
 n=$(new Fresh); id=$("$HL" ask "$n" --file "$T/q" --run-id a)
 eq "never worked on: the choice is asked for" "$(rc "$HL" answer "$id" --text Back --source ask-tool)" 2; eq "and nothing is written" "$(comments "$n")" 1
 "$HL" answer "$id" --text Back --source ask-tool --no-work "a choice only" >/dev/null

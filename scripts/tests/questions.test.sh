@@ -137,6 +137,14 @@ eq "the retry then parks it" "$(rc sh -c "$(cat "$H"/.local/unsent/*.retry)") $(
 item "Clearer?" > "$T/m"; id=$("$HL" ask "$n" --file "$T/m" --replaces "$(qs "$n" '.[0].short')" --run-id orch)
 eq "a better text still stops the work of the run that asked" "$(qs "$n" '.[] | select(.open) | "\(.run) \(.stops)"')" "w true"
 "$HL" answer "$id" --text Yes --source ask-tool >/dev/null; eq "and its answer makes it ready" "$(labels "$n")" status:ready
+n=$(new Split); "$HL" start "$n" --run-id w >/dev/null; "$HL" checkpoint "$n" --run-id w --park --question "1) This? 2) That?" >/dev/null 2>&1; { item "This?"; echo ---; item "That?"; } > "$T/m"
+"$HL" ask "$n" --file "$T/m" --replaces "$(qs "$n" '.[0].short')" --run-id orch >/dev/null; eq "--replaces splits a question, and each part stops the work" "$(qs "$n" '[.[] | select(.open) | "\(.f.question)\(.stops)"] | join(" ")')" "This?true That?true"
+n=$(new Twice); "$HL" start "$n" --run-id w >/dev/null; "$HL" checkpoint "$n" --run-id w --question "Twice parked?" >/dev/null 2>&1; for i in 1 2; do "$HL" checkpoint "$n" --run-id w --park >/dev/null; done
+"$HL" answer "$(qs "$n" '.[0].short')" --text Yes --source ask-tool >/dev/null; eq "parked twice after asking: still ready with the answer" "$(labels "$n")" status:ready
+n=$(new Late); "$HL" start "$n" --run-id w >/dev/null; GH_STUB_FAIL_MATCH='labels.*status:parked' "$HL" ask "$n" --file "$T/q" --park --run-id w >/dev/null 2>&1; retry=$(cat "$H"/.local/unsent/*.retry)
+"$HL" answer "$(qs "$n" '.[0].short')" --text Yes --source ask-tool >/dev/null; eq "a retry after the answer does not park again" "$(rc sh -c "$retry") $(labels "$n")" "0 status:ready"
+n=$(new Future); id=$("$HL" ask "$n" --file "$T/q" --run-id a); gh api "$R/issues/$n/comments" -f "body=$(printf '<!-- home-log answer=%s kind=later said=9999-01-01T00:00:00Z source=ask-tool -->' "$(qs "$n" '.[0].id')")" >/dev/null; sleep 1
+eq "an answer dated in the future does not block a later one" "$(rc "$HL" answer "$id" --text Yes --source ask-tool --work)" 0
 n=$(new Newer); "$HL" start "$n" --run-id a >/dev/null; id=$("$HL" ask "$n" --file "$T/q" --park --run-id a); sleep 1; "$HL" start "$n" --run-id b >/dev/null; "$HL" checkpoint "$n" --run-id b --park --text "Paint dries." >/dev/null
 "$HL" answer "$id" --text Yes --source ask-tool > "$T/out"; check "an older run's question does not move a newer run's park" grep -q "^NEXT $n kept" "$T/out"; eq "still parked" "$(labels "$n")" status:parked
 n=$(new Repark); "$HL" start "$n" --run-id a >/dev/null; id=$("$HL" ask "$n" --file "$T/q" --park --run-id a); "$HL" answer "$id" --text Yes --source ask-tool >/dev/null; "$HL" start "$n" --run-id a >/dev/null; sleep 1; "$HL" checkpoint "$n" --run-id a --park --text "Paint dries." >/dev/null

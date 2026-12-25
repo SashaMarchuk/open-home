@@ -23,6 +23,7 @@ def fields:
 
 def runs: [.[] | select(owner_side) | select(.body | test("^<!-- home-log run=[^ ]+ state=[a-z]+ -->")) |
   (.body | attrs) as $a | {id, run: $a.run, state: $a.state, at: (.updated_at // .created_at),
+    waits: (.body | gsub("\r"; "") | capture("(^|\n)- waits for: (?<w>[0-9,]+)").w // "" | split(",")),
     resume: (.body | capture("(^|\n)- resume: (?<r>[^\r\n]*)").r // "-"),
     old: (.body | gsub("\r"; "") | capture("(^|\n)- Open question for the owner: (?<q>[^\n]+)").q // null)}];
 def answers: [.[] | select(owner_side) | select(.body | test("^<!-- home-log answer=[0-9]+ ")) |
@@ -42,7 +43,9 @@ def questions($issue; $labels; $needs; $today):
    + [$runs[] | select(.old) | . as $r | {id, run, parked: (.state == "parked"), old: true,
         asked: ([$c[] | select(.id == $r.id)][0].created_at), text: ("Question: " + $r.old), f: {question: $r.old},
         unlabelled: ($labels | index([$needs]) == null)}])
-  | map(. as $q | ([$ans[] | select(.q == $q.id)] | sort_by([.said, .id])) as $a | ($a | last) as $last |
+  # a run parked after it had asked waits for what it asked: its own comment names those questions
+  | map(. as $q | .parked = (.parked or any($runs[]; .run == $q.run and (.waits | index([$q.id | tostring]) != null)))
+      | ([$ans[] | select(.q == $q.id)] | sort_by([.said, .id])) as $a | ($a | last) as $last |
       . + {issue: $issue.number, title: $issue.title, short: "\($issue.number)-\((.id | tostring)[-4:])", full: "\($issue.number)-\(.id)",
            last: $last, heard: ([$a[] | select(.kind == "later")] | length > 0)}
       | .open = (((.unlabelled // false) | not) and ($last == null or $last.kind == "later"))

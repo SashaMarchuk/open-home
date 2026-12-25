@@ -253,6 +253,7 @@ build_body() { # build_body <state> <old-body-or-empty>
     "$RUN" "$HOSTN" "$SURFACE" "$CWD_SHOWN" "$RESUME" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   [ -n "$d" ] && printf -- '- delegated: %s\n' "$d"
   [ -n "$h" ] && printf -- '- handed: %s\n' "$h"
+  [ "$st" = parked ] && [ -n "$WAITS" ] && printf -- '- waits for: %s\n' "$WAITS"
   [ -n "$q" ] && printf -- '- Open question for the owner: %s\n' "$q"
   printf '\n%s\n' "$t"
 }
@@ -267,7 +268,7 @@ drop_run() { [ "$(stored_run)" = "$RUN" ] && rm -f "$RUNFILE"; return 0; }
 [ -n "$RELEASE" ] && scan_text "$RELEASE"
 
 # --- questions ---
-OLDQ_GONE=0
+OLDQ_GONE=0; WAITS=""
 TODAY=${HOME_LOG_TODAY:-$(date +%Y-%m-%d)}
 now_z() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 qjq() { # qjq <comments json> <jq program> [jq args]: the program runs over the comments with $qs, every question of the issue
@@ -427,12 +428,15 @@ checkpoint)
     OWNST=$(own_state "$C")
     case "$OWNST" in final|released|stub) die 5 "run $RUN on $REPO#$N is $OWNST; run 'home-log start $N' to work on it again" ;; esac
   fi
-  [ -z "$QUESTION" ] && [ "$CLEARQ" = 0 ] && ! printf '%s' "$C" | grep -q 'Open question for the owner' || { read_issue || exit 6; old_question_gone; }
+  [ -z "$QUESTION" ] && [ "$CLEARQ$PARK" = 00 ] && ! printf '%s' "$C" | grep -q 'Open question for the owner' || { read_issue || exit 6; old_question_gone; }
   if [ "$CLEARQ" = 1 ]; then drop_own_questions "Cleared by the run that asked."; [ -z "$QUESTION" ] || read_issue || exit 6; fi
   if [ -n "$QUESTION" ]; then   # stored first: a failure later leaves a question, never a silent stop
     raise_label
     if [ "$PARK" = 1 ]; then post_question "Question: $QUESTION" yes >/dev/null || exit 6; else post_question "Question: $QUESTION" no >/dev/null || exit 6; fi
     hint_ask
+  fi
+  if [ "$PARK" = 1 ] && [ -z "$QUESTION" ] && [ "$CLEARQ" = 0 ]; then   # parked after asking: it waits for what it asked, unless a question says so itself
+    WAITS=$(qjq "$C" '[$qs[] | select(.open and (.old | not) and .run == $r)] | if any(.[]; .parked) then "" else map(.id | tostring) | join(",") end' --arg r "$RUN") || exit 6
   fi
   if [ -n "$HANDED" ]; then   # no claim needed, no label changed: the worker's own start claims it
     if [ -n "$OWN" ]; then patch_comment "$OWN" "$(build_body delegated "$(comment_body "$C" "$OWN")")"
@@ -604,7 +608,6 @@ answer)
   [ "$(q '.unlabelled // false')" = false ] || die 5 "$QID was answered earlier (its owner label was taken off)"
   if [ -n "$DROP" ]; then
     KIND=dropped; SRC=home-log; EXTRA=""; BODY=$DROP
-    [ "$LAST" != dropped ] || { sync_label; echo "home-log: $QID was dropped already"; exit 0; }
     [ "$LAST" != answered ] || die 5 "$QID is answered: $(q .last.text)"
   elif [ -n "$LATER" ]; then
     KIND=later; SRC=${SOURCE:-ask-tool}; EXTRA=""; BODY="Put off."
@@ -622,7 +625,8 @@ answer)
   fi
   # the same record again changes nothing; it only finishes a label or status step that failed before
   AGAIN=0
-  if [ "$LAST" = "$KIND" ] && [ "$(q .last.source)" = "$SRC" ]; then
+  if [ "$KIND" = dropped ] && [ "$LAST" = dropped ]; then AGAIN=1
+  elif [ "$LAST" = "$KIND" ] && [ "$(q .last.source)" = "$SRC" ]; then
     case "$SRC" in
       voice:*|comment:*) [ "$KIND" != later ] || [ "$(q .last.text)" = "$BODY" ] && AGAIN=1 ;;
       *) [ "$(q .last.text)" = "$(printf '%s' "$BODY" | jq -Rsr -L "$HERE/lib" 'include "questions"; clean')" ] && AGAIN=1 ;;
@@ -644,7 +648,7 @@ answer)
     elif [ "$AGAIN" = 1 ]; then MODE=none
     else die 2 "nobody works on $REPO#$N ($STATE): add --work (it becomes ready to start) or --no-work \"<why nothing is left to do>\""; fi
     [ -z "$WORK" ] || EXTRA="work=$WORK"
-  elif [ "$KIND" = dropped ] && [ "$(q .stops)" = true ]; then MODE=parked; fi
+  elif [ "$KIND" = dropped ] && [ -z "$LIVE" ] && [ "$(q .stops)" = true ]; then MODE=parked; fi
   [ "$AGAIN" = 1 ] || post_answer "$CID" "$KIND" "$SAID" "$SRC" "$EXTRA" "$BODY"
   sync_label
   id=$(q .short)
@@ -657,7 +661,8 @@ answer)
       LEFT=$(qjq "$C" '[$qs[] | select(.open and .stops)] | length')
       if [ "$LEFT" != 0 ]; then echo "NEXT $N waits$CHANGED: $LEFT more question(s) stop it"
       else
-        set_status ready
+        # a retry never moves a task that went on meanwhile
+        case "$(printf '%s' "$ISSUE" | jq -r '[.labels[].name | select(startswith("status:"))][0] // ""')" in ''|status:parked) set_status ready ;; esac
         echo "NEXT $N ready$CHANGED: the queue resumes run $(q .run), or starts a new one when it cannot; never both. Its resume line: $(qjq "$C" '[$c | runs[] | select(.run == $r)] | last | .resume' --arg r "$(q .run)")"
       fi ;;
     yes)

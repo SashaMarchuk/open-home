@@ -59,7 +59,8 @@ section 9).
            open, or the record changed in the last 15 minutes; an open voice session with no
            change for 2 hours counts as ended. Exit 5: some records could not be read.
 --check    the UTC time at which the owner said the words of --quote (compared as words) in
-           his own turns #a to #b; the pasted text does not count. Exit 6: not found.
+           his own turns #a to #b, without the interviewer speaking in between; the pasted
+           text does not count. Exit 6: not found.
 Times are shown in UTC. The header counts the owner's and the interviewer's lines per
 source; standard error repeats the counts.
 Exit: 0 ok, 2 usage or unreadable file (not UTF-8, or a .zst that cannot be unpacked), 3 --out refused, 4 no owner text and no voice
@@ -547,27 +548,29 @@ def check(src, span, quote):
         places = [(src, a, b)]
     for f, lo, hi in places:
         r = read(f, None)
-        said = []  # (word, time) of the owner's turns in the range
+        bc = backchannels()
+        turns_ = [[]]  # the owner's words in the range, cut where the interviewer speaks: [(text, time)]
         for ln in sorted((x for x in r.lines if x["order"] is not None), key=lambda x: x["order"]):
             if not lo <= ln["order"] <= hi:
                 continue
             if ln["role"] == "user" and not (ln["src"] == "typed" and pasted_code(ln["text"])):
-                said.append((ln["text"] if ln["src"] != "typed" else " %s " % ln["text"], ln["time"]))
-            else:
-                said.append((" ", ln["time"]))  # two turns are never one word
-        text, ends = "", []
-        for t, at in said:
-            text += t
-            ends.append((len(text), at))
-        got = [(w.group(0).lower(), w.end()) for w in WORD.finditer(text)]
-        for i in range(len(got) - len(want) + 1):
-            if [w for w, _ in got[i:i + len(want)]] == want:
-                end = got[i + len(want) - 1][1]
-                at = next(t for stop, t in ends if stop >= end)
-                if at is None:
-                    die(6, "the turn that holds the quote has no time")
-                print(at.strftime("%Y-%m-%dT%H:%M:%SZ"))
-                return 0
+                turns_[-1].append((ln["text"] if ln["src"] != "typed" else " %s " % ln["text"], ln["time"]))
+            elif ln["text"].strip(PUNCT).lower() not in bc:
+                turns_.append([])
+        for said in turns_:
+            text, ends = "", []
+            for t, at in said:
+                text += t
+                ends.append((len(text), at))
+            got = [(w.group(0).lower(), w.end()) for w in WORD.finditer(text)]
+            for i in range(len(got) - len(want) + 1):
+                if [w for w, _ in got[i:i + len(want)]] == want:
+                    end = got[i + len(want) - 1][1]
+                    at = next(t for stop, t in ends if stop >= end)
+                    if at is None:
+                        die(6, "the turn that holds the quote has no time")
+                    print(at.strftime("%Y-%m-%dT%H:%M:%SZ"))
+                    return 0
     die(6, "the owner did not say that in #%d-%d" % (a, b))
 
 

@@ -21,11 +21,13 @@ def fields:
     elif .k then .o[.k] += "\n" + $l else . end)
   | .o | map_values(clean) | with_entries(select(.value != ""));
 
+# the lines above the first empty one: a line of the report below it is never a field
+def header: gsub("\r"; "") | split("\n\n")[0];
 def runs: [.[] | select(owner_side) | select(.body | test("^<!-- home-log run=[^ ]+ state=[a-z]+ -->")) |
   (.body | attrs) as $a | {id, run: $a.run, state: $a.state, at: (.updated_at // .created_at),
-    waits: (.body | gsub("\r"; "") | capture("(^|\n)- waits for: (?<w>[0-9,]+)").w // "" | split(",")),
-    resume: (.body | capture("(^|\n)- resume: (?<r>[^\r\n]*)").r // "-"),
-    old: (.body | gsub("\r"; "") | capture("(^|\n)- Open question for the owner: (?<q>[^\n]+)").q // null)}];
+    waits: (.body | header | capture("(^|\n)- waits for: (?<w>[0-9,]+)").w // "" | split(",")),
+    resume: (.body | header | capture("(^|\n)- resume: (?<r>[^\n]*)").r // "-"),
+    old: (.body | header | capture("(^|\n)- Open question for the owner: (?<q>[^\n]+)").q // null)}];
 def answers: [.[] | select(owner_side) | select(.body | test("^<!-- home-log answer=[0-9]+ ")) |
   (.body | attrs) as $a | {id, q: ($a.answer | tonumber), kind: $a.kind, said: ($a.said // .created_at), source: ($a.source // "-"),
     work: ($a.work // null), until: ($a.until // null), waits: ($a.waits == "yes"), by: ($a.by // null),
@@ -36,7 +38,7 @@ def people: [.[] | select(.body | test("^\\s*<!-- home-log") | not) | {id, at: .
 # questions($issue; $labels; $needs; $today): every question on the issue with its computed state.
 #   $issue = {number, title, state, closed_at}, $labels = [names], $needs = the owner label
 def questions($issue; $labels; $needs; $today):
-  . as $c | runs as $runs | answers as $ans | people as $people |
+  . as $c | runs as $runs | ([$runs[] | select(.state != "delegated")] | sort_by([.at // "", .id]) | last) as $newest | answers as $ans | people as $people |
   ([.[] | select(owner_side) | select(.body | test("^<!-- home-log question ")) | (.body | attrs) as $a |
       {id, run: ($a.run // "-"), parked: ($a.parked == "yes"), old: false, asked: .created_at, text: (.body | rest)} | .f = (.text | fields)]
    # an old one-line question counts while the issue carries the owner label: taking the label off answered it
@@ -50,7 +52,9 @@ def questions($issue; $labels; $needs; $today):
            last: $last, heard: ([$a[] | select(.kind == "later")] | length > 0)}
       | .open = (((.unlabelled // false) | not) and ($last == null or $last.kind == "later"))
       | .held = (.open and $last != null and (($last.until != null and $last.until > $today) or $last.waits))
-      | .stops = (.parked and $issue.state == "open" and ([$runs[] | select(.run == $q.run)] | last | .state == "parked"))
+      # it stops the work while the run that asked is the newest one here, is parked, and did not write since the answer
+      | .stops = (.parked and $issue.state == "open" and $newest.run == $q.run and $newest.state == "parked"
+                  and (.open or $last == null or $last.at >= ($newest.at // "")))
       | .no_context = (.f.context == null)
       | .waiting = ($last != null and $last.kind == "answered" and $last.work != "no"
                     and ([$runs[] | select(.at > $last.at)] | length == 0))

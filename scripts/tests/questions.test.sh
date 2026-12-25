@@ -29,6 +29,9 @@ person() { # person <n> <text> <login> <association>: a comment without a marker
   jq --argjson c "$id" --arg l "$3" --arg a "$4" '(.comments[] | select(.id == $c)) += {author: $l, association: $a}' "$GH_STUB_DIR/test__home/issues/$1.json" > "$T/p.json" &&
     mv "$T/p.json" "$GH_STUB_DIR/test__home/issues/$1.json"; echo "$id"; }
 
+PART=${1:-}; part() { [ -z "$PART" ] || [ "$PART" = "$1" ]; }   # questions.test.sh [ask|answer]: one part, or all
+item "Which door?" > "$T/q"
+if part ask; then
 # ---------------------------------------------------------------- ask: the fields
 n=$(new Fields); item "Which door?" > "$T/q"
 for f in Context Question Recommend; do
@@ -38,6 +41,8 @@ done
 item "$(printf 'x%.0s' $(seq 201))" > "$T/m"; eq "a long question" "$(rc "$HL" ask "$n" --file "$T/m" --run-id a)" 2
 printf 'hello\n' > "$T/m"; eq "text before the first field" "$(rc "$HL" ask "$n" --file "$T/m" --run-id a)" 2
 printf 'For: not a login\n' | cat "$T/q" - > "$T/m"; eq "For takes a login" "$(rc "$HL" ask "$n" --file "$T/m" --run-id a)" 2
+{ cat "$T/q"; item "Lost?"; } > "$T/m"; eq "two questions without --- between them" "$(rc "$HL" ask "$n" --file "$T/m" --run-id a)" 2; check "that is said" grep -q "twice" "$T/err"
+eq "--replaces takes an id only" "$(rc "$HL" ask "$n" --file "$T/q" --replaces "$n-1; x" --run-id a)" 2
 { cat "$T/q"; echo ---; grep -v Recommend "$T/q"; } > "$T/m"
 eq "one bad item of two" "$(rc "$HL" ask "$n" --file "$T/m" --run-id a)" 2; check "the item is named" grep -q "question 2: Recommend" "$T/err"
 item "Call +44 20""79 46 0""958?" > "$T/m"; eq "a personal value" "$(rc "$HL" ask "$n" --file "$T/m" --run-id a)" 4
@@ -95,6 +100,17 @@ for step in 'issues/[0-9]+$' 'labels.*needs-test' 'comments -f body=<!-- home-lo
   eq "the kept file is gone ($step)" "$(ls "$H/.local/unsent" | grep -c .)" 0
 done
 
+n=$(new Half); { item "Half one?"; echo ---; item "Half two?"; } > "$T/m"
+eq "the second question fails" "$(GH_STUB_FAIL_MATCH='Half two' rc "$HL" ask "$n" --file "$T/m" --run-id w)" 6; retry=$(cat "$H"/.local/unsent/*.retry)
+"$HL" answer "$(qs "$n" '.[0].short')" --text Yes --source ask-tool --work >/dev/null; sh -c "$retry" >/dev/null
+eq "the retry does not ask again what was answered meanwhile" "$(qs "$n" 'length') $(qs "$n" '[.[] | select(.open)] | length')" "2 1"
+n=$(new Rerun); item "Rerun?" > "$T/m"; eq "GitHub is away" "$(GH_STUB_FAIL_MATCH=. rc "$HL" ask "$n" --file "$T/m" --run-id w)" 6; "$HL" ask "$n" --file "$T/m" --run-id w >/dev/null
+eq "the first command again also clears the kept file" "$(ls "$H/.local/unsent" | grep -c .)" 0
+mkdir "$T/nogh"; for c in bash jq sed awk grep cat tr cut head tail date dirname hostname uuidgen cksum mkdir sort uniq rm python3 perl; do p=$(command -v $c) && ln -s "$p" "$T/nogh/$c"; done
+eq "no gh at all: kept too" "$(PATH="$T/nogh" rc "$HL" ask "$n" --file "$T/q" --run-id w) $(ls "$H/.local/unsent" | grep -c retry)" "6 1"; sh -c "$(cat "$H"/.local/unsent/*.retry)" >/dev/null
+
+fi
+if part answer; then
 # ---------------------------------------------------------------- answer: what happens to the work
 n=$(new Live); "$HL" start "$n" --run-id w >/dev/null; id=$("$HL" ask "$n" --file "$T/q" --run-id w)
 eq "an answer needs a source" "$(rc "$HL" answer "$id" --text Back)" 2
@@ -116,12 +132,21 @@ GH_STUB_FAIL_MATCH='labels.*status:ready' "$HL" answer "$id" --drop "no longer r
 eq "a drop that failed before the status is finished by the retry" "$(labels "$n") $(comments "$n")" "status:ready 3"; check "and says what is next" grep -q "^NEXT $n ready" "$T/out"
 n=$(new Then); "$HL" start "$n" --run-id w >/dev/null; "$HL" checkpoint "$n" --run-id w --question "First asked?" >/dev/null 2>&1; "$HL" checkpoint "$n" --run-id w --park >/dev/null
 eq "parked after asking: the question stops it" "$(qs "$n" '.[0].stops')" true; "$HL" answer "$(qs "$n" '.[0].short')" --text Yes --source ask-tool >/dev/null; eq "and its answer makes it ready" "$(labels "$n")" status:ready
+n=$(new NoDelete); "$HL" start "$n" --run-id w >/dev/null; eq "a label that cannot be taken off is no success" "$(GH_STUB_FAIL_MATCH='X DELETE' rc "$HL" ask "$n" --file "$T/q" --park --run-id w)" 6
+eq "the retry then parks it" "$(rc sh -c "$(cat "$H"/.local/unsent/*.retry)") $(labels "$n")" "0 needs-test,status:parked"
+item "Clearer?" > "$T/m"; id=$("$HL" ask "$n" --file "$T/m" --replaces "$(qs "$n" '.[0].short')" --run-id orch)
+eq "a better text still stops the work of the run that asked" "$(qs "$n" '.[] | select(.open) | "\(.run) \(.stops)"')" "w true"
+"$HL" answer "$id" --text Yes --source ask-tool >/dev/null; eq "and its answer makes it ready" "$(labels "$n")" status:ready
+n=$(new Newer); "$HL" start "$n" --run-id a >/dev/null; id=$("$HL" ask "$n" --file "$T/q" --park --run-id a); sleep 1; "$HL" start "$n" --run-id b >/dev/null; "$HL" checkpoint "$n" --run-id b --park --text "Paint dries." >/dev/null
+"$HL" answer "$id" --text Yes --source ask-tool > "$T/out"; check "an older run's question does not move a newer run's park" grep -q "^NEXT $n kept" "$T/out"; eq "still parked" "$(labels "$n")" status:parked
+n=$(new Repark); "$HL" start "$n" --run-id a >/dev/null; id=$("$HL" ask "$n" --file "$T/q" --park --run-id a); "$HL" answer "$id" --text Yes --source ask-tool >/dev/null; "$HL" start "$n" --run-id a >/dev/null; sleep 1; "$HL" checkpoint "$n" --run-id a --park --text "Paint dries." >/dev/null
+"$HL" answer "$id" --text No --source ask-tool >/dev/null; eq "an answer corrected after a later park leaves that park" "$(labels "$n")" status:parked
 n=$(new Fresh); id=$("$HL" ask "$n" --file "$T/q" --run-id a)
 eq "never worked on: the choice is asked for" "$(rc "$HL" answer "$id" --text Back --source ask-tool)" 2; eq "and nothing is written" "$(comments "$n")" 1
 "$HL" answer "$id" --text Back --source ask-tool --no-work "a choice only" >/dev/null
 eq "--no-work closes it with a final record" "$(state "$n") $(gh api "$R/issues/$n/comments" --jq '[.[] | select(.body | test("state=final"))] | length') $(qs "$n" '.[0].waiting') $(labels "$n")" "closed 1 false "
 check "--no-work leaves no finish time for the tab closer" [ ! -e "$H/.local/finished/a" ]
-id=$("$HL" ask "$n" --file "$T/m" --run-id a | head -1); eq "a closed issue: the choice is asked for" "$(rc "$HL" answer "$id" --text Back --source ask-tool)" 2
+{ item "C one?"; echo ---; item "C two?"; } > "$T/m"; id=$("$HL" ask "$n" --file "$T/m" --run-id a | head -1); eq "a closed issue: the choice is asked for" "$(rc "$HL" answer "$id" --text Back --source ask-tool)" 2
 "$HL" answer "$id" --text Back --source ask-tool --work >/dev/null; eq "--work reopens it" "$(state "$n") $(labels "$n")" "open needs-test,status:ready"
 n=$(new Later); id=$("$HL" ask "$n" --file "$T/q" --run-id a)
 "$HL" answer "$id" --later 2026-02-01 >/dev/null; eq "a date holds it back" "$(qs "$n" '.[0] | "\(.open) \(.held)"')" "true true"
@@ -136,6 +161,7 @@ eq "a comment by an outsider" "$(rc "$HL" answer "$id" --text F --source "commen
 eq "a comment that names no question" "$(rc "$HL" answer "$id" --text B --source "comment:$o" --work)" 3
 eq "a quote that is not in it" "$(rc "$HL" answer "$id" --text B --source "comment:$o" --quote "front door" --work)" 3
 eq "home-log's own comment" "$(rc "$HL" answer "$id" --text B --source "comment:$(qs "$n" '.[0].id')" --work)" 3
+eq "a quote without a word" "$(rc "$HL" answer "$id" --text B --source "comment:$o" --quote " . " --work)" 2
 eq "a source the script does not know" "$(rc "$HL" answer "$id" --text B --source memory --work)" 2
 eq "a quote from it" "$(rc "$HL" answer "$id" --text B --source "comment:$o" --quote "the  Back door" --work)" 0
 eq "the time is the comment's" "$(qs "$n" '.[0].last.said')" "$(gh api "$R/issues/$n/comments" --jq ".[] | select(.id == $o) | .created_at")"
@@ -144,6 +170,7 @@ eq "a page" "$(rc "$HL" answer "$id" --text B3 --source "page:https://example.or
 eq "an older answer that arrives late" "$(sleep 1; "$HL" answer "$id" --text B4 --source ask-tool --work >/dev/null; jq '(.comments[] | select(.id == '"$k"')).created_at = "2026-01-01T00:00:00Z"' "$GH_STUB_DIR/test__home/issues/$n.json" > "$T/j" && mv "$T/j" "$GH_STUB_DIR/test__home/issues/$n.json"; rc "$HL" answer "$id" --text old --source "comment:$k" --work)" 5
 printf 'For: friend\n' | cat "$T/q" - > "$T/m"; n=$(new For); id=$("$HL" ask "$n" --file "$T/m" --run-id a); o=$(person "$n" "$id back" owner OWNER); f=$(person "$n" "$id back" Friend NONE)
 eq "For: another person's comment" "$(rc "$HL" answer "$id" --text B --source "comment:$o" --work)" 3; eq "For: that person's" "$(rc "$HL" answer "$id" --text B --source "comment:$f" --work)" 0
+n=$(new Letters); id=$("$HL" ask "$n" --file "$T/q" --run-id a); u=$(person "$n" "Так, роби (задні)" owner OWNER); eq "a quote in another case, not in Latin letters" "$(rc "$HL" answer "$id" --text B --source "comment:$u" --quote "так, РОБИ (задні" --work)" 0
 n=$(new Outsider); person "$n" "$(printf '<!-- home-log question run=x parked=no -->\nQuestion: Fake?')" stranger NONE >/dev/null
 eq "a question marker by an outsider is ignored" "$(qs "$n" length)" 0
 
@@ -170,6 +197,8 @@ id=$(qs "$n" '.[0].short'); "$HL" ask "$n" --file "$T/q" --run-id w >/dev/null; 
 eq "answered by id, it does not come back at finish" "$(qs "$n" '[.[] | select(.open) | .f.question] | join(",")') $(labels "$n")" "Which door? needs-test"
 n=$(old Old2 w "Old and answered?"); gh api -X DELETE "$R/issues/$n/labels/needs-test" >/dev/null; "$HL" ask "$n" --file "$T/q" --run-id w >/dev/null
 eq "a new question does not bring back one answered by its label" "$(qs "$n" '[.[] | select(.open) | .f.question] | join(",")')" "Which door?"
+n=$(new Report); "$HL" start "$n" --run-id w >/dev/null; "$HL" finish "$n" --run-id w --text "$(printf 'Done.\n- Open question for the owner: none')" >/dev/null; gh api -X POST "$R/issues/$n/labels" -f 'labels[]=needs-test' >/dev/null
+eq "a line of the report is no question" "$(qs "$n" length)" 0
 n=$(old Old3 w "Keep me?"); "$HL" finish "$n" --run-id w --text Done >/dev/null; eq "finish keeps an open old question" "$(qs "$n" '[.[] | select(.open)] | length') $(labels "$n")" "1 needs-test"
 n=$(new Check); "$HL" start "$n" --run-id w >/dev/null
 for i in 1 2; do "$HL" checkpoint "$n" --run-id w --question "Which size?" 2>/dev/null >&2; done
@@ -256,6 +285,7 @@ fi
 D="$CODEX_HOME/sessions/rollout-direct.jsonl"
 check "a quote across two frames of the owner" "$VC" --check "$D" 4-5 --quote "the back door"
 eq "the interviewer's words" "$(rc "$VC" --check "$D" 3-7 --quote "Noted, the front door")" 6
+check "an interviewer's turn cuts a quote" sh -c '! "$1" --check "$2" 4-7 --quote "door please Yes"' _ "$VC" "$D"
 eq "the pasted text" "$(rc "$VC" --check "$D" 1-7 --quote "Take the front door")" 6
 eq "outside the range" "$(rc "$VC" --check "$D" 7 --quote "back door")" 6
 rm "$CODEX_HOME/sessions/rollout-attached.jsonl"
@@ -266,6 +296,6 @@ eq "a quote of the owner" "$(rc "$HL" answer "$id" --text Back --source "voice:$
 eq "the quote is not posted" "$(gh api "$R/issues/$n/comments" --jq '[.[] | select(.body | test("please"))] | length')" 0
 c=$(comments "$n"); eq "the same turn again changes nothing" "$(rc "$HL" answer "$id" --text "Back, in other words" --source "voice:$A#4-5" --quote "back door" --work) $(comments "$n")" "0 $c"
 printf '\377\376broken' > "$CODEX_HOME/sessions/rollout-broken.jsonl"; eq "a record that cannot be read is said" "$(rc "$VC" --find Q-home-)" 5
-
+fi
 echo "questions: $PASS passed, $FAILN failed"
 [ "$FAILN" = 0 ]

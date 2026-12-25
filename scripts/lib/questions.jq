@@ -29,7 +29,7 @@ def runs: [.[] | select(owner_side) | select(.body | test("^<!-- home-log run=[^
     resume: (.body | header | capture("(^|\n)- resume: (?<r>[^\n]*)").r // "-"),
     old: (.body | header | capture("(^|\n)- Open question for the owner: (?<q>[^\n]+)").q // null)}];
 def answers: [.[] | select(owner_side) | select(.body | test("^<!-- home-log answer=[0-9]+ ")) |
-  (.body | attrs) as $a | {id, q: ($a.answer | tonumber), kind: $a.kind, said: ($a.said // .created_at), source: ($a.source // "-"),
+  (.body | attrs) as $a | {id, q: ($a.answer | tonumber), kind: $a.kind, said: ([$a.said // .created_at, .created_at] | min), source: ($a.source // "-"),
     work: ($a.work // null), until: ($a.until // null), waits: ($a.waits == "yes"), by: ($a.by // null),
     at: .created_at, text: (.body | rest)}];
 # a comment a person wrote: no home-log marker
@@ -46,9 +46,9 @@ def questions($issue; $labels; $needs; $today):
         asked: ([$c[] | select(.id == $r.id)][0].created_at), text: ("Question: " + $r.old), f: {question: $r.old},
         unlabelled: ($labels | index([$needs]) == null)}])
   # a run parked after it had asked waits for what it asked: its own comment names those questions
-  | map(. as $q | .parked = (.parked or any($runs[]; .run == $q.run and (.waits | index([$q.id | tostring]) != null)))
+  | map(. as $q | .marked = .parked | .parked = (.parked or any($runs[]; .run == $q.run and (.waits | index([$q.id | tostring]) != null)))
       | ([$ans[] | select(.q == $q.id)] | sort_by([.said, .id])) as $a | ($a | last) as $last |
-      . + {issue: $issue.number, title: $issue.title, short: "\($issue.number)-\((.id | tostring)[-4:])", full: "\($issue.number)-\(.id)",
+      . + {issue: $issue.number, title: $issue.title, tail: "\($issue.number)-\((.id | tostring)[-4:])", full: "\($issue.number)-\(.id)",
            last: $last, heard: ([$a[] | select(.kind == "later")] | length > 0)}
       | .open = (((.unlabelled // false) | not) and ($last == null or $last.kind == "later"))
       | .held = (.open and $last != null and (($last.until != null and $last.until > $today) or $last.waits))
@@ -62,6 +62,8 @@ def questions($issue; $labels; $needs; $today):
       # only an owner's comment, or one by the person asked, is worth reading out in an interview
       | .note = ([$people[] | select(.at > $q.asked and (.ours or (.login | ascii_downcase) == ($q.f.for // "" | ascii_downcase)))] | last)
       | .closed_after = ($issue.state == "closed" and ($issue.closed_at // "") > $q.asked))
+  # the short id, or the full one while two questions of the issue end in the same digits
+  | . as $all | map(.tail as $t | .short = (if ([$all[] | select(.tail == $t)] | length) > 1 then .full else $t end))
   | sort_by(.id);
 
 # run_question($run): open (the run stopped at it) | answered (since the run last wrote) | none

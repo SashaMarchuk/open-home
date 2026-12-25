@@ -28,7 +28,7 @@
 #     Context, Question (one line, at most 200 characters), Recommend. Optional: Options, Meanwhile, Links,
 #     For (a GitHub login). The same text still open on the issue gives its id back, so a retry is safe.
 #     --park: this run stops until it is answered (needs this run's claim). --replaces: the new text is
-#     posted first, then the old question is dropped.
+#     posted first, then the old question is dropped; a file with several questions splits the old one.
 #     Exit: 2 a field or the claim is missing, 3 the issue is another home's, 4 sensitive text, 6 GitHub not
 #     reachable: F is kept in .local/unsent/ and the retry command is printed.
 #   home-log answer <id> (--text T | --text-file F) --source S [--quote Q] [--work | --no-work REASON]
@@ -326,11 +326,11 @@ post_question() { # post_question <fields text> <parked yes|no> [run]: prints th
   short_id "$N-$cid"
 }
 short_id() { # short_id <issue>-<comment id>: the short id, or the full one while two questions share the short one
-  qjq "$C" '[$qs[] | select(.full == $f)][0] as $q | if $q == null then $f elif [$qs[] | select(.short == $q.short)] | length > 1 then $f else $q.short end' --arg f "$1"
+  qjq "$C" '[$qs[] | select(.full == $f)][0] as $q | if $q == null then $f else $q.short end' --arg f "$1"
 }
 find_question() { # find_question <id>: the question as JSON; exit 2 when unknown or ambiguous
   local q n
-  q=$(qjq "$C" '[$qs[] | select(.full == $i or .short == $i)] | (if any(.[]; .full == $i) then map(select(.full == $i)) else . end) | tojson' --arg i "$1") || exit 6
+  q=$(qjq "$C" '[$qs[] | select(.full == $i or .tail == $i)] | (if any(.[]; .full == $i) then map(select(.full == $i)) else . end) | tojson' --arg i "$1") || exit 6
   n=$(printf '%s' "$q" | jq length)
   [ "$n" != 0 ] || die 2 "no question $1 on $REPO#$N"
   [ "$n" = 1 ] || die 2 "$1 fits several questions; use the full id: $(printf '%s' "$q" | jq -r '[.[].full] | join(", ")')"
@@ -441,7 +441,7 @@ checkpoint)
     hint_ask
   fi
   if [ "$PARK" = 1 ] && [ -z "$QUESTION" ] && [ "$CLEARQ" = 0 ]; then   # parked after asking: it waits for what it asked, unless a question says so itself
-    WAITS=$(qjq "$C" '[$qs[] | select(.open and (.old | not) and .run == $r)] | if any(.[]; .parked) then "" else map(.id | tostring) | join(",") end' --arg r "$RUN") || exit 6
+    WAITS=$(qjq "$C" '[$qs[] | select(.open and (.old | not) and .run == $r)] | if any(.[]; .marked) then "" else map(.id | tostring) | join(",") end' --arg r "$RUN") || exit 6
   fi
   if [ -n "$HANDED" ]; then   # no claim needed, no label changed: the worker's own start claims it
     if [ -n "$OWN" ]; then patch_comment "$OWN" "$(build_body delegated "$(comment_body "$C" "$OWN")")"
@@ -524,7 +524,6 @@ ask)
   [ "$COUNT" != 0 ] || die 2 "$QFILE holds no question"
   BAD=$(printf '%s' "$ITEMS" | jq -r 'to_entries[] | select(.value.bad) | "question \(.key + 1): \(.value.bad)"')
   [ -z "$BAD" ] || die 2 "nothing stored: $BAD"
-  [ -z "$REPLACES" ] || [ "$COUNT" = 1 ] || die 2 "--replaces takes a file with one question"
   [ -z "$REPLACES" ] || printf '%s' "$REPLACES" | grep -Eq "^$N-[0-9]+\$" || die 2 "--replaces takes a question id of #$N"
   scan_text "$RAW"
   KEPT="$HOME_ROOT/.local/unsent/$N-$(printf '%s' "$RAW" | cksum | cut -d' ' -f1).txt"
@@ -567,11 +566,15 @@ ask)
   done
   if [ -n "$OLDQ" ] && [ "$(printf '%s' "$OLDQ" | jq -r .open)" = true ]; then
     NEWQ=$(find_question "$(printf '%s' "$IDS" | head -1)") || exit $?
-    if [ "$(printf '%s' "$NEWQ" | jq -r .id)" != "$(printf '%s' "$OLDQ" | jq -r .id)" ]; then
-      post_answer "$(printf '%s' "$OLDQ" | jq -r .id)" dropped "$(now_z)" home-log "by=$(printf '%s' "$NEWQ" | jq -r .id)" "Replaced by $(printf '%s' "$NEWQ" | jq -r .short)."
+    # a file that holds the old text too keeps the old question open
+    if ! printf '%s' "$IDS" | grep -qxF -e "$(printf '%s' "$OLDQ" | jq -r .short)" -e "$(printf '%s' "$OLDQ" | jq -r .full)"; then
+      post_answer "$(printf '%s' "$OLDQ" | jq -r .id)" dropped "$(now_z)" home-log "by=$(printf '%s' "$NEWQ" | jq -r .id)" "Replaced by $(printf '%s' "$IDS" | tr '\n' ' ' | sed 's/ $//')."
     fi
   fi
-  if [ "$PARK" = 1 ]; then
+  # a retry may come after the owner answered all of them: then nothing is left to wait for
+  if [ "$PARK" = 1 ] && [ "$(qjq "$C" '[$qs[] | select(.open and (.short as $s | $ids | split("\n") | index([$s]) != null))] | length' --arg ids "$IDS")" = 0 ]; then
+    echo "home-log: every question of the file is answered already; not parked" >&2
+  elif [ "$PARK" = 1 ]; then
     patch_comment "$OWN" "$(build_body parked "$(comment_body "$C" "$OWN")")"
     set_status parked
     drop_run

@@ -28,7 +28,7 @@
 #
 # reopen: after a reboot, reopens lost entries (all, or the session ids given), each in its group's window (the
 # window logic of open and thaw), in term.groups order, with its recorded resume line and one message: --message,
-# else a re-ask of the open question when the run's last home-log comment on its issue holds one, else a short
+# else a re-ask of the run's open question on its issue, or a pointer to the answer when it was answered, else a short
 # "reopened after a restart" note. Skipped: a session that runs already (its id is live in survey --json or on a
 # process's command line), a Codex entry, an entry with no resume line and no recorded profile or model to
 # rebuild it from (a line missing or lacking them is rebuilt from those fields only), and an entry whose issue
@@ -366,10 +366,10 @@ reopen_message() { # reopen_message <entry json> -> the one message for the reop
   run=$(printf '%s' "$1" | jq -r '.moved_from // .session_id')
   repo=$(entry_repo "$1")
   if [ -n "$issue" ] && printf '%s' "$repo" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
-    run_has_question "$repo" "$issue" "$run"
-    case $? in
-      0) echo "You were reopened after a restart; your conversation is intact. Re-ask your open question with the ask tool, then continue."; return 0 ;;
-      2) note "cannot read $repo#$issue; sending the restart note" ;;
+    case "$(run_question "$repo" "$issue" "$run" || echo unread)" in
+      open) echo "You were reopened after a restart; your conversation is intact. Re-ask your open question with the ask tool, then continue."; return 0 ;;
+      answered) echo "You were reopened after a restart; your conversation is intact. Your question was answered on issue #$issue. Read it, then continue."; return 0 ;;
+      *unread) note "cannot read $repo#$issue; sending the restart note" ;;
     esac
   fi
   echo "You were reopened after a restart; your conversation is intact. Continue where you stopped, or re-ask your open question with the ask tool if you had one."

@@ -93,17 +93,17 @@ if sel home-log; then
   expect "finish" 0 "$HL" finish 1 --run-id r1 --text "Done."
   grep -qx 'issue=1' "$H/.local/finished/r1" && grep -qx 'repo=test/hl' "$H/.local/finished/r1" && grep -Eq '^at=[0-9]+$' "$H/.local/finished/r1" \
     && ok || bad "finish must record the run's final time in .local/finished/<run> (close-signal)"
-  q1() { gh api repos/test/hl/issues/1/comments --jq '.[0].body' | grep -cx -- '- Open question for the owner: A or B?'; }
+  q1() { gh api repos/test/hl/issues/1/comments | jq -r -L "$SRC/scripts/lib" 'include "questions"; [questions({number: 1, state: "open"}; []; "needs-test"; "2026-01-01")[] | select(.open)] | length'; }
   l1() { gh api repos/test/hl/issues/1 --jq '[.labels[].name]|sort|join(",")'; }
   [ "$(q1)" = 1 ] && [ "$(l1)" = needs-test ] && [ "$(gh api repos/test/hl/issues/1 --jq .state)" = closed ] \
-    && ok || bad "finish must keep the stored question and the owner label on the closed issue (q=$(q1) labels=$(l1))"
+    && ok || bad "finish must keep the question open and the owner label on the closed issue (q=$(q1) labels=$(l1))"
   expect "finish again: same result" 0 "$HL" finish 1 --run-id r1
   [ "$(q1)" = 1 ] && [ "$(l1)" = needs-test ] && ok || bad "a second finish must keep the question (q=$(q1) labels=$(l1))"
   expect "finish --clear-question on the closed issue" 0 "$HL" finish 1 --run-id r1 --clear-question
   [ "$(q1)" = 0 ] && [ -z "$(l1)" ] && gh api repos/test/hl/issues/1/comments --jq '.[0].body' | grep -qx 'Done.' \
     && ok || bad "finish --clear-question must drop the question and the owner label and keep the text (q=$(q1) labels=$(l1))"
   expect "finish by another run refused" 5 "$HL" finish 1 --run-id r9
-  c=$(gh api repos/test/hl/issues/1/comments --jq 'length'); s=$(gh api repos/test/hl/issues/1 --jq .state)
+  c=$(gh api repos/test/hl/issues/1/comments --jq '[.[] | select(.body | test("^<!-- home-log run="))] | length'); s=$(gh api repos/test/hl/issues/1 --jq .state)
   [ "$c" = 1 ] && [ "$s" = closed ] && ok || bad "one comment per run and closed (comments=$c state=$s)"
   # claim race: two runs at once, exactly one wins and one comment remains
   "$HL" new --title "Race" --body "r" --ready >/dev/null
@@ -123,7 +123,7 @@ if sel home-log; then
   expect "a failed comment read stops finish (exit 6)" 6 env GH_STUB_FAIL_MATCH='issues/3/comments' "$HL" finish 3 --text "x"
   [ "$(gh api repos/test/hl/issues/3/comments --jq length)" = "$before" ] && ok || bad "a failed read must not post a comment"
   "$HL" finish 3 --question "Ship it as is?" >/dev/null
-  gh api repos/test/hl/issues/3/comments --jq '.[0].body' | grep -qx -- '- Open question for the owner: Ship it as is?' \
+  gh api repos/test/hl/issues/3/comments --jq '.[].body' | grep -qx 'Question: Ship it as is?' \
     && [ "$(gh api repos/test/hl/issues/3 --jq '[.labels[].name]|join(",")')" = needs-test ] \
     && ok || bad "finish --question must write the question and add the owner label"
   # delegation and repair path
@@ -139,7 +139,7 @@ if sel home-log; then
   echo '{"session_id":"sess-x","cwd":"/x"}' | "$H/scripts/hooks/session-end"
   body5=$(gh api repos/test/hl/issues/5/comments --jq '.[0].body')
   printf '%s\n' "$body5" | grep -qx 'Halfway there.' && printf '%s\n' "$body5" | grep -qx 'Session ended without a final summary.' \
-    && printf '%s\n' "$body5" | grep -qx -- '- Open question for the owner: Which region?' && ok || bad "stub must keep the text and question and add the stub line"
+    && gh api repos/test/hl/issues/5/comments --jq '.[1].body' | grep -qx 'Question: Which region?' && ok || bad "stub must keep the text, leave the question and add the stub line"
   gh api repos/test/hl/issues/5/comments --jq '.[0].body' | head -1 | grep -q 'state=stub' && ok || bad "session-end must write a stub"
   gh api repos/test/hl/issues/5 --jq '[.labels[].name]|index("needs-summary")' | grep -qv null && ok || bad "session-end must add needs-summary"
   w0=$(grep -c '"-X"' "$GH_STUB_DIR/calls.log")
@@ -150,11 +150,11 @@ if sel home-log; then
   "$HL" start 6 --run-id rel1 >/dev/null; "$HL" checkpoint 6 --run-id rel1 --question "Keep it?" >/dev/null
   expect "finish --release" 0 "$HL" finish 6 --run-id rel1 --release "tab gone"
   gh api repos/test/hl/issues/6/comments --jq '.[0].body' | head -1 | grep -qx '<!-- home-log run=rel1 state=released -->' \
-    && [ "$(gh api repos/test/hl/issues/6 --jq '[.labels[].name]|sort|join(",")')" = status:ready ] && [ "$(gh api repos/test/hl/issues/6 --jq .state)" = open ] \
-    && ok || bad "finish --release must mark the comment released, drop the owner label and return the open issue to status:ready"
+    && [ "$(gh api repos/test/hl/issues/6 --jq '[.labels[].name]|sort|join(",")')" = needs-test,status:ready ] && [ "$(gh api repos/test/hl/issues/6 --jq .state)" = open ] \
+    && ok || bad "finish --release must mark the comment released, keep the question with its label and return the open issue to status:ready"
   "$HL" start 6 --run-id rv1 >/dev/null
   expect "finish --review" 0 "$HL" finish 6 --run-id rv1 --review --text "Ready for review."
-  [ "$(gh api repos/test/hl/issues/6 --jq '[.labels[].name]|sort|join(",")')" = status:review ] && [ "$(gh api repos/test/hl/issues/6 --jq .state)" = open ] \
+  [ "$(gh api repos/test/hl/issues/6 --jq '[.labels[].name]|sort|join(",")')" = needs-test,status:review ] && [ "$(gh api repos/test/hl/issues/6 --jq .state)" = open ] \
     && ok || bad "finish --review must leave the issue open with status:review"
   expect "a finished run starting again is refused" 5 "$HL" start 6 --run-id rv1
   # new --start: opens and claims in one call; stdout is only the number
@@ -227,15 +227,16 @@ if sel home-log; then
   "$HL" new --title "Dies in codex" --body b --start --run-id codex-x >/dev/null 2>&1
   echo '{}' | env -u CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID=codex-x "$H/scripts/hooks/session-end"
   gh api repos/test/hl/issues/17/comments --jq '.[0].body' | grep -q 'codex resume codex-x' && ok || bad "session-end with only CODEX_THREAD_ID (no session id, no surface) must write a codex resume command"
-  # An answered question (the orchestrator removed only the label) is not restored by a later finish.
+  # An old one-line question: taking the label off was its answer, so a later finish does not bring it back.
   "$HL" new --title "Answered" --body "a" --ready >/dev/null
   na=$(gh api 'repos/test/hl/issues?state=all' --jq 'map(select(.title == "Answered"))[0].number')
-  "$HL" start "$na" --run-id ans >/dev/null; "$HL" checkpoint "$na" --run-id ans --question "Red or blue?" >/dev/null
-  gh api -X DELETE "repos/test/hl/issues/$na/labels/needs-test" >/dev/null
+  "$HL" start "$na" --run-id ans >/dev/null
+  cid=$(gh api "repos/test/hl/issues/$na/comments" --jq '.[0].id')
+  gh api -X PATCH "repos/test/hl/issues/comments/$cid" -f "body=$(gh api "repos/test/hl/issues/$na/comments" --jq '.[0].body' | sed 's/^- updated:/- Open question for the owner: Red or blue?\n&/')" >/dev/null
   "$HL" finish "$na" --run-id ans --text "Blue." >/dev/null
   ! gh api "repos/test/hl/issues/$na/comments" --jq '.[0].body' | grep -q 'Open question for the owner' \
     && [ -z "$(gh api "repos/test/hl/issues/$na" --jq '[.labels[].name]|join(",")')" ] \
-    && ok || bad "finish must drop a stored question whose owner label was removed (answered)"
+    && ok || bad "finish must drop an old one-line question whose owner label was removed (answered)"
 fi
 
 # ---------------------------------------------------------------- options

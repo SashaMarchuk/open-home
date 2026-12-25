@@ -17,14 +17,38 @@
 #     (--handed: a worker session was launched for it; needs no claim, writes this run's comment
 #      as delegated with the session id in its own field and changes no label)
 #   home-log finish <n> [--text T | --text-file F] [--review | --release REASON] [--question Q] [--clear-question]
-#     (an open question stored earlier, or given here, stays on the final comment and keeps the owner label,
-#      also on the closed issue, until --clear-question or the owner's answer removes it; --release clears it)
+#     (an open question stays open after finish and --release, with the owner label, also on the closed issue,
+#      until it is answered or dropped)
 #     (on the standing issue labelled dreams: one final comment per run; it stays open)
 #   home-log stub <n> --run-id ID          (used by the session-end hook)
+#
+#   home-log ask <n> --file F [--park] [--replaces ID]
+#     Stores each question of F as its own comment on issue n, open or closed; no claim is needed. stdout: one
+#     id per question. F holds "Name: text" fields; a line "---" alone separates two questions. Required:
+#     Context, Question (one line, at most 200 characters), Recommend. Optional: Options, Meanwhile, Links,
+#     For (a GitHub login). The same text still open on the issue gives its id back, so a retry is safe.
+#     --park: this run stops until it is answered (needs this run's claim). --replaces: the new text is
+#     posted first, then the old question is dropped.
+#     Exit: 2 a field or the claim is missing, 3 the issue is another home's, 4 sensitive text, 6 GitHub not
+#     reachable: F is kept in .local/unsent/ and the retry command is printed.
+#   home-log answer <id> (--text T | --text-file F) --source S [--quote Q] [--work | --no-work REASON]
+#   home-log answer <id> --drop REASON
+#   home-log answer <id> --later (end | YYYY-MM-DD | "what it waits for") [--source S --quote Q]
+#     Records the owner's decision, closes the question without one, or puts it off: "end" only moves it to
+#     the end of the order, a date or a condition also keeps it out of the interview until then.
+#     S: ask-tool | comment:<comment id> | voice:<code>#<a>[-<b>] | page:<link> | pasted. comment: needs the
+#     question id in that comment or --quote words from it; voice: needs --quote, found in the owner's own turns.
+#     A quote is only checked, never posted. An issue nobody works on needs --work (it becomes ready) or
+#     --no-work (it is closed). The last line, NEXT, says how the answer goes back to the work.
+#     Exit: 2 unknown or ambiguous id, or --work/--no-work missing, 3 the source does not hold, 4 sensitive
+#     text, 5 a newer answer exists or the question was dropped, 6 GitHub not reachable (run it again).
 # Common: --repo OWNER/REPO (default: repo in home.config), --run-id ID.
 #
 # One comment per run, found by its hidden marker:
 #   <!-- home-log run=<id> state=<active|parked|blocked|delegated|final|released|stub> -->
+# A question and an answer are comments of their own, never edited (their markers: scripts/lib/questions.jq).
+# checkpoint --question and finish --question post a question without context; --clear-question drops this
+# run's open questions; finish and --release keep them. The owner label is on while a question is open.
 # A comment without a marker was written by a person.
 # Exit: 0 ok, 2 usage, 3 already claimed, 4 sensitive text, 5 already finished, 6 gh error.
 set -u
@@ -35,13 +59,18 @@ HERE=$(cd "$(dirname "$0")" && pwd -P)
 die() { local c=$1; shift; echo "home-log: $*" >&2; exit "$c"; }
 # optval $# "$1": a two-word option needs its value (a bare one at the end of the line).
 optval() { [ "$1" -ge 2 ] || die 2 "$2 needs a value"; }
-[ $# -ge 1 ] || die 2 "usage: home-log new|start|checkpoint|finish <n> ... (see the header of this script)"
+[ $# -ge 1 ] || die 2 "usage: home-log new|start|checkpoint|finish|ask|answer <n> ... (see the header of this script)"
 VERB=$1; shift
 
-N=""
+N=""; QID=""
 case "$VERB" in
   new) ;;
-  start|checkpoint|finish|stub)
+  answer)
+    [ $# -ge 1 ] || die 2 "answer needs the question id (scripts/questions list)"
+    QID=$1; shift
+    printf '%s' "$QID" | grep -Eq '^[0-9]+-[0-9]+$' || die 2 "a question id looks like 412-8123, got '$QID'"
+    N=${QID%%-*} ;;
+  start|checkpoint|finish|stub|ask)
     [ $# -ge 1 ] || die 2 "$VERB needs the issue number"
     N=$1; shift
     case "$N" in ''|*[!0-9]*) die 2 "issue number must be a number, got '$N'" ;; esac ;;
@@ -50,6 +79,7 @@ esac
 
 REPO=$HOME_REPO; RUN_ARG=""; TEXT=""; TEXT_SET=0; RESUME=""; TITLE=""; BODY=""; BODY_SET=0
 LABELS=(); UNIT=""; DUE=""; READY=0; STATUS_NEW=""; START=0; HANDED=""; PARK=0; BLOCKED=""; DELEGATED=""; QUESTION=""; CLEARQ=0; REVIEW=0; RELEASE=""
+QFILE=""; REPLACES=""; SOURCE=""; QUOTE=""; WORK=""; NOWORK=""; DROP=""; LATER=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) optval $# "$1"; REPO=$2; shift 2 ;;
@@ -74,6 +104,14 @@ while [ $# -gt 0 ]; do
     --clear-question) CLEARQ=1; shift ;;
     --review) REVIEW=1; shift ;;
     --release) optval $# "$1"; RELEASE=$2; shift 2 ;;
+    --file) optval $# "$1"; QFILE=$2; shift 2 ;;
+    --replaces) optval $# "$1"; REPLACES=$2; shift 2 ;;
+    --source) optval $# "$1"; SOURCE=$2; shift 2 ;;
+    --quote) optval $# "$1"; QUOTE=$2; shift 2 ;;
+    --work) WORK=yes; shift ;;
+    --no-work) optval $# "$1"; WORK=no; NOWORK=$2; shift 2 ;;
+    --drop) optval $# "$1"; DROP=$2; shift 2 ;;
+    --later) optval $# "$1"; LATER=$2; shift 2 ;;
     *) die 2 "unknown option '$1'" ;;
   esac
 done
@@ -101,6 +139,15 @@ if [ -n "$HANDED" ]; then
   [ "$VERB" = checkpoint ] || die 2 "--handed belongs to 'checkpoint'"
   case "$HANDED" in *[!A-Za-z0-9._-]*) die 2 "--handed takes a session id: only letters, digits, . _ -" ;; esac
   [ "$PARK" = 0 ] && [ -z "$BLOCKED" ] && [ -z "$DELEGATED" ] || die 2 "--handed cannot be combined with --park, --blocked or --delegated"
+fi
+case "$VERB" in
+  ask) [ -n "$QFILE" ] || die 2 "ask needs --file with the question fields" ;;
+  answer) [ $(( (TEXT_SET == 1) + (${#DROP} > 0) + (${#LATER} > 0) )) = 1 ] || die 2 "answer needs one of --text, --drop or --later" ;;
+  *) [ -z "$QFILE$REPLACES$SOURCE$QUOTE$WORK$DROP$LATER" ] || die 2 "--file and --replaces belong to 'ask'; --source, --quote, --work, --no-work, --drop and --later to 'answer'" ;;
+esac
+# A question belongs to the home that owns the issue: its label and its answers are read there.
+if [ "$REPO" != "$HOME_REPO" ] && { [ "$VERB" = ask ] || [ "$VERB" = answer ] || [ -n "$QUESTION" ]; }; then
+  die 3 "$REPO is another home's: give the question or the answer, with the issue link, to that home's own session (orchestrate skill, section 7)"
 fi
 command -v gh >/dev/null 2>&1 || die 6 "gh not found on PATH"
 NEEDS_LABEL=$(cfg labels.needs_owner needs-owner)
@@ -130,12 +177,13 @@ RESUME_ARG=$RESUME
 stored_run() { [ -f "$RUNFILE" ] && sed -n 's/^run=//p' "$RUNFILE" | head -1; }
 # start (and new --start, once the number is known): --run-id > the surface's session id > stored > new UUID.
 # Every later verb: --run-id > the run stored by start (.local/runs/<n>) > session id.
+# ask and answer: the session's own id first, since another run may hold the issue; ask --park is a later verb.
 resolve_run() { # resolve_run <start|other>
   if [ "$REPO" = "$HOME_REPO" ]; then RUNFILE="$HOME_ROOT/.local/runs/$N"
   else RUNFILE="$HOME_ROOT/.local/runs/$(printf '%s' "$REPO" | tr '/' '_')_$N"; fi
   STORED=""; [ -n "$N" ] && STORED=$(stored_run)
   if [ -n "$RUN_ARG" ]; then RUN=$RUN_ARG
-  elif [ "$1" != start ] && [ -n "$STORED" ]; then RUN=$STORED
+  elif [ "$1" = other ] && [ -n "$STORED" ]; then RUN=$STORED
   elif [ -n "${CODEX_THREAD_ID:-}" ]; then RUN=$CODEX_THREAD_ID
   elif [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then RUN=$CLAUDE_CODE_SESSION_ID
   elif [ -n "$STORED" ]; then RUN=$STORED
@@ -150,7 +198,11 @@ resolve_run() { # resolve_run <start|other>
     esac
   fi
 }
-resolve_run "$VERB"
+case "$VERB" in
+  start) resolve_run start ;;
+  ask|answer) if [ "$PARK" = 1 ]; then resolve_run other; else resolve_run asker; fi ;;
+  *) resolve_run other ;;
+esac
 
 # --- GitHub reads ---
 comments_json() { gh api --paginate "repos/$REPO/issues/$N/comments?per_page=100" | jq -s 'add // []' || { echo "home-log: cannot read comments of $REPO#$N" >&2; return 6; }; }
@@ -185,14 +237,13 @@ set_status() { # set_status <status-name|none>
 }
 
 # --- comment body ---
-# Keeps the previous text, question and delegation unless replaced.
+# Keeps the previous text, delegation and an old one-line question that is still open.
 old_field() { printf '%s\n' "$1" | sed -n "s/^- $2: //p" | head -1; }
 old_text() { printf '%s\n' "$1" | awk 'f { print } /^$/ && !f { f = 1 }'; }
 build_body() { # build_body <state> <old-body-or-empty>
   local st=$1 old=$2 q d h t
   q=$(old_field "$old" "Open question for the owner"); d=$(old_field "$old" "delegated"); h=$(old_field "$old" "handed"); t=$(old_text "$old")
-  [ -n "$QUESTION" ] && q=$QUESTION
-  [ "$CLEARQ" = 1 ] && q=""
+  [ "$CLEARQ" = 1 ] || [ "$OLDQ_GONE" = 1 ] && q=""
   [ -n "$DELEGATED" ] && d=$DELEGATED
   [ -n "$HANDED" ] && h=$HANDED
   [ "$TEXT_SET" = 1 ] && t=$TEXT
@@ -214,6 +265,81 @@ drop_run() { [ "$(stored_run)" = "$RUN" ] && rm -f "$RUNFILE"; return 0; }
 [ -n "$QUESTION" ] && scan_text "$QUESTION"
 [ -n "$BLOCKED" ] && scan_text "$BLOCKED"
 [ -n "$RELEASE" ] && scan_text "$RELEASE"
+
+# --- questions ---
+OLDQ_GONE=0
+TODAY=${HOME_LOG_TODAY:-$(date +%Y-%m-%d)}
+now_z() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+qjq() { # qjq <comments json> <jq program> [jq args]: the program runs over the comments with $qs, every question of the issue
+  local c=$1 p=$2; shift 2
+  printf '%s' "$c" | jq -r -L "$HERE/lib" --argjson n "$N" --arg today "$TODAY" --argjson issue "$ISSUE" --arg needs "$NEEDS_LABEL" "$@" "
+    include \"questions\"; . as \$c | questions({number: \$n, title: \$issue.title, state: \$issue.state, closed_at: \$issue.closed_at};
+      [\$issue.labels[].name]; \$needs; \$today) as \$qs | $p"
+}
+read_issue() { # sets ISSUE and C, both fresh
+  ISSUE=$(gh api "repos/$REPO/issues/$N") || { echo "home-log: cannot read $REPO#$N" >&2; return 6; }
+  C=$(comments_json) || return 6
+}
+sync_label() { # the one place that sets and clears the owner label: on while a question is open
+  local open
+  read_issue || exit 6
+  open=$(qjq "$C" '[$qs[] | select(.open)] | length') || exit 6
+  if [ "$open" != 0 ]; then
+    printf '%s' "$ISSUE" | jq -e --arg l "$NEEDS_LABEL" 'any(.labels[]; .name == $l)' >/dev/null || add_label "$NEEDS_LABEL"
+    return 0
+  fi
+  printf '%s' "$ISSUE" | jq -e --arg l "$NEEDS_LABEL" 'any(.labels[]; .name == $l)' >/dev/null || return 0
+  del_label "$NEEDS_LABEL"
+  read_issue || exit 6   # a question posted meanwhile puts it back
+  open=$(qjq "$C" '[$qs[] | select(.open)] | length') || exit 6
+  [ "$open" = 0 ] || add_label "$NEEDS_LABEL"
+}
+raise_label() { # the owner label goes on before a question is posted. An old one-line question whose label was taken
+  # off was answered that way: it is closed first, so the label does not bring it back.
+  local id
+  printf '%s' "$ISSUE" | jq -e --arg l "$NEEDS_LABEL" 'any(.labels[]; .name == $l)' >/dev/null && return 0
+  for id in $(qjq "$C" '$qs[] | select(.old and .last == null) | .id'); do
+    post_answer "$id" dropped "$(now_z)" home-log "" "Answered earlier: its owner label was taken off."
+  done
+  add_label "$NEEDS_LABEL"
+}
+post_answer() { # post_answer <question comment id> <kind> <said> <source> <extra attributes or ""> <text>
+  post_comment "$(printf '<!-- home-log answer=%s kind=%s said=%s source=%s%s -->\n%s\n' "$1" "$2" "$3" "$4" "${5:+ $5}" "$6")" >/dev/null || exit 6
+}
+post_question() { # post_question <fields text> <parked yes|no>: prints the id; the same open text gives its own id back
+  local text=$1 parked=$2 same cid old=""
+  same=$(qjq "$C" '[$qs[] | select(.open and (.old | not) and .text == ($t | clean))] | last // empty | "\(.id) \(.full) \(if .run == $r and .parked then "yes" else "no" end)"' --arg t "$text" --arg r "$RUN") || exit 6
+  if [ -n "$same" ]; then
+    if [ "$parked" = no ] || [ "${same##* }" = yes ]; then same=${same#* }; short_id "${same%% *}"; return 0; fi
+    old=${same%% *}   # asked before without stopping, or by another run: this run now stops at it
+  fi
+  qjq "$C" '[$qs[] | select((.open | not) and .text == ($t | clean))] | last // empty | "home-log: asked before as \(.short), \(.last.kind // "cleared"): \(.last.text // "" | split("\n")[0])"' --arg t "$text" >&2
+  cid=$(post_comment "$(printf '<!-- home-log question run=%s parked=%s -->\n%s\n' "$RUN" "$parked" "$text")") || exit 6
+  [ -z "$old" ] || post_answer "$old" dropped "$(now_z)" home-log "by=$cid" "Asked again: the work now stops at it."
+  C=$(comments_json) || exit 6
+  short_id "$N-$cid"
+}
+short_id() { # short_id <issue>-<comment id>: the short id, or the full one while two questions share the short one
+  qjq "$C" '[$qs[] | select(.full == $f)][0] as $q | if $q == null then $f elif [$qs[] | select(.short == $q.short)] | length > 1 then $f else $q.short end' --arg f "$1"
+}
+find_question() { # find_question <id>: the question as JSON; exit 2 when unknown or ambiguous
+  local q n
+  q=$(qjq "$C" '[$qs[] | select(.full == $i or .short == $i)] | (if any(.[]; .full == $i) then map(select(.full == $i)) else . end) | tojson' --arg i "$1") || exit 6
+  n=$(printf '%s' "$q" | jq length)
+  [ "$n" != 0 ] || die 2 "no question $1 on $REPO#$N"
+  [ "$n" = 1 ] || die 2 "$1 fits several questions; use the full id: $(printf '%s' "$q" | jq -r '[.[].full] | join(", ")')"
+  printf '%s' "$q" | jq -c '.[0]'
+}
+drop_own_questions() { # drop_own_questions <reason>: this run's open questions
+  local id
+  for id in $(qjq "$C" '$qs[] | select(.open and (.old | not) and .run == $r) | .id' --arg r "$RUN"); do
+    post_answer "$id" dropped "$(now_z)" home-log "" "$1"
+  done
+}
+old_question_gone() { # an old one-line question of this run that was answered or dropped does not come back
+  [ "$(qjq "$C" '[$qs[] | select(.old and .run == $r and (.open | not))] | length' --arg r "$RUN")" = 0 ] || OLDQ_GONE=1
+}
+hint_ask() { echo "home-log: stored without context; better: scripts/home-log ask $N --file <file with Context, Question, Recommend>" >&2; }
 
 # --- the claim (start, and new --start) ---
 claim() {
@@ -301,11 +427,17 @@ checkpoint)
     OWNST=$(own_state "$C")
     case "$OWNST" in final|released|stub) die 5 "run $RUN on $REPO#$N is $OWNST; run 'home-log start $N' to work on it again" ;; esac
   fi
+  [ -z "$QUESTION" ] && [ "$CLEARQ" = 0 ] && ! printf '%s' "$C" | grep -q 'Open question for the owner' || { read_issue || exit 6; old_question_gone; }
+  if [ "$CLEARQ" = 1 ]; then drop_own_questions "Cleared by the run that asked."; [ -z "$QUESTION" ] || read_issue || exit 6; fi
+  if [ -n "$QUESTION" ]; then   # stored first: a failure later leaves a question, never a silent stop
+    raise_label
+    if [ "$PARK" = 1 ]; then post_question "Question: $QUESTION" yes >/dev/null || exit 6; else post_question "Question: $QUESTION" no >/dev/null || exit 6; fi
+    hint_ask
+  fi
   if [ -n "$HANDED" ]; then   # no claim needed, no label changed: the worker's own start claims it
     if [ -n "$OWN" ]; then patch_comment "$OWN" "$(build_body delegated "$(comment_body "$C" "$OWN")")"
     else post_comment "$(build_body delegated "")" >/dev/null || exit 6; fi
-    [ -n "$QUESTION" ] && add_label "$NEEDS_LABEL"
-    [ "$CLEARQ" = 1 ] && remove_label "$NEEDS_LABEL"
+    [ -z "$QUESTION" ] && [ "$CLEARQ" = 0 ] || sync_label
     drop_run
     echo "home-log: checkpoint $REPO#$N (delegated, handed to $HANDED)"
     exit 0
@@ -316,8 +448,7 @@ checkpoint)
   elif [ -n "$DELEGATED" ]; then NEWST=delegated; END=1; fi
   patch_comment "$OWN" "$(build_body "$NEWST" "$(comment_body "$C" "$OWN")")"
   case "$NEWST" in parked) set_status parked ;; blocked) set_status blocked ;; delegated) set_status delegated ;; esac
-  [ -n "$QUESTION" ] && add_label "$NEEDS_LABEL"
-  [ "$CLEARQ" = 1 ] && remove_label "$NEEDS_LABEL"
+  [ -z "$QUESTION" ] && [ "$CLEARQ" = 0 ] || sync_label
   [ "$END" = 1 ] && drop_run || save_run
   echo "home-log: checkpoint $REPO#$N ($NEWST)"
   ;;
@@ -334,22 +465,21 @@ finish)
   NEWST=final; [ -n "$RELEASE" ] && NEWST=released
   [ -n "$RELEASE" ] && [ "$TEXT_SET" = 0 ] && { TEXT="Released: $RELEASE"; TEXT_SET=1; }
   OLD=""; [ -n "$OWN" ] && OLD=$(comment_body "$C" "$OWN")
-  # A question stored before finish stays on the final comment, and the owner label with it, even on a
-  # closed issue: the owner views list closed issues with that label. --clear-question drops both;
-  # a release hands the issue back, so it clears the question too. The label is the truth: a stored
-  # question whose label is gone was answered (the orchestrator removed the label), so it is dropped.
-  [ -n "$RELEASE" ] && CLEARQ=1
-  if [ "$CLEARQ" = 0 ] && [ -z "$QUESTION" ]; then
-    LBL=$(issue_labels) || exit 6
-    printf '%s\n' "$LBL" | grep -qxF -- "$NEEDS_LABEL" || CLEARQ=1
+  # A question outlives the run: finish and --release leave it open, with the owner label, also on a closed
+  # issue. An old one-line question stays on this comment while the label is on (taking the label off was
+  # the old way to answer it) and no answer closed it.
+  read_issue || exit 6
+  old_question_gone
+  [ "$CLEARQ" = 0 ] || drop_own_questions "Cleared by the run that asked."
+  if [ -n "$QUESTION" ]; then
+    [ "$CLEARQ" = 0 ] || read_issue || exit 6
+    raise_label; post_question "Question: $QUESTION" no >/dev/null || exit 6; hint_ask
   fi
   BODY_NEW=$(build_body "$NEWST" "$OLD")
   if [ -n "$OWN" ]; then patch_comment "$OWN" "$BODY_NEW"
   else post_comment "$BODY_NEW" >/dev/null || exit 6; fi
   remove_label needs-summary
-  if [ -n "$(old_field "$BODY_NEW" "Open question for the owner")" ]; then
-    issue_labels | grep -qxF -- "$NEEDS_LABEL" || add_label "$NEEDS_LABEL"
-  else remove_label "$NEEDS_LABEL"; fi
+  sync_label
   if [ "$STANDING" = 1 ]; then :
   elif [ -n "$RELEASE" ]; then set_status ready
   elif [ "$REVIEW" = 1 ]; then set_status review
@@ -363,6 +493,186 @@ finish)
     printf 'repo=%s\nissue=%s\nat=%s\n' "$REPO" "$N" "$(date +%s)" > "$HOME_ROOT/.local/finished/$RUN" 2>/dev/null || true
   fi
   echo "home-log: finished $REPO#$N ($NEWST)"
+  ;;
+
+ask)
+  [ -r "$QFILE" ] || die 2 "cannot read $QFILE"
+  RAW=$(tr -d '\r' < "$QFILE")
+  # every item is checked before the first one is posted
+  ITEMS=$(printf '%s\n' "$RAW" | jq -Rsc -L "$HERE/lib" 'include "questions";
+    [split("\n") | reduce .[] as $l ([[]]; if ($l | test("^---\\s*$")) then . + [[]] else .[-1] += [$l] end) | .[] | join("\n") | clean | select(. != "")
+     | {f: fields, head: (split("\n")[0])}
+     | .bad = (if (.head | test("^(" + field_names + "):") | not) then "the text must start with a field name (Context, Question, Recommend, ...)"
+        elif .f.context == null then "Context is missing" elif .f.question == null then "Question is missing"
+        elif .f.recommend == null then "Recommend is missing (one option with its reason, or: your choice)"
+        elif (.f.question | test("\n")) then "Question must be one line" elif (.f.question | length) > 200 then "Question is longer than 200 characters"
+        elif (.f.for != null and (.f.for | test("^[A-Za-z0-9-]+$") | not)) then "For takes one GitHub login" else null end)
+     | .text = (. as $i | [["Context","Question","Recommend","Options","Meanwhile","Links","For"][] | . as $k | $i.f[$k | ascii_downcase] // empty | "\($k): \(.)"] | join("\n\n"))]') || die 2 "cannot read the fields of $QFILE"
+  COUNT=$(printf '%s' "$ITEMS" | jq length)
+  [ "$COUNT" != 0 ] || die 2 "$QFILE holds no question"
+  BAD=$(printf '%s' "$ITEMS" | jq -r 'to_entries[] | select(.value.bad) | "question \(.key + 1): \(.value.bad)"')
+  [ -z "$BAD" ] || die 2 "nothing stored: $BAD"
+  [ -z "$REPLACES" ] || [ "$COUNT" = 1 ] || die 2 "--replaces takes a file with one question"
+  case "$REPLACES" in ''|"$N"-*) ;; *) die 2 "--replaces $REPLACES is not on #$N" ;; esac
+  scan_text "$RAW"
+  keep_unsent() { # GitHub did not take it: keep the file here and print the exact retry
+    local f
+    case "$(cd "$(dirname "$QFILE")" && pwd -P)" in "$HOME_ROOT/.local/unsent") f=$QFILE ;; *)
+      f="$HOME_ROOT/.local/unsent/$N-$(printf '%s' "$RAW" | cksum | cut -d' ' -f1).txt"
+      mkdir -p "$HOME_ROOT/.local/unsent" && printf '%s\n' "$RAW" > "$f" || { echo "home-log: could not keep the question either; $QFILE still holds it" >&2; return; } ;; esac
+    printf '%s ask %s --file %s --run-id %s%s%s\n' "$HERE/home-log" "$N" "$(printf '%q' "$f")" "$RUN" "$([ "$PARK" = 0 ] || echo ' --park')" "${REPLACES:+ --replaces $REPLACES}" > "$f.retry"
+    echo "home-log: not finished on GitHub; the question is kept. Run again: $(cat "$f.retry")" >&2
+  }
+  trap 'rc=$?; [ $rc != 6 ] || keep_unsent' EXIT
+  read_issue || exit 6
+  if [ "$PARK" = 1 ]; then
+    OWN=$(own_comment_id "$C")
+    [ -n "$OWN" ] || die 2 "--park needs this run's claim; run 'home-log start $N' first"
+    case "$(own_state "$C")" in active|parked) ;; *) die 2 "--park needs an active claim; run $RUN is $(own_state "$C")" ;; esac
+    old_question_gone
+  fi
+  OLDQ=""
+  if [ -n "$REPLACES" ]; then
+    OLDQ=$(find_question "$REPLACES") || exit $?
+    case "$(printf '%s' "$OLDQ" | jq -r 'if .open then "open" elif .last.kind == "dropped" and .last.by != null then "replaced" else .last.kind // "cleared" end')" in
+      open) ;;
+      replaced) echo "home-log: $REPLACES was already replaced" >&2 ;;
+      *) die 5 "$REPLACES is closed already: $(printf '%s' "$OLDQ" | jq -r '.last.text // "cleared"')" ;;
+    esac
+  fi
+  raise_label
+  PK=no; [ "$PARK" = 0 ] || PK=yes
+  i=0; IDS=""
+  while [ $i -lt "$COUNT" ]; do
+    id=$(post_question "$(printf '%s' "$ITEMS" | jq -r ".[$i].text")" "$PK") || exit $?
+    IDS="$IDS$id
+"
+    C=$(comments_json) || exit 6; i=$((i + 1))
+  done
+  if [ -n "$OLDQ" ] && [ "$(printf '%s' "$OLDQ" | jq -r .open)" = true ]; then
+    NEWQ=$(find_question "$(printf '%s' "$IDS" | head -1)") || exit $?
+    if [ "$(printf '%s' "$NEWQ" | jq -r .id)" != "$(printf '%s' "$OLDQ" | jq -r .id)" ]; then
+      post_answer "$(printf '%s' "$OLDQ" | jq -r .id)" dropped "$(now_z)" home-log "by=$(printf '%s' "$NEWQ" | jq -r .id)" "Replaced by $(printf '%s' "$NEWQ" | jq -r .short)."
+    fi
+  fi
+  if [ "$PARK" = 1 ]; then
+    patch_comment "$OWN" "$(build_body parked "$(comment_body "$C" "$OWN")")"
+    set_status parked
+    drop_run
+  fi
+  sync_label
+  case "$(cd "$(dirname "$QFILE")" && pwd -P)" in "$HOME_ROOT/.local/unsent") rm -f "$QFILE" "$QFILE.retry" ;; esac
+  printf '%s' "$IDS"
+  ;;
+
+answer)
+  [ -z "$DROP" ] || scan_text "$DROP"
+  [ -z "$NOWORK" ] || scan_text "$NOWORK"
+  [ -z "$LATER" ] || scan_text "$LATER"
+  [ "$TEXT_SET" = 0 ] || [ -n "$(printf '%s' "$TEXT" | tr -d '[:space:]')" ] || die 2 "--text is empty"
+  [ -z "$DROP" ] || [ -z "$SOURCE$QUOTE$WORK" ] || die 2 "--drop takes a reason only"
+  [ -z "$LATER" ] || [ -z "$WORK" ] || die 2 "--later leaves the question open; --work and --no-work belong to an answer"
+  [ "$TEXT_SET" = 0 ] || [ -n "$SOURCE" ] || die 2 "an answer needs --source"
+  case "$SOURCE" in *[[:space:]]*|*'>'*) die 2 "--source has no spaces and no '>'" ;; esac
+  read_issue || exit 6
+  Q=$(find_question "$QID") || exit $?
+  q() { printf '%s' "$Q" | jq -r "$1"; }
+  CID=$(q .id)
+  SAID=$(now_z)
+  case "$SOURCE" in
+    ''|ask-tool|pasted) ;;
+    page:http://*|page:https://*) ;;
+    comment:*)
+      s=${SOURCE#comment:}; case "$s" in ''|*[!0-9]*) die 2 "--source comment:<comment id>" ;; esac
+      src=$(printf '%s' "$C" | jq -c --argjson i "$s" '.[] | select(.id == $i)')
+      [ -n "$src" ] || die 3 "no comment $s on $REPO#$N"
+      ! printf '%s' "$src" | jq -e '.body | test("^\\s*<!-- home-log")' >/dev/null || die 3 "comment $s was written by home-log, not by the owner"
+      who=$(printf '%s' "$src" | jq -r .user.login); want=$(q '.f.for // empty')
+      if [ -n "$want" ]; then [ "$(printf '%s' "$who" | tr A-Z a-z)" = "$(printf '%s' "$want" | tr A-Z a-z)" ] || die 3 "comment $s is by $who; this question is for $want"
+      else printf '%s' "$src" | jq -e -L "$HERE/lib" 'include "questions"; owner_side' >/dev/null || die 3 "comment $s is by $who, who is not an owner of this home"; fi
+      # agents may write with the owner's account: the words, or the question id, tie the comment to the question
+      if [ -n "$QUOTE" ]; then printf '%s' "$src" | jq -e --arg q "$QUOTE" 'def n: ascii_downcase | gsub("\\s+"; " ") | gsub("^ | $"; ""); .body | n | contains($q | n)' >/dev/null || die 3 "comment $s does not hold that quote"
+      else printf '%s' "$src" | jq -e --arg a "$(q .short)" --arg b "$(q .full)" '.body | test("(^|[^0-9-])(" + $a + "|" + $b + ")([^0-9-]|$)")' >/dev/null || die 3 "comment $s does not name $(q .short); give the owner's deciding words with --quote"; fi
+      SAID=$(printf '%s' "$src" | jq -r .created_at) ;;
+    voice:*'#'*)
+      [ -n "$QUOTE" ] || die 2 "--source voice: needs --quote with the owner's deciding words"
+      s=${SOURCE#voice:}; code=${s%%#*}; range=${s#*#}
+      SAID=$("$HERE/voice-collect" --check "$code" "$range" --quote "$QUOTE") || die 3 "the quote is not in the owner's turns $range of $code on this computer" ;;
+    *) die 2 "--source is ask-tool, comment:<id>, voice:<code>#<a>[-<b>], page:<link> or pasted" ;;
+  esac
+  LAST=$(q '.last.kind // empty'); LASTSAID=$(q '.last.said // empty')
+  [ "$(q '.unlabelled // false')" = false ] || die 5 "$QID was answered earlier (its owner label was taken off)"
+  if [ -n "$DROP" ]; then
+    KIND=dropped; SRC=home-log; EXTRA=""; BODY=$DROP
+    [ "$LAST" != dropped ] || { sync_label; echo "home-log: $QID was dropped already"; exit 0; }
+    [ "$LAST" != answered ] || die 5 "$QID is answered: $(q .last.text)"
+  elif [ -n "$LATER" ]; then
+    KIND=later; SRC=${SOURCE:-ask-tool}; EXTRA=""; BODY="Put off."
+    case "$LATER" in
+      end) ;;
+      [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9])
+        [ "$(date -d "$LATER" +%Y-%m-%d 2>/dev/null || date -j -f %Y-%m-%d "$LATER" +%Y-%m-%d 2>/dev/null)" = "$LATER" ] || die 2 "--later $LATER is not a date"
+        EXTRA="until=$LATER"; BODY="Put off until $LATER." ;;
+      *) EXTRA="waits=yes"; BODY=$LATER ;;
+    esac
+    [ "$LAST" != dropped ] || die 5 "$QID was dropped: $(q .last.text)"
+  else
+    KIND=answered; SRC=$SOURCE; EXTRA=""; BODY=$TEXT
+    [ "$LAST" != dropped ] || { by=$(q '.last.by // empty'); die 5 "$QID was dropped: $(q .last.text)${by:+ The newer question is $(short_id "$N-$by").}"; }
+  fi
+  # the same record again changes nothing; it only finishes a label or status step that failed before
+  AGAIN=0
+  if [ "$LAST" = "$KIND" ] && [ "$(q .last.source)" = "$SRC" ]; then
+    case "$SRC" in
+      voice:*|comment:*) [ "$KIND" != later ] || [ "$(q .last.text)" = "$BODY" ] && AGAIN=1 ;;
+      *) [ "$(q .last.text)" = "$(printf '%s' "$BODY" | jq -Rsr -L "$HERE/lib" 'include "questions"; clean')" ] && AGAIN=1 ;;
+    esac
+  fi
+  if [ "$AGAIN" = 0 ] && [ -n "$LASTSAID" ] && [[ "$SAID" < "$LASTSAID" ]]; then
+    die 5 "a newer answer exists (said $LASTSAID, this one $SAID): $(q .last.text)"
+  fi
+  # what the answer does to the work
+  STATE=$(printf '%s' "$ISSUE" | jq -r .state)
+  LIVE=$(markers "$C" | awk -F'\t' '$3 == "active" { print $2; exit }')
+  LASTRUN=$(markers "$C" | tail -1 | cut -f3)
+  MODE=none
+  if [ "$KIND" = answered ]; then
+    if [ -n "$LIVE" ]; then MODE=relay
+    elif [ "$(q .stops)" = true ]; then MODE=parked
+    elif [ "$STATE" = open ] && case "$LASTRUN" in parked|blocked|delegated) true ;; *) false ;; esac; then MODE=kept
+    elif [ -n "$WORK" ]; then MODE=$WORK
+    elif [ "$AGAIN" = 1 ]; then MODE=none
+    else die 2 "nobody works on $REPO#$N ($STATE): add --work (it becomes ready to start) or --no-work \"<why nothing is left to do>\""; fi
+    [ -z "$WORK" ] || EXTRA="work=$WORK"
+  elif [ "$KIND" = dropped ] && [ "$(q .stops)" = true ]; then MODE=parked; fi
+  [ "$AGAIN" = 1 ] || post_answer "$CID" "$KIND" "$SAID" "$SRC" "$EXTRA" "$BODY"
+  sync_label
+  id=$(q .short)
+  if [ "$AGAIN" = 1 ]; then echo "home-log: $id is recorded already"; else echo "home-log: $id $KIND"; fi
+  CHANGED=""; [ "$LAST" != answered ] || [ "$AGAIN" = 1 ] || CHANGED=" (answer changed)"
+  case "$MODE" in
+    relay) echo "NEXT $N relay$CHANGED: run $LIVE works on it; send it \"look at issue #$N\"" ;;
+    kept) echo "NEXT $N kept$CHANGED: the task stays $LASTRUN for another reason" ;;
+    parked)
+      LEFT=$(qjq "$C" '[$qs[] | select(.open and .stops)] | length')
+      if [ "$LEFT" != 0 ]; then echo "NEXT $N waits$CHANGED: $LEFT more question(s) stop it"
+      else
+        set_status ready
+        echo "NEXT $N ready$CHANGED: the queue resumes run $(q .run), or starts a new one when it cannot; never both. Its resume line: $(qjq "$C" '[$c | runs[] | select(.run == $r)] | last | .resume' --arg r "$(q .run)")"
+      fi ;;
+    yes)
+      [ "$STATE" = open ] || gh_api -X PATCH "repos/$REPO/issues/$N" -f state=open >/dev/null
+      set_status ready; echo "NEXT $N ready$CHANGED: start it from the queue" ;;
+    no)
+      if [ "$STATE" = open ]; then
+        if ! markers "$C" | awk -F'\t' '$3 == "final" { f = 1 } END { exit !f }'; then
+          TEXT=$NOWORK; TEXT_SET=1; post_comment "$(build_body final "")" >/dev/null || exit 6
+        fi
+        set_status none
+        gh_api -X PATCH "repos/$REPO/issues/$N" -f state=closed -f state_reason=completed >/dev/null
+      fi
+      echo "NEXT $N none$CHANGED: $NOWORK" ;;
+  esac
   ;;
 
 stub)

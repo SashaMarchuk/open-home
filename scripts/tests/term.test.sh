@@ -61,11 +61,13 @@ FINAL_AT=2001-01-01T00:00:00Z   # the final comment's time; work after it keeps 
 issue() { # issue <n> <last marker state|-> [label...] [--repo O/R]: write one issue into the gh stub
   # A final record comes with what close reads after it: the comment's time, an idle session file and a transcript
   # with nothing after the final (the tab of the last new_tab).
+  # OLD_Q puts an old one-line question into that comment.
   # The comment is of the run ISSUE_RUN, else of the session new_tab opened last (a worker's run id is its session id).
   local n=$1 st=$2 repo=test/home labels="[]" body; shift 2
   if [ "${1:-}" = --repo ]; then repo=$2; shift 2; fi
   [ $# -gt 0 ] && labels=$(printf '%s\n' "$@" | jq -R . | jq -sc .)
-  body="<!-- home-log run=${ISSUE_RUN:-${SID:-run-$n}} state=$st -->"
+  body="<!-- home-log run=${ISSUE_RUN:-${SID:-run-$n}} state=$st -->${OLD_Q:+
+- Open question for the owner: $OLD_Q}"
   mkdir -p "$GH_STUB_DIR/${repo%%/*}__${repo#*/}/issues"
   jq -n --argjson n "$n" --arg st "$st" --arg body "$body" --argjson labels "$labels" --arg at "$FINAL_AT" \
     '{number: $n, title: "t", body: "", state: "open", state_reason: null, labels: $labels, created_at: "x", updated_at: "x",
@@ -356,9 +358,11 @@ check "r8 nothing typed without a final comment" [ -z "$(keys)" ]
 check "r8 session left running" alive "$PID"
 reset; new_tab --issue 12; issue 12 -
 check "r8 issue with no home-log comment -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
+reset; new_tab --issue 12; OLD_Q="Red?" issue 12 final needs-test
+check "r8 an old one-line question of this run -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
+check "r8 nothing typed while that question is open" [ -z "$(keys)" ]
 reset; new_tab --issue 12; issue 12 final needs-test
-check "r8 owner label on the issue -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
-check "r8 nothing typed while the owner label is on" [ -z "$(keys)" ]
+check "r8 a question comment waits without the tab -> closed" ts close "$TTY"
 reset; new_tab --issue 12
 check "r8 issue unreadable on GitHub -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
 reset; new_tab --issue 12; issue 12 final --repo other/place
@@ -492,8 +496,10 @@ check "finished: the session moved to another id (as after /clear) -> keep:moved
 reset; new_tab --issue 12; issue 12 final
 jq --arg n abcdefab-cdef-4abc-8def-abcdefabcd09 'map(. + {moved_from: .session_id, session_id: $n})' "$REG" > "$T/r.json" && mv "$T/r.json" "$REG"
 check "finished: an entry that already followed a move -> keep:moved" [ "$(ts finished | awk '{ print $4 }')" = keep:moved ]
+reset; new_tab --issue 12; OLD_Q="Red?" issue 12 final needs-test
+check "finished: an old one-line question -> keep:owner-question" untouched_by_finished keep:owner-question
 reset; new_tab --issue 12; issue 12 final needs-test
-check "finished: owner label -> keep:owner-question" untouched_by_finished keep:owner-question
+check "finished: the owner label alone (a question comment) -> closable" untouched_by_finished closable
 reset; new_tab --issue 12
 check "finished: issue unreadable -> unsure:issue-unreadable" untouched_by_finished unsure:issue-unreadable
 reset; new_tab
@@ -723,6 +729,10 @@ check "r9 home-log checkpoint called" grep -q "^checkpoint 21 --run-id $SID --pa
 check "r9 dialog cancelled, not answered" [ ! -f "$(tabdir "$TTY")/answered" ]
 check "r9 session exited" not alive "$PID"
 check "r9 registry closed and parked" [ "$(jq -r --arg s "$SID" '.[] | select(.session_id == $s) | (.closed != null and .parked)' "$REG")" = true ]
+reset; new_tab --issue 21; dialog 1 "Done, read it?"; sed -i.bak 's/1\. Yes/1. Read it/' "$(tabdir "$TTY")/dialog"; issue 21 final
+check "r9 a finished run at its read question is parked" ts park "$TTY"
+check "r9 and the read question is not stored" [ ! -f "$T/home-log.calls" ]
+check "r9 that session exited" not alive "$PID"
 reset; new_tab --issue 21; put box "my own unsent words"
 check "r9 real draft -> refused" [ "$(rc_of ts park "$TTY")" = 3 ]
 check "r9 home-log not called" [ ! -f "$T/home-log.calls" ]
@@ -797,6 +807,11 @@ parked() { # parked: a fresh session on issue 21, parked; sets SID
 parked; run_comment 21 "$SID" "- Open question for the owner: Which branch?"
 check "r10 open question -> resume works" ts resume "$SID"
 check "r10 open question -> re-ask prompt" grep -q -- "--resume $SID --name 'home #21' 'You were parked.*Re-ask your open question" "$TERM_FAKE_DIR/launches"
+parked; run_comment 21 "$SID" ""
+jq --arg q "$(printf '<!-- home-log question run=%s parked=yes -->\nQuestion: Which branch?' "$SID")" --arg a "$(printf '<!-- home-log answer=70 kind=answered said=2026-01-01T00:00:00Z source=ask-tool -->\nMain.')" \
+  '.comments += [{id: 70, body: $q, created_at: "2026-01-01T00:00:00Z"}, {id: 71, body: $a, created_at: "2026-01-02T00:00:00Z"}]' "$GH_STUB_DIR/test__home/issues/21.json" > "$T/i.json" && mv "$T/i.json" "$GH_STUB_DIR/test__home/issues/21.json"
+check "r10 an answered question -> resume works" ts resume "$SID"
+check "r10 an answered question -> it is told to read the answer" grep -q "Your question was answered on issue #21. Read it, then continue." "$TERM_FAKE_DIR/launches"
 parked; run_comment 21 "$SID" ""; run_comment 21 other-run "- Open question for the owner: Not this run's"
 jq --arg b "<!-- home-log run=$SID state=parked -->" '.comments += [{id: 4, body: $b}]' "$GH_STUB_DIR/test__home/issues/21.json" > "$T/i.json" && mv "$T/i.json" "$GH_STUB_DIR/test__home/issues/21.json"
 check "r10 another run's question -> resume works" ts resume "$SID"

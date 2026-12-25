@@ -117,18 +117,19 @@
 #    The check must prove the login, e.g. a CLI identity call: an empty check, true, :, exit 0,
 #    echo ... and test 1 are refused
 #  8 close only on a finished session: the issue has a final home-log comment of this session's own run
-#    (the id it started with; any run's for the owner's own tab and for an orchestrator tab) and no owner label
-#    (checked on GitHub), no dialog, no running turn, no background work, a box the probe proves empty;
+#    (the id it started with; any run's for the owner's own tab and for an orchestrator tab) and no old one-line
+#    question of the run that is still open (checked on GitHub; a question comment waits without the tab), no dialog, no running turn, no background work, a box the probe proves empty;
 #    it types /exit (and answers only the background-work dialog that /exit opens, by its labelled row: HOME-545),
 #    verifies the PID is gone, exits the shell, and prints "CLOSED <id> <tty> box=<what it held>". A PID that lingers is reported, never killed.
 #    "exit" is typed only into a lone shell (one zsh, bash, ksh or sh beside login on the tty); when the
 #    session was gone before close ran, also only at an empty prompt, else close refuses. A tab whose
 #    launch is not over (no process recorded) is refused
 #  9 park writes the open question and the resume command to the issue, then exits; it refuses
-#    when a real unsent draft exists or a turn is running (a running turn is never interrupted)
+#    when a real unsent draft exists or a turn is running (a running turn is never interrupted). A finished
+#    run that waits at its read question (term.read_word) is only exited: a result to read is no question
 # 10 resume reopens the recorded session id with one message: --message TEXT replaces the default,
 #    --silent sends none; the default asks it to re-ask its open question only when the run's
-#    home-log comment on the issue holds "Open question for the owner", else to continue
+#    question for the owner is still open, to read the answer when it was answered, else to continue
 # 11 open refuses under memory pressure, when memory cannot be read, or at the worker cap
 # 12 a PID is signalled only by exact number, after its command line was checked
 # 13 no function name starts with an underscore
@@ -1818,7 +1819,10 @@ issue_state() { # issue_state <repo> <n> [run id] -> final | no-final | other-fi
     echo no-final; return 0
   fi
   labels=$(gh api "repos/$1/issues/$2" --jq '.labels[].name' 2>/dev/null) || { echo unreadable-labels; return 0; }
-  printf '%s\n' "$labels" | grep -qxF -- "$(cfg labels.needs_owner needs-owner)" && { echo owner-label; return 0; }
+  # a question comment stays on the issue without this tab; only an old one-line question of the run keeps it
+  printf '%s\n' "$labels" | grep -qxF -- "$(cfg labels.needs_owner needs-owner)" &&
+    printf '%s' "$comments" | jq -e --arg r "${3:-}" -L "$TERM_SH_DIR/../lib" 'include "questions"; answers as $a | any(runs[]; ($r == "" or .run == $r)
+      and .old != null and (.id as $i | any($a[]; .q == $i and .kind != "later") | not))' >/dev/null && { echo owner-label; return 0; }
   echo final
 }
 
@@ -1908,14 +1912,14 @@ EOF
   return 0
 }
 
-issue_finished() { # issue_finished <repo> <n> [run id]: a final home-log comment (of that run) exists and no owner label (rule 8)
+issue_finished() { # issue_finished <repo> <n> [run id]: a final home-log comment (of that run) exists and no old one-line question (rule 8)
   local repo=$1 n=$2
   case "$(issue_state "$repo" "$n" "${3:-}")" in
     final) return 0 ;;
     unreadable-comments) die 3 "cannot read the comments of $repo#$n; not closing" ;;
     no-final) die 3 "issue $repo#$n has no final home-log comment; not closing" ;;
     other-final) die 3 "the final home-log comment on $repo#$n is of another run, not of this session ($3); not closing" ;;
-    owner-label) die 3 "issue $repo#$n carries '$(cfg labels.needs_owner needs-owner)' (a question waits on the owner); not closing" ;;
+    owner-label) die 3 "an old one-line question of this run on $repo#$n is still open (the issue carries '$(cfg labels.needs_owner needs-owner)'); not closing" ;;
     *) die 3 "cannot read the labels of $repo#$n; not closing" ;;
   esac
 }
@@ -2081,8 +2085,13 @@ cmd_park() {
   adopt_record
   text="Parked by term.sh. Input box: $box. Resume: $(reg_read -r --arg s "$T_SID" '.[] | select(.session_id == $s) | .resume')"
   qa=(); [ -n "$q" ] && qa=(--question "$q")
-  "$HOME_LOG" checkpoint "$issue" --run-id "$(run_id)" --park ${qa[@]+"${qa[@]}"} --text "$text" >/dev/null ||
-    die 3 "home-log failed; the session is left running"
+  # a finished run that waits at its read question has nothing to ask: its result is in the final record
+  if [ "$dialog" = 1 ] && printf '%s\n' "$scr" | grep -qF -- "1. $(read_word)" && [ "$(issue_state "$HOME_REPO" "$issue" "$(run_id)")" = final ]; then
+    note "issue #$issue is finished; its read question is not stored"
+  else
+    "$HOME_LOG" checkpoint "$issue" --run-id "$(run_id)" --park ${qa[@]+"${qa[@]}"} --text "$text" >/dev/null ||
+      die 3 "home-log failed; the session is left running"
+  fi
   bind_issue "$issue"
   if [ "$dialog" = 1 ]; then
     be_key "$T_TTY" "$T_TAB" esc; settle   # Esc cancels the dialog; it never answers it
@@ -2307,12 +2316,11 @@ $(reg_read -c '.[] | select(.closed == null and .tty != null)')
 EOF
 }
 
-run_has_question() { # run_has_question <repo> <n> <run id>: 0 when the run's last home-log comment holds an open owner question
+run_question() { # run_question <repo> <n> <run id>: open (the run stopped at an owner question) | answered (since the
+  # run last wrote) | none; rc 2 when the comments cannot be read
   local raw
   raw=$(gh api --paginate "repos/$1/issues/$2/comments?per_page=100" 2>/dev/null) || return 2
-  printf '%s' "$raw" | jq -s -e --arg r "$3" '
-    [(add // [])[] | .body | select(startswith("<!-- home-log run=" + $r + " "))] | last // "" |
-    test("(^|\n)- Open question for the owner: ")' >/dev/null
+  printf '%s' "$raw" | jq -s -r --arg r "$3" -L "$TERM_SH_DIR/../lib" 'include "questions"; (add // []) | run_question($r)' || return 2
 }
 
 cmd_resume() {
@@ -2341,10 +2349,10 @@ cmd_resume() {
   if [ "$silent" = 0 ] && [ -z "$msg" ]; then
     issue=$T_ISSUE; msg="You were resumed. Continue where you stopped."
     if [ -n "$issue" ] && [ -n "$HOME_REPO" ]; then
-      run_has_question "$HOME_REPO" "$issue" "$(run_id)"
-      case $? in
-        0) msg="You were parked and are resumed now. Re-ask your open question with the ask tool, then continue." ;;
-        2) note "cannot read issue #$issue; sending the continue message" ;;
+      case "$(run_question "$HOME_REPO" "$issue" "$(run_id)" || echo unread)" in
+        open) msg="You were parked and are resumed now. Re-ask your open question with the ask tool, then continue." ;;
+        answered) msg="Your question was answered on issue #$issue. Read it, then continue." ;;
+        *unread) note "cannot read issue #$issue; sending the continue message" ;;
       esac
     fi
   fi

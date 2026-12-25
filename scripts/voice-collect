@@ -3,6 +3,8 @@
 
   scripts/voice-collect <rollout.jsonl> [--since <ISO time>] [--out <file>]
   scripts/voice-collect --latest [--since <ISO time>] [--out <file>]
+  scripts/voice-collect --find <code prefix> [--days 14]
+  scripts/voice-collect --check <code or rollout> <a>[-<b>] --quote <words>
 
 A rollout may be plain JSONL or zstd-compressed ("rollout-*.jsonl.zst"); a compressed
 one is unpacked with Python's compression.zstd (3.14+) or the zstd command.
@@ -48,6 +50,16 @@ section 9).
 --since    keep only lines at or after this time (ISO 8601, e.g. 2026-01-31T09:00:00Z)
 --out      write the transcript to this file instead of standard output. A path inside
            a git work tree is refused unless git ignores it: transcripts stay out of git.
+--find     the interviews whose pasted text starts with an interview code (scripts/questions
+           prompt, "Q-<home>-<yymmdd>-<4 characters>") that starts with this prefix: typed by
+           the owner, or the title of a file Codex made of a long paste. One line each, tab
+           separated: code, rollout, first ordinal, last ordinal, ordinal of the owner's last
+           words after the paste (0: none), "live" or "done". A chat with two codes gives two
+           lines; each covers the turns up to the next code. Live: a voice session is still
+           open, or the record changed in the last 15 minutes; an open voice session with no
+           change for 2 hours counts as ended. Exit 5: some records could not be read.
+--check    the UTC time at which the owner said the words of --quote (compared as words) in
+           his own turns #a to #b; the pasted text does not count. Exit 6: not found.
 Times are shown in UTC. The header counts the owner's and the interviewer's lines per
 source; standard error repeats the counts.
 Exit: 0 ok, 2 usage or unreadable file (not UTF-8, or a .zst that cannot be unpacked), 3 --out refused, 4 no owner text and no voice
@@ -60,6 +72,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 
 DEFAULT_BACKCHANNELS = {
@@ -430,6 +443,134 @@ def latest(since):
     die(4, "no rollout with a voice line under %s" % base)
 
 
+CODE = r"Q-[A-Za-z0-9._-]+-[0-9]{6}-[a-z0-9]{4}(?![A-Za-z0-9])"
+# the code opens the typed text, or the title Codex gives a file it made of a long paste
+PASTED = re.compile(r"\A\s*(%s)|\A\s*# Files pasted by the user:\s+## \"(%s)" % (CODE, CODE))
+QUIET, ABANDONED = 15 * 60, 2 * 3600
+
+
+def pasted_code(text):
+    m = PASTED.match(text)
+    return (m.group(1) or m.group(2)) if m else None
+
+
+def rollouts(days):
+    base = os.path.join(os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"), "sessions")
+    files = [f for pat in ("rollout-*.jsonl", "rollout-*.jsonl.zst")
+             for f in glob.glob(os.path.join(base, "**", pat), recursive=True)]
+    oldest = time.time() - days * 86400
+    seen = []
+    for f in files:
+        try:
+            m = os.path.getmtime(f)
+        except OSError:  # compressed or moved meanwhile
+            continue
+        if m >= oldest:
+            seen.append((m, f))
+    return [f for _, f in sorted(seen, reverse=True)]
+
+
+def interviews(prefix, days):
+    """[(code, rollout, first, last, last owner ordinal, live)] and whether every record was read."""
+    found, complete = [], True
+    for f in rollouts(days):
+        try:
+            data = load_text(f)
+        except Unreadable as e:
+            sys.stderr.write("voice-collect: cannot read %s: %s\n" % (f, e))
+            complete = False
+            continue
+        if prefix not in data:
+            continue
+        spans, open_, last, newest = [], set(), 0, None
+        for line in data.split("\n"):
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(d, dict) or not isinstance(d.get("payload"), dict) or not isinstance(d.get("ordinal"), int):
+                continue
+            p, n = d["payload"], d["ordinal"]
+            last = max(last, n)
+            newest = parse_time(d.get("timestamp", "")) or newest
+            said = None
+            if d.get("type") == "realtime_item":
+                sid = p.get("realtime_session_id")
+                if p.get("type") == "realtime_session_started":
+                    open_.add(sid)
+                elif p.get("type") == "realtime_session_closed":
+                    open_.discard(sid)
+                elif p.get("type") == "transcript_segment" and p.get("role") == "user":
+                    said = p.get("text")
+                elif p.get("type") == "frame":
+                    v = (p.get("channels") or {}).get("voice_transcript")
+                    if isinstance(v, dict) and v.get("role") == "user":
+                        said = v.get("text")
+            elif d.get("type") == "event_msg" and p.get("type") == "item_completed" and (p.get("item") or {}).get("type") == "UserMessage":
+                text = "".join(c.get("text") or "" for c in p["item"].get("content") or [] if isinstance(c, dict))
+                if "<realtime_delegation>" not in text:
+                    code = pasted_code(text)
+                    if code:
+                        if spans:
+                            spans[-1][2] = n - 1
+                        spans.append([code, n, None, 0])
+                    else:
+                        said = text
+            if said and spans:
+                spans[-1][3] = n
+        age = time.time() - max(os.path.getmtime(f), newest.timestamp() if newest else 0)
+        live = age < QUIET or (bool(open_) and age < ABANDONED)
+        for i, (code, first, end, words_at) in enumerate(spans):
+            if code.startswith(prefix):
+                found.append((code, f, first, end if end is not None else last, words_at, live and i == len(spans) - 1))
+    return found, complete
+
+
+def find(prefix, days):
+    found, complete = interviews(prefix, days)
+    for code, f, first, last, words_at, live in found:
+        print("\t".join([code, f, str(first), str(last), str(words_at), "live" if live else "done"]))
+    return 0 if complete else 5
+
+
+def check(src, span, quote):
+    m = re.fullmatch(r"#?(\d+)(?:-#?(\d+))?", span)
+    want = words(quote)
+    if not m or not want:
+        die(2, "--check takes <code or rollout> <a>[-<b>] --quote <words>")
+    a, b = int(m.group(1)), int(m.group(2) or m.group(1))
+    if re.fullmatch(CODE, src):
+        places = [(f, max(a, first), min(b, last)) for code, f, first, last, _, _ in interviews(src, 60)[0] if code == src]
+        if not places:
+            die(6, "no record of %s on this computer" % src)
+    else:
+        places = [(src, a, b)]
+    for f, lo, hi in places:
+        r = read(f, None)
+        said = []  # (word, time) of the owner's turns in the range
+        for ln in sorted((x for x in r.lines if x["order"] is not None), key=lambda x: x["order"]):
+            if not lo <= ln["order"] <= hi:
+                continue
+            if ln["role"] == "user" and not (ln["src"] == "typed" and pasted_code(ln["text"])):
+                said.append((ln["text"] if ln["src"] != "typed" else " %s " % ln["text"], ln["time"]))
+            else:
+                said.append((" ", ln["time"]))  # two turns are never one word
+        text, ends = "", []
+        for t, at in said:
+            text += t
+            ends.append((len(text), at))
+        got = [(w.group(0).lower(), w.end()) for w in WORD.finditer(text)]
+        for i in range(len(got) - len(want) + 1):
+            if [w for w, _ in got[i:i + len(want)]] == want:
+                end = got[i + len(want) - 1][1]
+                at = next(t for stop, t in ends if stop >= end)
+                if at is None:
+                    die(6, "the turn that holds the quote has no time")
+                print(at.strftime("%Y-%m-%dT%H:%M:%SZ"))
+                return 0
+    die(6, "the owner did not say that in #%d-%d" % (a, b))
+
+
 def out_allowed(path):
     d = os.path.dirname(os.path.abspath(path))
     while not os.path.isdir(d):
@@ -495,6 +636,14 @@ def render(src, r, ts, dropped, missing):
 
 
 def main(argv):
+    if argv[:1] == ["--find"]:
+        if len(argv) not in (2, 4) or not argv[1].startswith("Q-") or (len(argv) == 4 and (argv[2] != "--days" or not argv[3].isdigit())):
+            die(2, "usage: voice-collect --find <code prefix, Q-...> [--days N]")
+        return find(argv[1], int(argv[3]) if len(argv) == 4 else 14)
+    if argv[:1] == ["--check"]:
+        if len(argv) != 5 or argv[3] != "--quote":
+            die(2, "usage: voice-collect --check <code or rollout> <a>[-<b>] --quote <words>")
+        return check(argv[1], argv[2], argv[4])
     src, since, out, use_latest = None, None, None, False
     i = 0
     while i < len(argv):

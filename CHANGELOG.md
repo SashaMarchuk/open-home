@@ -4,6 +4,28 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.22.0] - 2026-12-26
+
+### Added
+- `scripts/questions`: the home's open questions for the owner, read from GitHub each time (`list`), as one text for a voice interview (`prompt --copy`), and the interviews nobody collected yet (`pending`) (HOME-583, HOME-584, HOME-585).
+- The `questions` skill: when to ask and how, how to review the list, open it, collect an interview and move old questions over. Say "questions" to a session.
+- `home-log ask <n> --file <file>`: a question for the owner is a comment of its own, with context, the question and a recommendation; one file may hold many (HOME-576, HOME-577).
+- `home-log answer <id>`: records the owner's answer with its source, drops a question with a reason, or puts it off (HOME-578, HOME-579, HOME-580).
+- `voice-collect --find` lists the voice interviews that start with an interview code; `--check` proves that the owner said the quoted words (HOME-581).
+
+### Changed
+- Base only: `base-checks` runs each test file as its own parallel job.
+- Base only: `base-checks` skips the tests when it already passed on the same files (a merge without other changes, a release tag), and a newer push to a branch stops the older run.
+- `home-checks` no longer runs a second time for a pull request from the same repo: the push of its branch already checked the commit. Every push is still checked.
+- The session-start report prints counts of questions, of this home and its child homes, and uncollected interviews, in place of issue titles (HOME-019).
+- `CLAUDE.md` rules 3 and 5 and the skills store a question with `home-log ask`. Voice interviews use the open list; there is no separate package. An old one-line question still works; the skill's last section moves it over.
+- `checkpoint --question` and `finish --question` post a question comment, and refuse an issue of another home. A question stays open through `finish` and `--release`; old one-line questions stay listed and can be answered (HOME-017).
+- `term.sh finished` and `close`: a stored question no longer keeps a finished tab open. `park` does not store the read question of a finished run. A resumed run whose question was answered is told to read the answer (HOME-582).
+- `home-log` no longer reports success when GitHub refused to take a label off; it exits 6, and the same command again finishes the step.
+
+### Security
+- A pull request from a fork never runs on the runner named by `HOME_RUNNER`; it uses GitHub-hosted `ubuntu-latest`.
+
 ## [1.21.0] - 2026-12-24
 
 ### Added

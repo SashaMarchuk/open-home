@@ -49,6 +49,7 @@ flowchart LR
 ## What a home gives you
 
 - **One task, one issue**, in the home that owns the work. `scripts/home-log` writes the record: one comment per session run, claimed with a label, finished with one final comment. The GitHub app on a phone is enough to see what runs and to answer questions.
+- **One list of questions.** Whatever an agent needs from you is a comment on its task's issue, with its context and a recommendation. Say "questions" to a session when you have a minute: answer there, or paste the text of `scripts/questions prompt --copy` into a voice chat. Answer some, skip some, stop anywhere; the rest stays on the list.
 - **Git holds knowledge, not state:** rules (`CLAUDE.md`; `AGENTS.md` is a symlink to it for Codex), skills, small bash scripts, a markdown wiki and an append-only `DECISIONS.md`. No database, no daemon, no state file.
 - **Homes work together:** a request that belongs to another home gets its one issue there; a parent home shows its children's issues, questions and sessions in one status.
 - **Safe by default:** hooks block killing processes by pattern, force-pushing main, switching CLI accounts and writing personal values (cards, phone numbers, IBANs, document numbers, tokens) into tracked files. The same checks run as a git pre-commit hook and in CI.
@@ -244,8 +245,8 @@ Git holds links and knowledge only. Never commit secrets or tokens, personal val
 | Path | What |
 |---|---|
 | `CLAUDE.md` | base block (rules, where things live), a fixed four-line buffer, then your home section |
-| `.claude/skills/` | `orchestrate`, `task`, `status`, `wiki`, `decide`, `repo-hygiene`, `configure`, `dreams`, `base-update` (`.agents/skills` is the same folder, for Codex) |
-| `scripts/` | `home-log`, `home-sweep`, `home-due`, `home-status`, `labels`, `limits`, `configure`, `base-update`, `unit`, `service`, `voice-collect`, `checks/run`, `hooks/`, `term/term.sh`, `tests/` |
+| `.claude/skills/` | `orchestrate`, `task`, `status`, `wiki`, `decide`, `repo-hygiene`, `configure`, `dreams`, `questions`, `base-update` (`.agents/skills` is the same folder, for Codex) |
+| `scripts/` | `home-log`, `home-sweep`, `home-due`, `home-status`, `labels`, `limits`, `configure`, `base-update`, `unit`, `service`, `voice-collect`, `questions`, `checks/run`, `hooks/`, `term/term.sh`, `tests/` |
 | `.codex/` | `hooks.json`: the same hooks for Codex (the home's own `config.toml` sits beside it) |
 | `templates/` | the files `configure` writes into a home |
 | `base.manifest` | which paths the base owns and which stay in the base only |

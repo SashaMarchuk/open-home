@@ -4,7 +4,7 @@
 # Prints one line per finding:  SWEEP <kind> <repo>#<n> <detail>
 #   closed-no-final        closed issue whose comments hold no final home-log comment
 #   question-closed        closed issue (recent) that still carries the owner label: a question kept at finish
-#                          waits on the owner (home-log finish --clear-question, or the answer, removes it)
+#                          waits on the owner (home-log answer closes the question and takes the label off)
 #   stale-claim            status:claimed issue whose active comment is older than sweep.stale_hours
 #                          (default 24; also the age after which the orchestrator may take a dead claim over;
 #                          0 turns the check off)

@@ -38,28 +38,24 @@ codex_record() { # the thread id of the Codex session on this tty, with the code
 }
 [ "$SURFACE" = codex ] && codex_record   # before the slow parts below
 [ "$(git config --local core.hooksPath 2>/dev/null)" = .githooks ] || git config --local core.hooksPath .githooks 2>/dev/null
-NEEDS=$(cfg labels.needs_owner needs-owner)
 echo "== home: ${HOME_REPO:-?} =="
 echo "Every request gets an issue first: first call scripts/home-log new --title T --body B --start (opens and claims it); last scripts/home-log finish <n> --text ..., a question or an explanation included. Work another home owns: its one issue goes there (new --repo <its repo> --ready), none here."
 [ -z "$(cfg services.dir)" ] || printf '%s' "$IN" | "$HERE/service" hook   # who else works here, before the slow parts below
-# A question kept at finish waits on a closed issue: those follow the open ones, marked "(closed)".
-QLINE='.[] | "- \(.html_url | sub(".*/issues/"; "#")) \(.title)\(if .state == "closed" then " (closed)" else "" end)"'
-QLINE_KID='.[] | "- \(.html_url | sub("https://github.com/"; "") | sub("/issues/"; "#")) \(.title)\(if .state == "closed" then " (closed)" else "" end)"'
-owner_questions() { # owner_questions <repo> <label> <jq line>: open, then closed issues with the owner label
-  gh api "repos/$1/issues?state=open&labels=$2&per_page=20" --jq "$3" &&
-    gh api "repos/$1/issues?state=closed&labels=$2&per_page=20" --jq "$3"
-}
-q=$(owner_questions "$HOME_REPO" "$NEEDS" "$QLINE" 2>/dev/null) \
+# The owner's questions as counts (the texts: scripts/questions list), and interviews nobody collected. The parts
+# run at the same time, each with its own time limit and files of this start only; a part that did not finish is
+# named, never shown as zero.
+"$HERE/lib/limited" 10 gh api "repos/$HOME_REPO/issues?per_page=1" --jq length >/dev/null 2>&1 \
   || echo "gh: cannot read the issues of ${HOME_REPO:-?} (not logged in, no access or offline; run gh auth status): the questions and the sweep below are empty"
-[ -n "$q" ] && { echo "Open owner questions ($NEEDS):"; printf '%s\n' "$q"; }
-for name in $(grep -hoE '^homes\.[A-Za-z0-9_-]+\.repo' home.config .local/config 2>/dev/null | cut -d. -f2 | sort -u); do
-  role=$(cfg "homes.$name.role"); [ "$role" = child ] || continue
-  crepo=$(cfg "homes.$name.repo"); cpath=$(cfg "homes.$name.path")
-  clabel=needs-owner
-  [ -n "$cpath" ] && [ -f "$cpath/home.config" ] && clabel=$(HOME_ROOT=$cpath bash -c '. "$0"; cfg labels.needs_owner needs-owner' "$HERE/lib/config")
-  cq=$(owner_questions "$crepo" "$clabel" "$QLINE_KID" 2>/dev/null)
-  [ -n "$cq" ] && { echo "Open questions in $name ($clabel):"; printf '%s\n' "$cq"; }
-done
+if QD=$(mktemp -d "${TMPDIR:-/tmp}/home-questions.XXXXXX"); then
+  trap 'rm -rf "$QD"' EXIT
+  ( "$HERE/lib/limited" 25 "$HERE/questions" count > "$QD/1" 2>/dev/null || echo "question check not finished (scripts/questions list)" >> "$QD/1" ) &
+  ( "$HERE/lib/limited" 25 "$HERE/questions" children > "$QD/2" 2>/dev/null || echo "question check of the child homes not finished (scripts/questions children)" >> "$QD/2" ) &
+  ( "$HERE/lib/limited" 25 "$HERE/questions" pending --all > "$QD/3" 2>/dev/null || echo "interview check not finished (scripts/questions pending --all)" >> "$QD/3" ) &
+  wait
+  sed -e 's/^PENDING \([^ ]*\) \([^ ]*\) .*/Interview not collected in \1: \2 (questions skill)/' \
+    -e 's/^LIVE \([^ ]*\) \([^ ]*\) .*/Interview still going on in \1: \2/' "$QD/1" "$QD/2" "$QD/3" | sed -n '1,30p'
+fi
+for f in .local/unsent/*.retry; do [ ! -f "$f" ] || echo "Question not sent to GitHub: $(cat "$f")"; done
 # TODOs whose date has come: report only (the orchestrator's queue step and the daily workflow move them).
 ( "$HERE/home-due" > "$HOME_ROOT/.local/due.out" 2>/dev/null ) & dp=$!
 i=0; while kill -0 "$dp" 2>/dev/null && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
@@ -68,7 +64,7 @@ elif [ -s .local/due.out ]; then echo "Due (the orchestrator moves these with sc
 ( "$HERE/home-sweep" > "$HOME_ROOT/.local/sweep.out" 2>/dev/null ) & sp=$!
 i=0; while kill -0 "$sp" 2>/dev/null && [ $i -lt 40 ]; do sleep 1; i=$((i + 1)); done
 if kill -0 "$sp" 2>/dev/null; then kill "$sp" 2>/dev/null; echo "sweep: timed out (run scripts/home-sweep)"; fi
-# base-ahead and drift lines always show; up to 12 other findings follow (question-closed is listed above already).
+# base-ahead and drift lines always show; up to 12 other findings follow (question-closed is counted above already).
 [ -s .local/sweep.out ] && { echo "Sweep:"; grep -E '^SWEEP (base-ahead|drift) ' .local/sweep.out; grep -vE '^SWEEP (base-ahead|drift|question-closed) ' .local/sweep.out | sed -n '1,12p'; }
 off=""; for r in $(rec_ids); do rec_on "$r" || off="$off${off:+, }$r"; done
 [ -n "$off" ] && echo "recommendations off here (skip the rules and steps marked [rec: <id>] for them): $off"

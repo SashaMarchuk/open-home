@@ -1,0 +1,210 @@
+#!/usr/bin/env bash
+# questions: the open questions for the owner, read from GitHub each time. Reads only; home-log writes.
+#
+#   scripts/questions list [--for LOGIN] [--issue N] [--json]
+#       one line per open question: id, age, flags, question. Then the ones put off to a date or an event, and
+#       counts. Flags: "stops work" (a parked run waits for it), "no context", "newer comment", "issue closed
+#       after it", "label missing". A flag never hides a question.
+#   scripts/questions list --all       this home's list, then one count line per child home
+#   scripts/questions count | children    the count line alone; the count lines of the child homes (session start)
+#   scripts/questions prompt [--copy] [--reviewed] [--for LOGIN] [--issue N] [--home CHILD]
+#       the text of a voice interview over every open question. --copy puts it on the clipboard and prints one
+#       line instead. --reviewed: a session has just checked the list (questions skill); without it a note says
+#       that some questions may be settled already. No open question: one line, the clipboard stays as it is.
+#   scripts/questions pending [--all]
+#       interviews of the last 14 days with words of the owner that nobody collected:
+#         PENDING <home> <code> <record> #<from>-<to>    or    LIVE ... the same  (still going on)
+#   scripts/questions collected <code> <last ordinal> [<record>]    that part of the interview is recorded up to
+#       there; name the record when the same code was pasted into two chats
+#
+# Order: questions that stop work, then those never heard, one-line ones after them, then the skipped ones;
+# the oldest first, questions of one issue together.
+# questions.me=<login> in .local/config: whose list opens here, in a home with several owners. A question
+# without For belongs to all of them.
+# Exit: 0 ok, also with no question; 1 no clipboard command; 2 usage, or several owners and no person named;
+# 3 the child home cannot give a prompt; 5 some records or homes could not be read; 6 GitHub not readable.
+set -u
+set -o pipefail
+HERE=$(cd "$(dirname "$0")" && pwd -P)
+. "$HERE/lib/config"
+die() { local c=$1; shift; echo "questions: $*" >&2; exit "$c"; }
+VERB=${1:-list}; [ $# -eq 0 ] || shift
+FOR=""; ISSUE_N=""; JSON=0; ALL=0; COPY=0; REVIEWED=0; CHILD=""; ARGS=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --for|--issue|--home) [ $# -ge 2 ] || die 2 "$1 needs a value"
+      case "$1" in --for) FOR=$2 ;; --issue) ISSUE_N=$2 ;; *) CHILD=$2 ;; esac; shift 2 ;;
+    --json) JSON=1; shift ;; --all) ALL=1; shift ;; --copy) COPY=1; shift ;; --reviewed) REVIEWED=1; shift ;;
+    -*) die 2 "unknown option '$1' (see the header of this script)" ;;
+    *) ARGS+=("$1"); shift ;;
+  esac
+done
+used() { # used <verb> <options it takes>: another option is an error, never ignored
+  local v=$1 o; shift
+  [ "$VERB" = "$v" ] || return 0
+  for o in "for:$FOR" "issue:$ISSUE_N" "home:$CHILD" "json:${JSON#0}" "all:${ALL#0}" "copy:${COPY#0}" "reviewed:${REVIEWED#0}"; do
+    [ -z "${o#*:}" ] || case " $* " in *" ${o%%:*} "*) ;; *) die 2 "'$v' does not take --${o%%:*}" ;; esac
+  done
+  [ "$v" = collected ] || [ ${#ARGS[@]} -eq 0 ] || die 2 "'$v' takes no '${ARGS[0]}'"
+}
+used list for issue json all; used count for issue; used children; used prompt copy reviewed for issue home; used pending all; used collected
+[ "$JSON$ALL" != 11 ] || die 2 "--json shows this home only; leave out --all"
+case "$ISSUE_N" in *[!0-9]*) die 2 "--issue takes a number" ;; esac
+[ -n "$HOME_REPO" ] || die 2 "no repo: set repo=<owner>/<name> in home.config"
+NAME=$(printf '%s' "${HOME_REPO#*/}" | tr 'A-Z' 'a-z')
+TODAY=${HOME_LOG_TODAY:-$(date +%Y-%m-%d)}
+PERSON=${FOR:-$(cfg questions.me)}
+children() { grep -hoE '^homes\.[A-Za-z0-9_-]+\.repo' "$HOME_ROOT/home.config" "$HOME_ROOT/.local/config" 2>/dev/null | cut -d. -f2 | sort -u |
+  while read -r c; do [ "$(cfg "homes.$c.role")" != child ] || echo "$c"; done; }
+
+QUERY='query($owner: String!, $name: String!, $label: String!, $after: String) { repository(owner: $owner, name: $name) {
+  labelled: issues(first: 50, after: $after, labels: [$label], orderBy: {field: CREATED_AT, direction: ASC}) { pageInfo { hasNextPage endCursor } nodes { ...i } }
+  recent: issues(first: 50, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { ...i } } } }
+fragment i on Issue { number title state body closedAt labels(first: 30) { nodes { name } }
+  comments(last: 50) { totalCount nodes { databaseId body createdAt updatedAt authorAssociation author { login } } } }'
+
+read_questions() { # -> a JSON array of every question on the labelled and the recently updated issues, plus {empty: N} for labelled issues without one
+  local needs after="" page all="[]" n long i c
+  needs=$(cfg labels.needs_owner needs-owner)
+  while :; do   # the same query for each page of labelled issues
+    page=$(gh api graphql -f "query=$QUERY" -f "owner=${HOME_REPO%%/*}" -f "name=${HOME_REPO#*/}" -f "label=$needs" ${after:+-f "after=$after"}) || return 6
+    all=$(printf '%s\n%s' "$all" "$page" | jq -sc '.[0] + ((.[1].data.repository | (.labelled.nodes + .recent.nodes)) // error("no data"))') || return 6
+    after=$(printf '%s' "$page" | jq -r '.data.repository.labelled.pageInfo | if .hasNextPage then .endCursor else empty end')
+    [ -n "$after" ] || break
+  done
+  all=$(printf '%s' "$all" | jq -c 'unique_by(.number) | map({number, title, state: (.state | ascii_downcase), body, closed_at: .closedAt, labels: [.labels.nodes[].name],
+    total: .comments.totalCount, comments: [.comments.nodes[] | {id: .databaseId, body, created_at: .createdAt, updated_at: .updatedAt, author_association: .authorAssociation, user: {login: (.author.login // "ghost")}}]})') || return 6
+  long=$(printf '%s' "$all" | jq -r '.[] | select(.total > (.comments | length)) | .number')
+  for i in $long; do   # more comments than one page: read them all
+    c=$(gh api --paginate "repos/$HOME_REPO/issues/$i/comments?per_page=100" | jq -sc 'add // []') || return 6
+    all=$(printf '%s\n%s' "$all" "$c" | jq -sc --argjson n "$i" '.[1] as $c | .[0] | map(if .number == $n then .comments = $c else . end)') || return 6
+  done
+  printf '%s' "$all" | jq -c -L "$HERE/lib" --arg needs "$needs" --arg today "$TODAY" --arg me "$PERSON" --arg n "$ISSUE_N" 'include "questions";
+    [.[] | select($n == "" or (.number | tostring) == $n) | . as $i | (.comments | questions($i; $i.labels; $needs; $today)) as $q |
+      ($q[] | . + {missing_label: ($i.labels | index([$needs]) == null), issue_body: $i.body}),
+      (if ($q | length) == 0 and ($i.labels | index([$needs])) != null then {empty: $i.number} else empty end)]
+    | . as $all | {empty: [$all[].empty // empty], people: ([$all[] | select(.empty == null and .open) | .f.for // empty | ascii_downcase] | unique),
+       questions: [$all[] | select(.empty == null) | select($me == "" or .f.for == null or (.f.for | ascii_downcase) == ($me | ascii_downcase))]}
+    | .questions |= (map(.class = (if .heard then 3 elif .stops then 0 elif .no_context then 2 else 1 end)) as $q
+        | $q | map(. as $x | .first = ([$q[] | select(.open and .class == $x.class and .issue == $x.issue) | .asked] | min)) | sort_by([.class, .first, .issue, .id]))'
+}
+load() { DATA=$(read_questions) || die 6 "cannot read the questions of $HOME_REPO on GitHub; this is not an empty list"; }
+unsent() { ls "$HOME_ROOT/.local/unsent/"*.retry 2>/dev/null | grep -c .; }
+get() { printf '%s' "$DATA" | jq -r "$@"; }
+
+count_line() {
+  get --arg u "$(unsent)" '.empty as $e | .questions as $q | ([$q[] | select(.open and (.held | not))]) as $o |
+    ["Questions: \($o | length) open" + (([$o[] | select(.stops)] | length) as $s | if $s > 0 then " (\($s) stop work)" else "" end),
+     (([$q[] | select(.held)] | length) | if . > 0 then "\(.) put off" else empty end),
+     (([$q[] | select(.waiting)] | length) | if . > 0 then "\(.) answered and not picked up" else empty end),
+     (if $u != "0" then "\($u) not sent to GitHub" else empty end),
+     (if ($e | length) > 0 then "\($e | length) labelled without a question (\($e | map("#\(.)") | join(", ")))" else empty end)] | join(", ")'
+}
+
+list() {
+  load
+  if [ "$JSON" = 1 ]; then get '.questions | map(select(.open) | {id: .short, issue, title, asked, stops, held, flags: {no_context, newer: (.newer.login // false), closed_after, missing_label}, fields: .f, last: .last.text})'; return 0; fi
+  get --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" 'def age: ((($now | fromdateiso8601) - (.asked | fromdateiso8601)) / 86400 | floor) as $d | "\($d)d";
+    def one: gsub("\\s+"; " ") | if length > 200 then .[:199] + "…" else . end;
+    def flags: [(if .stops then "stops work" else empty end), (if .no_context then "no context" else empty end),
+      (if .newer then "newer comment by \(.newer.login)" else empty end),
+      (if .closed_after then "issue closed after it" else empty end), (if .missing_label then "label missing" else empty end),
+      (if .heard then "skipped before" else empty end)] | if length > 0 then "  [" + join("; ") + "]" else "" end;
+    (.questions[] | select(.open and (.held | not)) | "\(.short)  \(age)  \(.f.question // .text | one)\(flags)"),
+    ([.questions[] | select(.held)] | if length > 0 then "Put off:", (.[] | "\(.short)  \(if .last.until then "until \(.last.until)" else "waits: \(.last.text | one)" end)  \(.f.question // .text | one)") else empty end),
+    ([.questions[] | select(.waiting)] | if length > 0 then "Answered, not picked up:", (.[] | "\(.short)  \(.last.text | one)") else empty end)'
+  local f
+  for f in "$HOME_ROOT/.local/unsent/"*.retry; do [ ! -f "$f" ] || echo "Not sent to GitHub: $(cat "$f")"; done
+  count_line
+}
+
+child_root() { local p; p=$(cfg "homes.$1.path"); [ -n "$p" ] && [ -f "$p/home.config" ] && printf '%s' "$p"; }
+child_run() { # child_run <child> <args>: this script over the child's own settings
+  local root; root=$(child_root "$1") || return 3; shift
+  env -u GH_CONFIG_DIR HOME_ROOT="$root" "$HERE/questions" "$@"
+}
+child_quick() { # child_run for the start report: one child that hangs does not hide the others
+  local root; root=$(child_root "$1") || return 3; shift
+  env -u GH_CONFIG_DIR HOME_ROOT="$root" "$HERE/lib/limited" 20 "$HERE/questions" "$@"
+}
+children_counts() { # one count line per child, read at the same time; no text of their questions
+  local d c rc=0; d=$(mktemp -d "${TMPDIR:-/tmp}/questions.XXXXXX") || return 5
+  for c in $(children); do ( if ! child_root "$c" >/dev/null; then echo "no local folder here, not read" > "$d/$c"
+      elif ! child_quick "$c" count > "$d/$c" 2>/dev/null; then echo "questions could not be read" > "$d/$c"; : > "$d/$c.failed"; fi ) & done
+  wait
+  for c in $(children); do echo "$c: $(cat "$d/$c")"; [ ! -e "$d/$c.failed" ] || rc=5; done
+  rm -rf "$d"; return $rc
+}
+
+clip() { local c
+  for c in pbcopy wl-copy "xclip -selection clipboard" clip.exe; do command -v "${c%% *}" >/dev/null 2>&1 && { $c >/dev/null 2>&1; return; }; done; return 1; }
+
+prompt() {
+  if [ -n "$CHILD" ]; then
+    root=$(child_root "$CHILD") || die 3 "no local folder of the home '$CHILD' (homes.$CHILD.path)"
+    [ -x "$root/scripts/questions" ] || die 3 "$CHILD is on an older release: update that home first (its base-update skill)"
+    set -- prompt; [ "$COPY" = 0 ] || set -- "$@" --copy; [ "$REVIEWED" = 0 ] || set -- "$@" --reviewed
+    [ -z "$FOR" ] || set -- "$@" --for "$FOR"; [ -z "$ISSUE_N" ] || set -- "$@" --issue "$ISSUE_N"
+    child_run "$CHILD" "$@"; exit $?
+  fi
+  local text n code note rules=$HERE/../templates/interview-prompt.md
+  [ -r "$rules" ] || die 2 "templates/interview-prompt.md is missing; take the base release again"
+  load
+  [ -n "$PERSON" ] || [ "$(get '.people | length')" = 0 ] || die 2 "some questions name a person ($(get '.people | join(", ")')): add --for <login>, or set questions.me in .local/config"
+  n=$(get '[.questions[] | select(.open and (.held | not))] | length')
+  if [ "$n" = 0 ]; then echo "No open question in $NAME."; return 0; fi
+  code="Q-$NAME-$(date +%y%m%d)-$(LC_ALL=C tr -dc 'a-z0-9' < /dev/urandom 2>/dev/null | head -c 4)"
+  text=$(printf '%s · interview, %s question(s)\n\n' "$code" "$n"; cat "$rules"; printf '\n# Questions\n'
+    get 'def quoted: split("\n") | map("> " + .) | join("\n");
+      [.questions[] | select(.open and (.held | not))] | to_entries[] | .key as $k | .value |
+      "\n## Question \($k + 1) of '"$n"' [\(.short)]\n" + ((.text
+        + (if .no_context then "\n\nNo context was stored. The task: \(.title)\n\((.issue_body // "") | split("\n") | map(select(test("\\S"))) | .[:6] | join("\n") | .[:600])" else "" end)
+        + (if .note then "\n\nNewer note by \(.note.login): \(.note.body | gsub("\\s+"; " ") | .[:300])" else "" end)) | gsub("\r"; "") | quoted)')
+  note="not reviewed by a session: some of them may be settled already"
+  if [ "$COPY" = 1 ]; then
+    printf '%s\n' "$text" | clip || die 1 "nothing copied: no working clipboard command (pbcopy, wl-copy, xclip); run it without --copy"
+    echo "Copied: $n question(s) of $NAME, code $code$([ "$REVIEWED" = 1 ] || echo "; $note"). Paste it into a new voice chat."
+  else
+    [ "$REVIEWED" = 1 ] || echo "questions: $note" >&2
+    printf '%s\n' "$text"
+  fi
+}
+
+DONE_FILE="$HOME_ROOT/.local/interviews/collected"
+collected_to() { # collected_to <code> <record name> <first ordinal of that paste>
+  [ ! -f "$DONE_FILE" ] && echo 0 || awk -v c="$1" -v r="$2" -v a="$3" '$1 == c && $2 == r && $3 == a && $4 > m { m = $4 } END { print m + 0 }' "$DONE_FILE"; }
+record_name() { local b; b=${1##*/}; b=${b%.zst}; echo "${b%.jsonl}"; }   # the same record before and after Codex compresses it
+pending() {
+  local out rc=0 code f from to words live done_to c
+  out=$("$HERE/voice-collect" --find "Q-$NAME-") || { rc=$?; echo "questions: interview check not finished: some records could not be read" >&2; rc=5; }
+  while IFS=$'\t' read -r code f from to words live; do
+    [ -n "$code" ] && printf '%s' "$code" | grep -Eq "^Q-$NAME-[0-9]{6}-[a-z0-9]{4}\$" || continue
+    done_to=$(collected_to "$code" "$(record_name "$f")" "$from"); [ "$done_to" -ge "$from" ] && from=$((done_to + 1))
+    [ "$words" -lt "$from" ] || echo "$([ "$live" = live ] && echo LIVE || echo PENDING) $NAME $code $f #$from-$to"
+  done <<< "$out"
+  if [ "$ALL" = 1 ]; then for c in $(children); do child_root "$c" >/dev/null || continue; child_run "$c" pending || rc=5; done; fi
+  return $rc
+}
+collected() {
+  local code=${ARGS[0]:-} n=${ARGS[1]:-} f rows
+  printf '%s' "$code" | grep -Eq "^Q-$NAME-[0-9]{6}-[a-z0-9]{4}\$" || die 2 "collected takes a code of this home: Q-$NAME-<yymmdd>-<4 characters>"
+  case "$n" in ''|*[!0-9]*) die 2 "collected takes the last ordinal that was read" ;; esac
+  rows=$("$HERE/voice-collect" --find "$code" | awk -F'\t' -v n="$n" '$3 <= n && $4 >= n { print $2 "\t" $3 }')
+  [ -z "${ARGS[2]:-}" ] || rows=$(printf '%s\n' "$rows" | while IFS=$'\t' read -r f from; do
+    [ "$(record_name "$f")" != "$(record_name "${ARGS[2]}")" ] || printf '%s\t%s\n' "$f" "$from"; done)
+  [ -n "$rows" ] || die 2 "no record of $code holds #$n${ARGS[2]:+ in ${ARGS[2]}}"
+  [ "$(printf '%s\n' "$rows" | grep -c .)" = 1 ] || die 2 "several records of $code hold #$n; name one: $(printf '%s\n' "$rows" | cut -f1 | tr '\n' ' ')"
+  mkdir -p "${DONE_FILE%/*}"; f=$(record_name "${rows%%$'\t'*}")
+  printf '%s %s %s %s\n' "$code" "$f" "${rows##*$'\t'}" "$n" >> "$DONE_FILE" || die 5 "cannot write $DONE_FILE"
+  echo "collected $code up to #$n"
+}
+
+case "$VERB" in
+  list) list; [ "$ALL" = 0 ] || children_counts ;;
+  count) load; count_line ;;
+  children) children_counts ;;
+  prompt) prompt ;;
+  pending) pending ;;
+  collected) collected ;;
+  *) die 2 "usage: questions list|count|children|prompt|pending|collected (see the header of this script)" ;;
+esac

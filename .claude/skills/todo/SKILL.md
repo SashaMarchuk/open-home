@@ -29,5 +29,6 @@ An open issue in the home's repo with:
 6. When step 2 saved it here although a home below might own it, ask after the save: "move it to <home>?" (recommended option first). On yes: `gh issue transfer <n> <repo>` (it keeps the number history and the link), then read it back there and check the `todo` and `status:` labels (add them with `gh issue edit` when the target lacks them).
 
 ## Not this skill
+- A thing to answer, not to do: a question (the `questions` skill).
 - A task to grill and start now: the `task` skill. A request to work on it now: rule 1 of `CLAUDE.md`.
 - A capture of a link's content into the wiki: the `wiki` skill.

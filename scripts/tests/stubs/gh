@@ -7,7 +7,8 @@ so the stub supports the issue verbs `gh issue create|list|view|comment|close|
 reopen|edit` too (repo from -R/--repo or $GH_REPO), all over the same issue files. State lives in $GH_STUB_DIR (required):
   <dir>/<owner>__<repo>/issues/<n>.json   one issue with its comments
   <dir>/calls.log                          one JSON line per call
-Login: "owner". Errors exit 1 with a message on stderr, like the real CLI. A call matching the regex $GH_STUB_FAIL_MATCH fails with
+Login: "owner". A comment is by "owner" (association OWNER) unless its file entry names another "author" (NONE)
+or an "association". Errors exit 1 with a message on stderr, like the real CLI. A call matching the regex $GH_STUB_FAIL_MATCH fails with
 $GH_STUB_FAIL_MESSAGE (default an HTTP 502).
 """
 import fcntl, json, os, re, subprocess, sys, time
@@ -99,6 +100,7 @@ def public_issue(owner, repo, i):
 def public_comment(owner, repo, i, c):
     o = dict(c)
     o["user"] = {"login": c.get("author", LOGIN)}
+    o["author_association"] = c.get("association", "OWNER" if o["user"]["login"] == LOGIN else "NONE")
     o["html_url"] = f"{issue_url(owner, repo, i['number'])}#issuecomment-{c['id']}"
     o["issue_url"] = f"https://api.github.com/repos/{owner}/{repo}/issues/{i['number']}"
     return o
@@ -178,6 +180,8 @@ def run_jq(text, jq):
 
 
 def route(st, method, path, q, body):
+    if path == "graphql":
+        return graphql(st, body)
     if path == "user":
         return {"login": LOGIN}
     m = re.fullmatch(r"search/issues", path)
@@ -268,6 +272,26 @@ def route(st, method, path, q, body):
         p = os.path.join(D, f"{owner}__{repo}", "pulls.json")
         return json.load(open(p)) if os.path.exists(p) else []
     die(f"gh stub: unsupported route {method} {path}")
+
+
+def graphql(st, body):
+    """The one query scripts/questions sends: variables owner, name, label; labelled issues (all pages in one)
+    and the 50 most recently updated ones, each with its newest 50 comments."""
+    query, owner, repo = body.get("query", ""), body.get("owner"), body.get("name")
+    if "labelled:" not in query or "recent:" not in query:
+        die("gh stub: unknown GraphQL query")
+
+    def node(i):
+        cs = [public_comment(owner, repo, i, c) for c in i["comments"]]
+        return {"number": i["number"], "title": i["title"], "state": i["state"].upper(), "body": i["body"], "closedAt": i["closed_at"],
+                "labels": {"nodes": [{"name": n} for n in i["labels"]]},
+                "comments": {"totalCount": len(cs), "nodes": [
+                    {"databaseId": c["id"], "body": c["body"], "createdAt": c["created_at"], "updatedAt": c["updated_at"],
+                     "authorAssociation": c["author_association"], "author": c["user"]} for c in cs[-50:]]}}
+    allof = sorted(st.issues(owner, repo), key=lambda x: x["updated_at"], reverse=True)
+    lab = [node(i) for i in allof if body.get("label") in i["labels"]]
+    return {"data": {"repository": {"labelled": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": lab},
+                                    "recent": {"nodes": [node(i) for i in allof[:50]]}}}}
 
 
 def ensure_label(st, owner, repo, name, color="ededed", desc=""):

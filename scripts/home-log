@@ -520,7 +520,7 @@ ask)
         elif .f.recommend == null then "Recommend is missing (one option with its reason, or: your choice)"
         elif (.f.question | test("\n")) then "Question must be one line" elif (.f.question | length) > 200 then "Question is longer than 200 characters"
         elif (.f.for != null and (.f.for | test("^[A-Za-z0-9-]+$") | not)) then "For takes one GitHub login" else null end)
-     | .text = (. as $i | [["Context","Question","Recommend","Options","Meanwhile","Links","For"][] | . as $k | $i.f[$k | ascii_downcase] // empty | "\($k): \(.)"] | join("\n\n"))]') || die 2 "cannot read the fields of $QFILE"
+     | .text = (. as $i | [["Context","Question","Recommend","Options","Meanwhile","Links","For"][] | . as $k | $i.f[$k | ascii_downcase] // empty | if startswith("- ") then "\($k):\n\(.)" else "\($k): \(.)" end] | join("\n\n"))]') || die 2 "cannot read the fields of $QFILE"
   COUNT=$(printf '%s' "$ITEMS" | jq length)
   [ "$COUNT" != 0 ] || die 2 "$QFILE holds no question"
   BAD=$(printf '%s' "$ITEMS" | jq -r 'to_entries[] | select(.value.bad) | "question \(.key + 1): \(.value.bad)"')

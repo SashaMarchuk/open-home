@@ -11,7 +11,7 @@ Every open question is a comment on the issue of its task. The list is read from
 1. First look for the answer: `DECISIONS.md`, the issue, `scripts/questions list`. Take a free, reversible option yourself and say so.
 2. The owner is here and the work needs it now: the ask tool. The owner is away, says "later", or nothing waits for it: write a file in `scratch/` and run `scripts/home-log ask <n> --file <file>`; add `--park` only when the work cannot go on without the answer. No task yet: `scripts/home-log new --title T --body B --status parked`, then `ask`.
 3. A long subject with many questions is the same call: one file, a line `---` between two questions. There is no separate interview package.
-4. The text is in the owner's language and must be answerable by ear by someone who forgot everything: no bare ids, no internal names, no paths outside `Links`.
+4. The text is in the owner's language and must be answerable by ear by someone who forgot everything: no bare ids, no internal names, no paths outside `Links`. One decision per question. It says: an example of anything abstract, who does the work after a yes and what is left for the owner, what stays when the answer is no, and what was not checked. `Meanwhile` never sounds decided when it is not.
    ```
    Context: The club site shows last year's prices. The new list has two versions of the family price: 40 and 45.
    Question: Which family price goes on the site?
@@ -27,13 +27,14 @@ Every open question is a comment on the issue of its task. The list is read from
 
 ## Answer
 Record it in the same turn, wherever it was given: `scripts/home-log answer <id> --text "<the decision, one or two neutral sentences>" --source <ask-tool | comment:<id> | voice:<code>#<a>-<b> | page:<link> | pasted>`. Then do what the `NEXT` line says.
-- `--drop "<reason>"` closes a question that is settled elsewhere (give the link), no longer real, or the same as another.
+- `--drop "<reason>"` closes a question that is settled elsewhere (give the link), no longer real, or the same as another. When the whole task is no longer real, close its issue too: a drop makes a parked task ready.
+- Nobody works on the issue: add `--work` (it becomes ready to start) or `--no-work "<why nothing is left to do>"`.
 - `--later end` after a skip or a "later". `--later <date>` or `--later "<what it waits for>"` keeps it out of the interview until then; when that has happened, `--later end` brings it back. When a question that stops work is put off, ask whether the work can go on with the default: a yes is the answer.
 - A private value is never written: "answered, value kept outside git" and where.
 
 ## Open the list
 "Questions" said to you: review, then ask which way: here, one at a time with the ask tool (record each at once), or by voice.
-1. **Review** (one subagent on a small model reads `scripts/questions list --json`, `DECISIONS.md` and the issues; you check what it returns). For each question: is it settled already (link)? may an agent decide it? the same as another? could someone who knows nothing else answer it? Read the saved answers of every page in `Links`. Look first where the list says `issue closed after it` or `newer comment`. Then drop, answer or `ask --replaces <id>`. Unsure: leave it.
+1. **Review** (one subagent on a small model reads `scripts/questions list --json`, `DECISIONS.md` and the issues; you check what it returns). For each question: is it settled already (link)? may an agent decide it? the same as another? could someone who knows nothing else answer it? has a date or event it was put off to come? Read the saved answers of every page in `Links`. Look first where the list says `issue closed after it` or `newer comment`. Then drop, answer or `ask --replaces <id>`. Unsure: leave it.
 2. `scripts/questions pending`: an interview not collected yet is collected first.
 3. `scripts/questions prompt --copy --reviewed` (`--issue <n>` for one subject, `--home <child>` for a child home). The owner pastes it into a new voice chat, best in an empty folder outside every home and read-only, so no home rules load there; say this the first time. Never into a chat that does other work.
 
@@ -52,7 +53,7 @@ Review also at the orchestrator's first look and at the end of an unattended run
    - "already answered": find that answer and record it with its source; not found: leave it open
    - against `DECISIONS.md`: the `decide` skill when the owner clearly spoke about that rule, else one new question that shows both
 4. Then the rest, "do it now" first: tasks through `route`, new questions through `ask`, lasting rules through `decide`. Put `Source: <code>#<ordinal>` in each new issue and search for that text before you create it, so a second pass adds nothing.
-5. Follow each `NEXT` line. Read the answers back, run `scripts/questions collected <code> <to> <record path>`, and finish the collect issue with its counts. Later turns of the same chat show up as pending again.
+5. Follow each `NEXT` line (a task that became ready is started from the queue, not by the collector). Read the answers back, run `scripts/questions collected <code> <to> <record path>`, and finish the collect issue with its counts. Later turns of the same chat show up as pending again.
 
 A chat without a record on this computer: the owner says "print the answers" there and pastes the block here (`--source pasted`). A block with another home's code goes to that home.
 

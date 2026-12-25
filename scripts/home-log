@@ -256,6 +256,7 @@ build_body() { # build_body <state> <old-body-or-empty>
     "$RUN" "$HOSTN" "$SURFACE" "$CWD_SHOWN" "$RESUME" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   [ -n "$d" ] && printf -- '- delegated: %s\n' "$d"
   [ -n "$h" ] && printf -- '- handed: %s\n' "$h"
+  [ -n "$WAITS" ] || WAITS=$(old_field "$old" "waits for")   # parked already: it still waits for those too
   [ "$st" = parked ] && [ -n "$WAITS" ] && printf -- '- waits for: %s\n' "$WAITS"
   [ -n "$q" ] && printf -- '- Open question for the owner: %s\n' "$q"
   printf '\n%s\n' "$t"

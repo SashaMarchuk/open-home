@@ -4,6 +4,11 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.22.2] - 2026-12-26
+
+### Fixed
+- The text of a voice interview reads a newer comment out once, not under every question of the task, and not at all after a session reviewed the list (`scripts/questions prompt --reviewed`).
+
 ## [1.22.1] - 2026-12-26
 
 ### Changed

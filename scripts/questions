@@ -9,8 +9,9 @@
 #   scripts/questions count | children    the count line alone; the count lines of the child homes (session start)
 #   scripts/questions prompt [--copy] [--reviewed] [--for LOGIN] [--issue N] [--home CHILD]
 #       the text of a voice interview over every open question. --copy puts it on the clipboard and prints one
-#       line instead. --reviewed: a session has just checked the list (questions skill); without it a note says
-#       that some questions may be settled already. No open question: one line, the clipboard stays as it is.
+#       line instead. --reviewed: a session has just checked the list (questions skill), newer comments too;
+#       without it a note says that some questions may be settled already, and the newest comment of the owner
+#       is read out once, under the first question it came after. No open question: one line, the clipboard stays as it is.
 #   scripts/questions pending [--all]
 #       interviews of the last 14 days with words of the owner that nobody collected:
 #         PENDING <home> <code> <record> #<from>-<to>    or    LIVE ... the same  (still going on)
@@ -155,11 +156,11 @@ prompt() {
   if [ "$n" = 0 ]; then echo "No open question in $NAME."; return 0; fi
   code="Q-$NAME-$(date +%y%m%d)-$(LC_ALL=C tr -dc 'a-z0-9' < /dev/urandom 2>/dev/null | head -c 4)"
   text=$(printf '%s · interview, %s question(s)\n\n' "$code" "$n"; cat "$rules"; printf '\n# Questions\n'
-    get 'def quoted: split("\n") | map("> " + .) | join("\n");
-      [.questions[] | select(.open and (.held | not))] | to_entries[] | .key as $k | .value |
+    get --arg rev "$REVIEWED" 'def quoted: split("\n") | map("> " + .) | join("\n");
+      [.questions[] | select(.open and (.held | not))] | . as $r | to_entries[] | .key as $k | .value | . as $x |
       "\n## Question \($k + 1) of '"$n"' [\(.short)]\n" + ((.text
         + (if .no_context then "\n\nNo context was stored. The task: \(.title)\n\((.issue_body // "") | split("\n") | map(select(test("\\S"))) | .[:6] | join("\n") | .[:600])" else "" end)
-        + (if .note then "\n\nNewer note by \(.note.login): \(.note.body | gsub("\\s+"; " ") | .[:300])" else "" end)) | gsub("\r"; "") | quoted)')
+        + (if .note and $rev == "0" and ([$r[:$k][] | select(.issue == $x.issue and .note == $x.note)] | length) == 0 then "\n\nNewer note by \(.note.login): \(.note.body | gsub("\\s+"; " ") | .[:300])" else "" end)) | gsub("\r"; "") | quoted)')
   note="not reviewed by a session: some of them may be settled already"
   if [ "$COPY" = 1 ]; then
     printf '%s\n' "$text" | clip || die 1 "nothing copied: no working clipboard command (pbcopy, wl-copy, xclip); run it without --copy"

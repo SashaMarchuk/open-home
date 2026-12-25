@@ -48,9 +48,9 @@ echo "Every request gets an issue first: first call scripts/home-log new --title
   || echo "gh: cannot read the issues of ${HOME_REPO:-?} (not logged in, no access or offline; run gh auth status): the questions and the sweep below are empty"
 if QD=$(mktemp -d "${TMPDIR:-/tmp}/home-questions.XXXXXX"); then
   trap 'rm -rf "$QD"' EXIT
-  ( "$HERE/lib/limited" 20 "$HERE/questions" count > "$QD/1" 2>/dev/null || echo "question check not finished (scripts/questions list)" >> "$QD/1" ) &
-  ( "$HERE/lib/limited" 20 "$HERE/questions" children > "$QD/2" 2>/dev/null || echo "question check of the child homes not finished (scripts/questions children)" >> "$QD/2" ) &
-  ( "$HERE/lib/limited" 20 "$HERE/questions" pending --all > "$QD/3" 2>/dev/null || echo "interview check not finished (scripts/questions pending --all)" >> "$QD/3" ) &
+  ( "$HERE/lib/limited" 25 "$HERE/questions" count > "$QD/1" 2>/dev/null || echo "question check not finished (scripts/questions list)" >> "$QD/1" ) &
+  ( "$HERE/lib/limited" 25 "$HERE/questions" children > "$QD/2" 2>/dev/null || echo "question check of the child homes not finished (scripts/questions children)" >> "$QD/2" ) &
+  ( "$HERE/lib/limited" 25 "$HERE/questions" pending --all > "$QD/3" 2>/dev/null || echo "interview check not finished (scripts/questions pending --all)" >> "$QD/3" ) &
   wait
   sed -e 's/^PENDING \([^ ]*\) \([^ ]*\) .*/Interview not collected in \1: \2 (questions skill)/' \
     -e 's/^LIVE \([^ ]*\) \([^ ]*\) .*/Interview still going on in \1: \2/' "$QD/1" "$QD/2" "$QD/3" | sed -n '1,30p'

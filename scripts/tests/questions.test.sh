@@ -353,6 +353,8 @@ check "the task stands in for missing context" grep -q '^> No context was stored
 check "put off questions are left out" sh -c '! grep -q "Held?\|Waits?" "$1"' _ "$T/prompt"; check "no local paths" sh -c '! grep -qF "$2" "$1"' _ "$T/prompt" "$T"
 check "not reviewed is said" grep -q "not reviewed" "$T/err"; eq "nothing is written to GitHub" "$(tail -n +"$(($(wc -l < "$T/calls") + 1))" "$GH_STUB_DIR/calls.log" | grep -c '"-X"\|body=')" 0
 "$QS" prompt --copy --reviewed > "$T/out"; check "--copy prints one line with the code" sh -c '[ "$(wc -l < "$1")" -eq 1 ] && grep -q "code $(head -1 "$2" | cut -d" " -f1)" "$1" && ! grep -q "not reviewed" "$1"' _ "$T/out" "$T/clipboard"
+same=$(new Same); item "Same digits one?" > "$T/m"; "$HL" ask "$same" --file "$T/m" --run-id a >/dev/null; k=$(cat "$GH_STUB_DIR/comment_counter"); echo $((k + 9999)) > "$GH_STUB_DIR/comment_counter"; item "Same digits two?" > "$T/m"; "$HL" ask "$same" --file "$T/m" --run-id a >/dev/null
+eq "equal last digits: list and text give full ids" "$("$QS" list | grep -c "^$same-[0-9]\{10\} ") $("$QS" prompt 2>/dev/null | grep -c "\[$same-[0-9]\{10\}\]")" "2 2"
 printf 'For: Friend\n' | cat "$T/q" - > "$T/m"; for1=$(new For); "$HL" ask "$for1" --file "$T/m" --run-id a >/dev/null
 eq "several owners and no person named" "$(rc "$QS" prompt)" 2; all=$("$QS" list | grep -c '^[0-9]*-[0-9]* .*d  ')
 eq "--for another person leaves that question out" "$("$QS" prompt --for owner 2>/dev/null | grep -c '^## Question')" $((all - 1))

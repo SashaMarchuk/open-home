@@ -125,7 +125,7 @@ child_run() { # child_run <child> <args>: this script over the child's own setti
 }
 child_quick() { # child_run for the start report: one child that hangs does not hide the others
   local root; root=$(child_root "$1") || return 3; shift
-  env -u GH_CONFIG_DIR HOME_ROOT="$root" "$HERE/lib/limited" 15 "$HERE/questions" "$@"
+  env -u GH_CONFIG_DIR HOME_ROOT="$root" "$HERE/lib/limited" 20 "$HERE/questions" "$@"
 }
 children_counts() { # one count line per child, read at the same time; no text of their questions
   local d c rc=0; d=$(mktemp -d "${TMPDIR:-/tmp}/questions.XXXXXX") || return 5

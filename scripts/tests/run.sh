@@ -362,16 +362,15 @@ if sel sweep; then
   printf '%s\n' "$ss" | grep -qx 'SWEEP drift test/ss scripts/' && ok || bad "session-start must show drift past 12 lines"
   [ "$(printf '%s\n' "$ss" | grep -c '^SWEEP stale-claim')" = 12 ] && ok || bad "session-start must cap other sweep lines at 12"
   printf '%s\n' "$ss" | grep -qx 'limits: none (ok)' && ok || bad "session-start limits line must show the verdict: $ss"
-  # Owner questions: open issues with the owner label, then closed ones (a question kept at finish), marked; the
-  # sweep's question-closed lines are not repeated.
+  # Owner questions: one count line; the sweep's question-closed lines are not repeated.
   gh api -X POST repos/test/ss/issues -f title="Open ask" -f body=x -f 'labels[]=needs-test' >/dev/null
   gh api -X POST repos/test/ss/issues -f title="Kept ask" -f body=x -f 'labels[]=needs-test' >/dev/null
   gh api -X POST repos/test/ss/issues -f title="Done, no ask" -f body=x >/dev/null
   gh api -X PATCH repos/test/ss/issues/2 -f state=closed >/dev/null; gh api -X PATCH repos/test/ss/issues/3 -f state=closed >/dev/null
   echo "SWEEP question-closed test/ss#2" >> "$T/sweep-lines"
   ss=$(echo '{}' | "$H/scripts/hooks/session-start")
-  printf '%s\n' "$ss" | grep -A2 -x 'Open owner questions (needs-test):' | tail -2 | tr '\n' '|' | grep -qx -- '- #1 Open ask|- #2 Kept ask (closed)|' \
-    && ok || bad "session-start must list open, then closed owner questions: $ss"
+  printf '%s\n' "$ss" | grep -qx 'Questions: 0 open, 2 labelled without a question (#1, #2)' \
+    && ok || bad "session-start must print the count line: $ss"
   printf '%s\n' "$ss" | grep -q 'Done, no ask\|SWEEP question-closed' && bad "session-start must skip closed issues without the label and the sweep's question lines: $ss" || ok
   mkdir -p "$T/nohome/scripts" && cp -R "$SRC/scripts/." "$T/nohome/scripts/"
   expect "sweep exits 0 without home.config" 0 "$T/nohome/scripts/home-sweep"
@@ -381,6 +380,8 @@ if sel sweep; then
   [ "$rc" = 0 ] && printf '%s\n' "$out" | grep -qx 'SWEEP gh-failed test/ghf gh: not logged in' && ok || bad "sweep must say gh failed (rc=$rc): $out"
   ss=$(echo '{}' | GH_STUB_FAIL_MATCH='repos/test/ghf/' "$H/scripts/hooks/session-start")
   printf '%s\n' "$ss" | grep -q '^gh: cannot read the issues of test/ghf' && ok || bad "session-start must say gh failed: $ss"
+  ss=$(echo '{}' | GH_STUB_FAIL_MATCH='graphql' "$H/scripts/hooks/session-start")
+  printf '%s\n' "$ss" | grep -q '^question check not finished' && ! printf '%s\n' "$ss" | grep -q '^Questions: 0' && ok || bad "session-start must not print zero questions when they cannot be read: $ss"
   # A fresh clone has no .local/: session-start makes it and still writes its reports (home#33 item 2).
   rm -rf "$H/.local"; ss=$(echo '{}' | "$H/scripts/hooks/session-start" 2>&1)
   [ -f "$H/.local/sweep.out" ] && ! printf '%s\n' "$ss" | grep -q 'No such file' && ok || bad "session-start must make .local/ on a fresh clone: $ss"

@@ -121,3 +121,32 @@ A question the owner skips or puts off without a date SHALL stay in the intervie
 #### Scenario: Skipped twice
 - **WHEN** the owner skips a question in one interview
 - **THEN** the next interview asks the questions the owner has not heard first
+
+### Requirement: HOME-583 One current list per home
+`scripts/questions list` SHALL read the open questions from GitHub each time: those on issues with the owner label, open or closed, and on the 50 issues updated last. It SHALL mark a question that stops work, has no context, is older than a comment without a marker or than the closing of its issue, or lost its label, and hide none. When GitHub cannot be read it SHALL fail and never print an empty list.
+
+#### Scenario: Nothing ran for weeks
+- **WHEN** the owner opens the list in a home where no session ran for weeks
+- **THEN** it shows every open question as it stands on GitHub now
+
+#### Scenario: A lost label
+- **WHEN** a question's issue was updated lately and lost the owner label
+- **THEN** the question is listed with `label missing`
+
+### Requirement: HOME-584 One text for an interview
+`scripts/questions prompt` SHALL print one text with every open question that is not put off to a date or a condition: the code first, the interviewer's rules, then each question with its id, as quoted data. The order SHALL be: questions that stop work, those never heard, those without context, those skipped before. It SHALL write nothing to GitHub or to a file, and say when no session reviewed the list. With `--copy` it SHALL leave the clipboard alone when there is no open question.
+
+#### Scenario: Stopped halfway
+- **WHEN** the owner answered three of seven questions and the interview was collected
+- **THEN** the next text holds the other four
+
+#### Scenario: Several owners
+- **WHEN** some questions name a person and no person is given
+- **THEN** the call fails and names the setting
+
+### Requirement: HOME-585 No interview is forgotten
+`scripts/questions pending` SHALL name each interview of the last 14 days with owner's words after the last collected turn, and one that still goes on as live. The session-start report SHALL name them, those of the child homes included. `scripts/questions collected` SHALL record how far an interview was read.
+
+#### Scenario: The chat went on
+- **WHEN** the owner continues a chat that was collected before
+- **THEN** only the turns after the collected one are pending

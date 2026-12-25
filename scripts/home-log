@@ -636,6 +636,7 @@ answer)
       *) EXTRA="waits=yes"; BODY=$LATER ;;
     esac
     [ "$LAST" != dropped ] || die 5 "$QID was dropped: $(q .last.text)"
+    [ "$LAST" != answered ] || [ -n "$SOURCE" ] || die 5 "$QID is answered: $(q .last.text). Only the owner reopens it: name where they said so with --source"
   else
     KIND=answered; SRC=$SOURCE; EXTRA=""; BODY=$TEXT
     [ "$LAST" != dropped ] || { by=$(q '.last.by // empty'); die 5 "$QID was dropped: $(q .last.text)${by:+ The newer question is $(short_id "$N-$by").}"; }

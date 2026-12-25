@@ -7,9 +7,12 @@ permissions:
   contents: read
 jobs:
   checks:
+    # Each commit once: a pull request from this repo was already checked by the push of its branch.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     # The repository variable HOME_RUNNER, a JSON label list such as ["self-hosted", "linux"],
     # sends the job to your own runner; unset, it runs on GitHub-hosted ubuntu-latest.
-    runs-on: ${{ vars.HOME_RUNNER && fromJSON(vars.HOME_RUNNER) || 'ubuntu-latest' }}
+    # A pull request from a fork never reaches your runner.
+    runs-on: ${{ github.event_name != 'pull_request' && vars.HOME_RUNNER && fromJSON(vars.HOME_RUNNER) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v5
       - name: Skip outside a home

@@ -6,3 +6,4 @@ bump: minor
 ### Changed
 - `checkpoint --question` and `finish --question` post a question comment, and refuse an issue of another home. A question stays open through `finish` and `--release`; old one-line questions stay listed and can be answered (HOME-017).
 - `term.sh finished` and `close`: a stored question no longer keeps a finished tab open. `park` does not store the read question of a finished run. A resumed run whose question was answered is told to read the answer (HOME-582).
+- `home-log` no longer reports success when GitHub refused to take a label off; it exits 6, and the same command again finishes the step.

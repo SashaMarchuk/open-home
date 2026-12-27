@@ -5,6 +5,7 @@
 #     (--due: the body starts with the line "Due: YYYY-MM-DD"; scripts/home-due moves the issue to
 #      status:ready when that date has come. A date of today or earlier opens it as status:ready at once,
 #      unless --status or --start says otherwise)
+#     (--blocked-by M | OWNER/REPO#M, repeatable: it cannot start before that issue is closed; see 'depends')
 #     (--start: open and claim it for this run in one call, exactly as 'start' does; stdout is the number)
 #     (--unit: the task belongs to the unit <units.dir>/SLUG/ of this home (scripts/unit); it gets the label
 #      unit:SLUG, created in the repo when missing, and an open issue with the same title gets it too.
@@ -20,6 +21,10 @@
 #     (an open question stays open after finish and --release, with the owner label, also on the closed issue,
 #      until it is answered or dropped)
 #     (on the standing issue labelled dreams: one final comment per run; it stays open)
+#   home-log depends <n> [--blocked-by M | OWNER/REPO#M]... [--not-blocked-by M | OWNER/REPO#M]...
+#     Adds or removes GitHub's own "blocked by" link between issues; needs no claim, changes no label, safe to
+#     repeat. stdout: one line per open blocker, "OWNER/REPO#M title". While one is open, home-status shows a
+#     ready issue as "waiting" and the queue leaves it; it is ready again by itself once the last one closes.
 #   home-log stub <n> --run-id ID          (used by the session-end hook)
 #
 #   home-log ask <n> --file F [--park] [--replaces ID]
@@ -59,7 +64,7 @@ HERE=$(cd "$(dirname "$0")" && pwd -P)
 die() { local c=$1; shift; echo "home-log: $*" >&2; exit "$c"; }
 # optval $# "$1": a two-word option needs its value (a bare one at the end of the line).
 optval() { [ "$1" -ge 2 ] || die 2 "$2 needs a value"; }
-[ $# -ge 1 ] || die 2 "usage: home-log new|start|checkpoint|finish|ask|answer <n> ... (see the header of this script)"
+[ $# -ge 1 ] || die 2 "usage: home-log new|start|checkpoint|finish|depends|ask|answer <n> ... (see the header of this script)"
 VERB=$1; shift
 
 N=""; QID=""
@@ -70,7 +75,7 @@ case "$VERB" in
     QID=$1; shift
     printf '%s' "$QID" | grep -Eq '^[0-9]+-[0-9]+$' || die 2 "a question id looks like 412-8123, got '$QID'"
     N=${QID%%-*} ;;
-  start|checkpoint|finish|stub|ask)
+  start|checkpoint|finish|depends|stub|ask)
     [ $# -ge 1 ] || die 2 "$VERB needs the issue number"
     N=$1; shift
     case "$N" in ''|*[!0-9]*) die 2 "issue number must be a number, got '$N'" ;; esac ;;
@@ -79,7 +84,7 @@ esac
 
 REPO=$HOME_REPO; RUN_ARG=""; TEXT=""; TEXT_SET=0; RESUME=""; TITLE=""; BODY=""; BODY_SET=0
 LABELS=(); UNIT=""; DUE=""; READY=0; STATUS_NEW=""; START=0; HANDED=""; PARK=0; BLOCKED=""; DELEGATED=""; QUESTION=""; CLEARQ=0; REVIEW=0; RELEASE=""
-QFILE=""; REPLACES=""; SOURCE=""; QUOTE=""; WORK=""; NOWORK=""; DROP=""; LATER=""
+QFILE=""; REPLACES=""; SOURCE=""; QUOTE=""; WORK=""; NOWORK=""; DROP=""; LATER=""; DEPS=(); UNDEPS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) optval $# "$1"; REPO=$2; shift 2 ;;
@@ -93,6 +98,8 @@ while [ $# -gt 0 ]; do
     --label) optval $# "$1"; LABELS+=("$2"); shift 2 ;;
     --unit) optval $# "$1"; UNIT=$2; shift 2 ;;
     --due) optval $# "$1"; DUE=$2; shift 2 ;;
+    --blocked-by) optval $# "$1"; DEPS+=("$2"); shift 2 ;;
+    --not-blocked-by) optval $# "$1"; UNDEPS+=("$2"); shift 2 ;;
     --ready) READY=1; shift ;;
     --status) optval $# "$1"; STATUS_NEW=$2; shift 2 ;;
     --start) START=1; shift ;;
@@ -121,6 +128,11 @@ if [ "$START" = 1 ]; then
   [ "$READY" = 0 ] && [ -z "$STATUS_NEW" ] || die 2 "--start claims the issue; leave out --ready and --status"
   for l in ${LABELS[@]+"${LABELS[@]}"}; do [ "$l" = dreams ] && die 2 "--start cannot claim the standing Dreams issue"; done
 fi
+case "$VERB" in
+  new) [ ${#UNDEPS[@]} = 0 ] || die 2 "--not-blocked-by belongs to 'depends'" ;;
+  depends) ;;
+  *) [ ${#DEPS[@]} = 0 ] && [ ${#UNDEPS[@]} = 0 ] || die 2 "--blocked-by and --not-blocked-by belong to 'new' and 'depends'" ;;
+esac
 if [ -n "$UNIT" ]; then
   [ "$VERB" = new ] || die 2 "--unit belongs to 'new'"
   [ -n "$(cfg units.dir)" ] || die 2 "--unit needs units: add units.dir=units to home.config"
@@ -217,6 +229,34 @@ own_state() { markers "$1" | awk -F'\t' -v r="$RUN" '$2 == r { print $3; exit }'
 comment_body() { printf '%s' "$1" | jq -r --argjson id "$2" '.[] | select(.id == $id) | .body'; }
 issue_labels() { gh api "repos/$REPO/issues/$N" --jq '.labels[].name' || { echo "home-log: cannot read $REPO#$N" >&2; return 6; }; }
 issue_state() { gh api "repos/$REPO/issues/$N" --jq '.state' || { echo "home-log: cannot read $REPO#$N" >&2; return 6; }; }
+
+# --- "blocked by" links (GitHub's issue dependencies; they name an issue by its id, not its number) ---
+dep_id() { # dep_id <M | OWNER/REPO#M> -> the id of that issue
+  local r=$REPO m=$1
+  case "$m" in */*'#'*) r=${m%%#*}; m=${m##*#} ;; '#'*) m=${m#?} ;; esac
+  case "$m" in ''|*[!0-9]*) die 2 "a blocking issue is a number or OWNER/REPO#number, got '$1'" ;; esac
+  [ "$r#$m" != "$REPO#$N" ] || die 2 "an issue cannot block itself"
+  gh api "repos/$r/issues/$m" --jq .id || die 6 "cannot read $r#$m"
+}
+blockers() { # blockers <jq filter on one issue>: over all issues that block this one, open or closed
+  gh api --paginate "repos/$REPO/issues/$N/dependencies/blocked_by?per_page=100" --jq ".[] | $1" ||
+    { echo "home-log: cannot read what blocks $REPO#$N" >&2; return 6; }
+}
+open_blockers() { blockers 'select(.state == "open") | "\(.repository_url | sub("^.*/repos/"; ""))#\(.number) \(.title)"'; }
+set_blockers() { # set_blockers <ids to add> <ids to remove>: only what is not so already
+  local have id
+  have=$(blockers .id) || exit 6
+  for id in $1; do
+    printf '%s\n' "$have" | grep -qx "$id" && continue
+    gh_api -X POST "repos/$REPO/issues/$N/dependencies/blocked_by" -F "issue_id=$id" >/dev/null
+    have="$have
+$id"
+  done
+  for id in $2; do
+    printf '%s\n' "$have" | grep -qx "$id" || continue
+    gh_api -X DELETE "repos/$REPO/issues/$N/dependencies/blocked_by/$id" >/dev/null
+  done
+}
 
 # --- label helpers ---
 add_label() { gh_api -X POST "repos/$REPO/issues/$N/labels" -f "labels[]=$1" >/dev/null; }
@@ -393,6 +433,7 @@ new)
     [ ! "$DUE" \> "${HOME_DUE_TODAY:-$(date +%Y-%m-%d)}" ] && READY=1   # the date has come already
   fi
   scan_text "$TITLE"; scan_text "$BODY"
+  ADD=""; for d in ${DEPS[@]+"${DEPS[@]}"}; do id=$(dep_id "$d") || exit $?; ADD="$ADD $id"; done   # before anything is created
   st=status:inbox; [ "$READY" = 1 ] && [ "$START" = 0 ] && st=status:ready
   [ -n "$STATUS_NEW" ] && st="status:${STATUS_NEW#status:}"
   for l in ${LABELS[@]+"${LABELS[@]}"}; do [ "$l" = dreams ] && st=""; done   # the standing Dreams issue is not a task
@@ -417,6 +458,7 @@ new)
     N=$(gh_api "${args[@]}" --jq '.number') || exit 6
     echo "$N"
   fi
+  if [ -n "$ADD" ]; then ( set_blockers "$ADD" "" ) || die 6 "#$N exists, but not every blocking issue is linked: run 'home-log depends $N' with the same --blocked-by"; fi
   [ "$START" = 1 ] || exit 0
   resolve_run start
   claim >&2   # the same claim as 'start'; stdout stays the issue number
@@ -424,6 +466,17 @@ new)
 
 start)
   claim
+  # a note, no refusal: whoever starts it may know better
+  W=$(open_blockers 2>/dev/null) && [ -n "$W" ] && printf '%s\n' "$W" | sed 's/^/home-log: still blocked by /' >&2
+  exit 0
+  ;;
+
+depends)
+  ADD=""; DEL=""
+  for d in ${DEPS[@]+"${DEPS[@]}"}; do id=$(dep_id "$d") || exit $?; ADD="$ADD $id"; done
+  for d in ${UNDEPS[@]+"${UNDEPS[@]}"}; do id=$(dep_id "$d") || exit $?; DEL="$DEL $id"; done
+  [ -z "$ADD$DEL" ] || set_blockers "$ADD" "$DEL"
+  open_blockers || exit 6
   ;;
 
 checkpoint)

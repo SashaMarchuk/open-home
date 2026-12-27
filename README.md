@@ -46,11 +46,12 @@ flowchart LR
 - **park**: stop a session at a question; the question and a resume line go to its issue.
 - **freeze / thaw**: close a group of sessions with a snapshot, and reopen them later.
 - **unit**: an optional part of a home's domain, one folder with a one-line `UNIT.md`.
-- **decision**: an owner's choice, quoted word for word in the append-only `DECISIONS.md`.
+- **decision**: an owner's choice, written as a final rule in the append-only `DECISIONS.md`.
 
 ## What a home gives you
 
 - **One task, one issue**, in the home that owns the work. `scripts/home-log` writes the record: one comment per session run, claimed with a label, finished with one final comment. The GitHub app on a phone is enough to see what runs and to answer questions.
+- **Order between tasks:** a task that needs another one first is linked with GitHub's own "blocked by" (`scripts/home-log depends <n> --blocked-by <m>`). The queue leaves it until the other issue closes.
 - **One list of questions.** Whatever an agent needs from you is a comment on its task's issue, with its context and a recommendation. Say "questions" to a session when you have a minute: answer there, or paste the text of `scripts/questions prompt --copy` into a voice chat. Answer some, skip some, stop anywhere; the rest stays on the list.
 - **Git holds knowledge, not state:** rules (`CLAUDE.md`; `AGENTS.md` is a symlink to it for Codex), skills, small bash scripts, a markdown wiki and an append-only `DECISIONS.md`. No database, no daemon, no state file.
 - **Homes work together:** a request that belongs to another home gets its one issue there; a parent home shows its children's issues, questions and sessions in one status.
@@ -61,7 +62,7 @@ flowchart LR
 - macOS or Linux with `bash`, `git`, `jq`, `python3` and `perl`.
 - The GitHub CLI, logged in: `gh auth login` (`gh api user` prints your login).
 - Claude Code (`claude`) or the Codex CLI (`codex`), or both: a home works with either from the same files.
-- Optional, macOS only: iTerm2, for the terminal helpers that open and close worker tabs for you. Without it you get the worker prompts to paste yourself.
+- Optional: iTerm2 (macOS) or tmux (any system, inside any terminal), for the terminal helpers that open and close worker tabs for you. Without either you get the worker prompts to paste yourself.
 
 ## Two kinds of home
 
@@ -197,6 +198,7 @@ A base update never touches these, so put everything of yours here rather than i
 | Rules for the agent, standing approvals | the home section of `CLAUDE.md`, below the four `BUFFER` lines. A rule there may replace a base rule it names. |
 | Settings shared by everyone who uses the home | `home.config` |
 | Settings of one machine, secrets paths | `.local/config` (gitignored) |
+| Rules for the agent on one machine | `CLAUDE.local.md` or `AGENTS.local.md`, gitignored (a home made before 1.26.0 adds both names to its `.gitignore`). They count the same for every agent: Claude Code reads the first by itself, and the session-start report names whichever the running agent does not read. Do not use `AGENTS.override.md` in a home: Codex reads it instead of the home's rules. |
 | Your own scripts | `tools/` |
 | Your own skills, including topic instructions (one kind of work each) | `.claude/skills/<a name the base does not use>/`; Claude Code and Codex both read it. A skill several homes need goes to your agent's own skills folder or a plugin, not into one home. |
 | Knowledge and decisions | `wiki/`, `DECISIONS.md` |
@@ -205,6 +207,14 @@ A base update never touches these, so put everything of yours here rather than i
 If you edited a base-owned file anyway, an update keeps your edit: it merges it into the release (three-way: the release you were on, the new one, your file). A clean merge is committed with the release. On a conflict (the release changed the same lines) the commit holds the release's file, and your working tree holds the merge with conflict markers (`<<<<<<< release vB`, `||||||| base vA`, `>>>>>>> this home`); the command exits 4 and lists the files. Resolve each and commit it, or take the release with `git checkout HEAD -- <file>`; the `base-update` skill does this for you and asks you only when the two changes contradict or the file is a guard or a hard rule. An edit to code (anything under `scripts/`, `.githooks/` or `.github/`, `.codex/hooks.json`, the hook and plugin templates `templates/settings.json` and `templates/codex-config.toml`, any executable file) is never kept on its own: the commit and the working tree keep the release's file, and the merge (clean, or with markers) waits for your review in `.local/base-update/review-<release>/`, not executable, so it cannot run before you look (listed under `HELD`); edits to text (skills, templates, the base block) are kept, and the update commit runs no commit hook. `scripts/checks/run` fails while a marker is left. A copy of every edit is also saved in `.local/base-update/<from>-to-<to>-<time>.patch`. An edit the release cannot take (it removes the file, a binary file or a link) is listed and kept only in that copy. Files you added inside a base folder (for example `scripts/my-tool`) stay where they are and are listed; `tools/` is the better place. A fix the base itself needs goes to the base as an issue or a pull request.
 
 This merge runs from the release you update from onwards: a home still on a release before 1.6.0 takes the update with its old command, which saves the edits as a patch instead. To merge on that first update, run the new command once from the release itself: `git fetch base 'refs/tags/v1.6.0:refs/base-tags/v1.6.0' && bash <(git show refs/base-tags/v1.6.0:scripts/base-update) 1.6.0`.
+
+## Workers in worktrees
+
+A worker that `term.sh open` starts in a code repository gets a git worktree of its own, `<repository>.worktrees/<home folder>-<issue>`, on a new branch from the default branch of `origin`. Two workers in one repository then never touch each other's files. A home itself is not split: its sessions share `.local/`.
+
+- Ignored files are not in a new worktree. The agents' local files (`CLAUDE.local.md`, `AGENTS.local.md`, `AGENTS.override.md`, `.claude/settings.local.json`) are copied when git ignores them. For others, such as `.env`, put a `.worktreeinclude` file with gitignore patterns into that repository; Claude Code reads the same file.
+- `scripts/worktree add <folder> <name>` makes one by hand; `scripts/worktree remove <folder>` takes it away when nothing uncommitted is left. The branch stays.
+- Turn it off with `worktree.workers=off` in `home.config` or `.local/config`, or for one worker with `term.sh open ... --no-worktree`.
 
 ## Units (optional)
 
@@ -259,11 +269,13 @@ Git holds links and knowledge only. Never commit secrets or tokens, personal val
 <details>
 <summary>Show the fixes</summary>
 
+Run `scripts/doctor` first (or say "doctor"): it checks this home on this machine (tools, settings, hooks, GitHub, terminal, related homes), changes nothing and names the fix for each problem.
+
 - **`gh` uses the wrong account:** set `gh.config_dir` in that home's `.local/config`; every script exports it as `GH_CONFIG_DIR`. Never switch accounts.
 - **Status labels are missing:** run `scripts/labels` in the home (`gh auth refresh -s repo` first if it says the login may not manage labels).
 - **`home-log` exits 4:** the text looked like a personal value or another domain's term; change the wording.
 - **Codex ignores the rules or hooks:** trust the folder, then `/hooks` once.
-- **No tabs open:** the terminal helpers are on only on macOS with iTerm2: `scripts/configure --set terminal_helpers=on`.
+- **No tabs open:** the terminal helpers need iTerm2 on macOS, or tmux: `scripts/configure --set terminal_helpers=on` (tmux: `--set term.backend=tmux` first).
 - **Status says `sessions: unknown`:** add `homes.<name>.path` for that home on this machine.
 - **Status says `issues: cannot read <repo>`:** the login of that home (`gh.config_dir` in its `.local/config`) cannot read the repo.
 
@@ -278,7 +290,7 @@ Git holds links and knowledge only. Never commit secrets or tokens, personal val
 |---|---|
 | `CLAUDE.md` | base block (rules, where things live), a fixed four-line buffer, then your home section |
 | `.claude/skills/` | `orchestrate`, `task`, `status`, `wiki`, `decide`, `repo-hygiene`, `configure`, `dreams`, `questions`, `base-update` (`.agents/skills` is the same folder, for Codex) |
-| `scripts/` | `home-log`, `home-sweep`, `home-due`, `home-status`, `labels`, `limits`, `configure`, `base-update`, `unit`, `service`, `voice-collect`, `questions`, `checks/run`, `hooks/`, `term/term.sh`, `tests/` |
+| `scripts/` | `doctor`, `home-log`, `home-sweep`, `home-due`, `home-status`, `labels`, `limits`, `configure`, `base-update`, `unit`, `worktree`, `service`, `voice-collect`, `questions`, `checks/run`, `hooks/`, `term/term.sh`, `tests/` |
 | `.codex/` | `hooks.json`: the same hooks for Codex (the home's own `config.toml` sits beside it) |
 | `templates/` | the files `configure` writes into a home |
 | `base.manifest` | which paths the base owns and which stay in the base only |
@@ -286,7 +298,7 @@ Git holds links and knowledge only. Never commit secrets or tokens, personal val
 | `CHANGELOG.md` | what each release changed (base only) |
 | `openspec/` | the base's requirements (base only) |
 
-The terminal helpers (`scripts/term/term.sh`) open, freeze and thaw Claude Code tabs only. `survey`, `state`, `send`, `park`, `resume` and `close` also run from a Codex session, and park, resume and close of a Codex tab (once its SessionStart hook has recorded its thread id) are built and tested on a fake terminal only, not yet checked on a real Codex tab. `term.sh finished` lists, without touching anything, which tabs `close` would accept. After a reboot or a crash, `term.sh reconcile` marks a registry entry lost (never closed) when its session runs nowhere it was recorded: its process is gone and its tab is gone or no longer runs it (a window iTerm2 restores with the same tab ids and fresh shells counts as gone). `term.sh reopen --lost` reopens lost entries in their group windows with their resume lines (sessions already running, and entries whose issue is closed, finished, released or taken over by another run, are skipped), `term.sh forget <session id>` closes a lost entry that must not come back, `term.sh adopt <tty>|--all` records tabs this home did not open (typing nothing; they stay the owner's tabs), and `term.sh regroup` moves registered tabs that sit outside their group's window into it when `term.iterm_python` in `.local/config` names a Python with iTerm2's `iterm2` module (never a busy tab, one with background work or a draft); without that key, or with `--dry-run`, it only prints the plan. These five are tested on a fake terminal only. A session is found by its process name: the kill guard sees only a process named exactly `claude` or `codex`, and the helpers one named as `launch.command` (default `claude`) or `codex`; a wrapper under another name is not seen. The hooks and the session-end stub support Claude Code and Codex; Codex runs them once you trust the folder and, with `/hooks`, the home's hooks. Known limit: a Claude Code session started from a Codex shell inherits `CODEX_THREAD_ID`, so `home-log` records it as a Codex run and `term.sh open`, `freeze` and `thaw` refuse to run in it.
+The terminal helpers (`scripts/term/term.sh`) open, freeze and thaw Claude Code tabs only. `survey`, `state`, `send`, `park`, `resume` and `close` also run from a Codex session, and park, resume and close of a Codex tab (once its SessionStart hook has recorded its thread id) also work on a real Codex tab (checked with Codex 0.180 in tmux: state, probe, send, adopt, park and resume). Known gap: a Codex that runs its hooks in its background server, as after a resume, does not get its thread id recorded; that tab is listed only, and park and close refuse it. `term.sh finished` lists, without touching anything, which tabs `close` would accept. After a reboot or a crash, `term.sh reconcile` marks a registry entry lost (never closed) when its session runs nowhere it was recorded: its process is gone and its tab is gone or no longer runs it (a window iTerm2 restores with the same tab ids and fresh shells counts as gone). `term.sh reopen --lost` reopens lost entries in their group windows with their resume lines (sessions already running, and entries whose issue is closed, finished, released or taken over by another run, are skipped), `term.sh forget <session id>` closes a lost entry that must not come back, `term.sh adopt <tty>|--all` records tabs this home did not open (typing nothing; they stay the owner's tabs), and `term.sh regroup` moves registered tabs that sit outside their group's window into it when `term.iterm_python` in `.local/config` names a Python with iTerm2's `iterm2` module (never a busy tab, one with background work or a draft); without that key, or with `--dry-run`, it only prints the plan. These five are tested on a fake terminal only. A session is found by its process name: the kill guard sees only a process named exactly `claude` or `codex`, and the helpers one named as `launch.command` (default `claude`) or `codex`; a wrapper under another name is not seen. The hooks and the session-end stub support Claude Code and Codex; Codex runs them once you trust the folder and, with `/hooks`, the home's hooks. Known limit: a Claude Code session started from a Codex shell inherits `CODEX_THREAD_ID`, so `home-log` records it as a Codex run and `term.sh open`, `freeze` and `thaw` refuse to run in it.
 
 Run `scripts/tests/run.sh` to test the scripts (needs bash, jq, perl, python3, git; no network; a full run takes a few minutes).
 

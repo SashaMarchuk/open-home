@@ -113,6 +113,9 @@ check "r0 open types nothing into the new tab" [ -z "$(keys)" ]
 check "r0 the tab's command is the login-shell wrapper" grep -Eq "^/[A-Za-z0-9_./-]+ -lic 'eval .*; exec /[A-Za-z0-9_./-]+ -l'$" "$TERM_FAKE_DIR/commands"
 check "r0 the command holds no character of the launch line" not grep -q -e "$SID" -e session-id -e "work dir" "$TERM_FAKE_DIR/commands"
 check "r0 the shell decodes the launch line" [ "$(cat "$TERM_FAKE_DIR/launches")" = "cd '$WORK' && claude --session-id $SID --name 'home $DOT work dir'" ]
+args() { claude() { printf '%s\n' "$@"; }; eval "$(cat "$TERM_FAKE_DIR/launches.raw")"; }
+check "r0 a tab outside a home gets the home's session-start for a compaction, and only that" \
+  [ "$(args | sed -n '/^--settings$/{n;p;}' | jq -r '.hooks | [keys[0], .SessionStart[0].matcher, .SessionStart[0].hooks[0].command, length] | join(" ")')" = "SessionStart compact '$(cd "$ROOT" && pwd -P)/scripts/term/../hooks/session-start' 1" ]
 check "r0 the focus is given back to the tab that had it" [ "$(cat "$TERM_FAKE_DIR/focus")" = "ttyowner -> $TTY -> ttyowner" ]
 check "r0 the focus is given back to the tab that had it (second half)" [ "$(cat "$TERM_FAKE_DIR/front-tab")" = ttyowner ]
 check "r0 the recorded process is the session, not the shell around it" [ "$(cat "$TERM_FAKE_DIR/proc/$PID/cmd")" = "claude --session-id $SID --name home $DOT work dir" ]
@@ -1207,6 +1210,12 @@ check "r19 parse: Codex multi-line draft" [ "$(braw codex-multiline-draft.txt)" 
 codex line two" ]
 check "r19 parse: Codex draft after a blank line, cursor on the empty first line (Codex review P1)" [ "$(braw codex-blank-line-draft.txt)" = "hidden draft text" ]
 check "r19 parse: Codex composer with no blank line under it is no box" not sh -c '( TERM_SH_LIB=1; . "$1"; box_lines "$(printf "%s\n" "x" "› typed" "  more")" ) 2>/dev/null' _ "$TERM_SH"
+check "r19 parse: Codex box between rules, placeholder" [ "$(braw codex-ruled-placeholder.txt)" = "Ask Codex to do anything" ]
+check "r19 parse: Codex box between rules, draft of two lines" [ "$(braw codex-ruled-draft.txt)" = "first line of a draft
+second line" ]
+bstate() { ( TERM_SH_LIB=1; . "$TERM_SH"; state_of "$(cat "$FX/$1")" ) 2>/dev/null; }
+check "r19 parse: Codex box between rules, a running turn is busy" [ "$(bstate codex-ruled-busy.txt)" = busy ]
+check "r19 parse: the Codex question about folder trust is a dialog, no box" [ "$(bstate codex-trust-dialog.txt)" = dialog ]
 check "r19 parse: a Codex dialog option is no box" not braw codex-dialog.txt
 check "r19 parse: a Codex dialog is a dialog" bdialog codex-dialog.txt
 check "r19 parse: a Codex idle screen is no dialog" not bdialog codex-placeholder.txt

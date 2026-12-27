@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # term.sh: open, read, type into and close terminal tabs (iTerm2) for this home.
 #
-#   term.sh open <dir> [--issue N] [--role worker|orchestrator|service] [--group G] [--name TEXT] [--tmux] [--brief TEXT | --brief-file F]
-#                                    (placed in its group's window when term.groups is set or --group is given, in
+#   term.sh open <dir> [--issue N] [--role worker|orchestrator|service] [--group G] [--name TEXT] [--tmux] [--no-worktree] [--brief TEXT | --brief-file F]
+#                                    (a worker in a git repository that is no home gets a worktree of its own there, see
+#                                    scripts/worktree; not with --no-worktree or worktree.workers=off;
+#                                    placed in its group's window when term.groups is set or --group is given, in
 #                                    the window term.role.<role>.window names when that is set; started with
 #                                    --name: TEXT, else the default name, see "Session names" in sessions.sh;
 #                                    --tmux: in a new detached tmux session "<home folder>-<issue>", no window)
@@ -32,6 +34,7 @@
 #   term.sh autoclose <session_id> --tty T --pid P [--read-at S]
 #                                    -> one shot, started detached by scripts/hooks/close-signal after the owner's read
 #                                       answer; never by hand, refused inside a session; it runs close itself
+#   term.sh backend                  -> iterm2 | tmux | none: where new tabs open on this machine (term.backend)
 #   term.sh survey [--cwd DIR]       -> "<tty> <pid|-> <claude|codex|shell> <session_id|-> <cwd>" per live tab; the id
 #                                       is the registry's only while its entry names that tab and that process, else -;
 #                                       codex only for a Codex tab whose registry entry names its one codex process
@@ -803,7 +806,7 @@ nonblank() { grep -v '^[[:space:]]*$'; }
 screen_tail() { printf '%s\n' "$1" | nonblank | tail -n "${2:-15}"; }
 
 has_dialog() { # a question or a notice with options; Codex draws its keys in lower case ("enter confirm · esc skip")
-  screen_tail "$1" 15 | grep -qE -e '(Enter|enter) to (select|confirm)' -e '(Esc|esc) to (cancel|close)' -e '^[[:space:]]*enter [a-z]+ .{1,4}esc [a-z]+[[:space:]]*$'
+  screen_tail "$1" 15 | grep -qE -e '(Enter|enter) to (select|confirm)' -e '(Esc|esc) to (cancel|close)' -e '^[[:space:]]*enter [a-z]+ .{1,4}esc [a-z]+([[:space:]]*$| .{1,3} )'
 }
 has_headsup() { screen_tail "$1" 15 | grep -q '0: Dismiss'; }
 is_busy() { screen_tail "$1" 12 | grep -qi 'esc to interrupt'; }
@@ -820,7 +823,8 @@ bg_listed() { screen_tail "$1" 6 | grep -qE '[0-9]+ background tasks?'; }   # th
 box_raw() { # box_raw <screen> -> the input box's lines as drawn, prompt character removed; rc 1 when no box is drawn
   # Claude Code: the lines between the last two rules, the first one starting with the prompt; a draft taller
   # than the box draws its top rule as "─── ↑ N more ───" and the first line shown is no prompt line (the
-  # rule itself is printed first, so the text is never mistaken for the whole draft). Codex: the last
+  # rule itself is printed first, so the text is never mistaken for the whole draft). Codex: the same with its
+  # own prompt character; an older one draws no rules: the last
   # "›" line near the bottom down to the last blank line above the footer; a "› 1." line is a dialog
   # option, never a box.
   printf '%s\n' "$1" | LC_ALL=C awk -v R="$RULE" -v P="$PROMPT" -v C="$CODEX_PROMPT" -v U="$UPARROW" '
@@ -836,6 +840,11 @@ box_raw() { # box_raw <screen> -> the input box's lines as drawn, prompt charact
         if (index(s, P) == 1 || more) {
           if (more) print t
           for (i = r1 + 1; i < r2; i++) { s = L[i]; if (i == r1 + 1 && index(strip(s), P) == 1) { s = strip(s); s = substr(s, length(P) + 1) } print s }
+          exit 0 }
+        # Codex draws its box between two rules as well; a "› 1." line there is a dialog option
+        if (index(L[r1 + 1], C) == 1) {
+          s = substr(L[r1 + 1], length(C) + 1); if (strip(s) ~ /^[0-9]+\./) exit 1
+          print s; for (i = r1 + 2; i < r2; i++) print L[i]
           exit 0 } }
       # no rules: a prompt line near the bottom and every line under it (its end is not drawn, so a line
       # under it may belong to the draft: more text read only makes the probe refuse, never pass)
@@ -1550,19 +1559,22 @@ close_signal_settings() { # close_signal_settings [<session id>] -> " --settings
   # A session started outside the home does not read the home's .claude/settings.json; these hooks reach it anyway.
   # With service sessions declared (scripts/service) the tab gets their hook too: the guard everywhere, the start
   # report only outside the home (there session-start prints it). A tab in another home follows that home's services.
-  local c s="" cwd
+  # A tab in a folder that is no home also gets session-start for a compaction, which brings this home's rules back.
+  local c s="" cwd r=""
   c="$(shq "$TERM_SH_DIR/../hooks/close-signal")"
+  cwd=$(reg_read -r --arg s "${1:-}" '[.[] | select(.session_id == $s)] | last | .cwd // ""')
+  [ -z "$cwd" ] || [ -f "$cwd/home.config" ] || r="$(shq "$TERM_SH_DIR/../hooks/session-start")"
   if [ -n "$(cfg services.dir)" ]; then
-    cwd=$(reg_read -r --arg s "${1:-}" '[.[] | select(.session_id == $s)] | last | .cwd // ""')
     if [ "$cwd" = "$(cd "$HOME_ROOT" && pwd -P)" ]; then s=guard; elif [ ! -f "$cwd/home.config" ]; then s=all; fi
   fi
-  [ "$(cfg term.close_on_read on)" = on ] || [ -n "$s" ] || return 0
-  printf ' --settings %s' "$(shq "$(jq -cn --arg c "$c" --arg s "$s" --arg v "$(shq "$TERM_SH_DIR/../service") hook" '{hooks: ({
+  [ "$(cfg term.close_on_read on)" = on ] || [ -n "$s$r" ] || return 0
+  printf ' --settings %s' "$(shq "$(jq -cn --arg c "$c" --arg s "$s" --arg r "$r" --arg on "$(cfg term.close_on_read on)" --arg v "$(shq "$TERM_SH_DIR/../service") hook" '{hooks: ((if $on != "on" and $s == "" then {} else {
     PostToolUse: [{matcher: "AskUserQuestion", hooks: [{type: "command", command: $c}]}],
     UserPromptSubmit: [{hooks: [{type: "command", command: $c}]}],
-    Stop: [{hooks: [{type: "command", command: $c}]}]}
+    Stop: [{hooks: [{type: "command", command: $c}]}]} end)
     + (if $s == "" then {} else {PreToolUse: [{matcher: "AskUserQuestion|mcp__.*", hooks: [{type: "command", command: $v}]}]} end)
-    + (if $s == "all" then {SessionStart: [{hooks: [{type: "command", command: $v}]}]} else {} end))}')")"
+    + ([(if $s == "all" then {hooks: [{type: "command", command: $v}]} else empty end),
+        (if $r == "" then empty else {matcher: "compact", hooks: [{type: "command", command: $r}]} end)] | if . == [] then {} else {SessionStart: .} end))}')")"
 }
 launch_tab() { # launch_tab <sid> <command line> <match> [<window id>|new|current] [process name] [prompt word]: open, record tty/tab/window/pid, print the triple
   # <command line> is the command and its options; [prompt word] is the brief or message as one shell word
@@ -1619,8 +1631,8 @@ record_profile() { # record_profile <sid> <pid> <role> <dir>: the resume line na
 
 cmd_open() {
   local dir="" issue="" role=worker brief="" brief_file="" sid prefix line resume match entry group="" gfrom win=current out
-  local name="" place="" prompt tmux=0 tty
-  [ $# -ge 1 ] || die 2 "usage: open <dir> [--issue N] [--role worker|orchestrator|service] [--group G] [--name T] [--tmux] [--brief T|--brief-file F]"
+  local name="" place="" prompt tmux=0 tty wt=1
+  [ $# -ge 1 ] || die 2 "usage: open <dir> [--issue N] [--role worker|orchestrator|service] [--group G] [--name T] [--tmux] [--no-worktree] [--brief T|--brief-file F]"
   dir=$1; shift
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1631,6 +1643,7 @@ cmd_open() {
       --brief) optval $# "$1"; brief=${2:-}; shift 2 ;;
       --brief-file) optval $# "$1"; brief_file=${2:-}; shift 2 ;;
       --tmux) tmux=1; shift ;;
+      --no-worktree) wt=0; shift ;;
       *) die 2 "open: unknown option '$1'" ;;
     esac
   done
@@ -1681,8 +1694,14 @@ EOF
   else   # its place's window; a pane of its grid when the layout is a grid (see "Layout" in sessions.sh)
     win=$(layout_target "$place" "$role" "$group" "$(survey_json)")
   fi
-  out=""
   sid=$(be_uuid)
+  # the tab's place was found from the folder given; the session works in the worktree
+  if [ "$role$wt" = worker1 ] && [ "$(cfg worktree.workers on)" != off ]; then
+    out=$("$TERM_SH_DIR/../worktree" add "$dir" "$(tmux_base "${issue:-w-${sid%%-*}}" | sed 's/^[_-]*//')") || die 3 "no worktree for this worker, so nothing was opened (--no-worktree opens it in the folder itself)"
+    [ "$out" = "$dir" ] || note "the worker's worktree: $out"
+    dir=$out
+  fi
+  out=""
   resume="cd $(shq "$dir") && $prefix --resume $sid"
   line="cd $(shq "$dir") && $prefix --session-id $sid"
   prompt=""
@@ -2540,6 +2559,7 @@ case "$VERB" in
   resume) cmd_resume "$@" ;;
   close) cmd_close "$@" ;;
   survey) cmd_survey "$@" ;;
+  backend) term_backend ;;
   finished) cmd_finished "$@" ;;
   autoclose) cmd_autoclose "$@" ;;
   freeze) cmd_freeze "$@" ;;
@@ -2551,5 +2571,5 @@ case "$VERB" in
   names) cmd_names "$@" ;;
   forget) cmd_forget "$@" ;;
   orchestrator) cmd_orchestrator "$@" ;;
-  *) die 2 "usage: term.sh open|screen|state|probe|send|park|resume|close|finished|survey|orchestrator|freeze|thaw|reconcile|adopt|reopen|forget|regroup|names ... (see the header of this script, freeze.sh, thaw.sh and recover.sh)" ;;
+  *) die 2 "usage: term.sh open|screen|state|probe|send|park|resume|close|finished|survey|backend|orchestrator|freeze|thaw|reconcile|adopt|reopen|forget|regroup|names ... (see the header of this script, freeze.sh, thaw.sh and recover.sh)" ;;
 esac

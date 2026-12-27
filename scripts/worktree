@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# worktree: a git worktree of its own for each worker, so two workers in one repository never share a checkout.
+#   scripts/worktree add <folder> <name>   prints the folder to work in
+#   scripts/worktree remove <folder>       when its work is done; the branch stays
+# add: <folder> is a git repository, or a folder in one. The worktree is <repository>.worktrees/<name>, next to the
+#   repository, on the branch <name>: new from the default branch of origin (fetched first), else from HEAD; a
+#   branch or worktree of that name that exists is used as it is. The folder is printed as given when no
+#   worktree is needed or possible: no git repository, no commit yet, a folder in it that
+#   holds nothing git tracks, a home (its state is in .local/), or a worktree already.
+#   Files git ignores are not in a new worktree. Copied from the repository, never over a file that is there:
+#     - the local instruction and settings files of the agents (LOCAL below);
+#     - what the repository's .worktreeinclude lists: gitignore patterns, the file Claude Code reads too.
+#       Only ignored files are copied, so list what the work needs (.env, a local config).
+# remove: refuses with uncommitted or untracked files, or commits that are on no branch. Ignored files in it are
+#   deleted with it.
+# term.sh open does the add for a worker (worktree.workers=off in home.config or .local/config turns that off).
+# Exit: 0 ok, 2 usage, 3 not possible (the reason is on stderr).
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd -P)
+LOCAL="CLAUDE.local.md AGENTS.local.md AGENTS.override.md .claude/settings.local.json"
+
+die() { local c=$1; shift; echo "worktree: $*" >&2; exit "$c"; }
+as_is() { printf '%s\n' "$DIR"; exit 0; }
+usage() { die 2 "usage: worktree add <folder> <name> | worktree remove <folder>"; }
+[ $# -ge 2 ] || usage
+VERB=$1; DIR=$(cd "$2" 2>/dev/null && pwd -P) || die 2 "no such folder: $2"
+G() { git -C "$TOP" "$@"; }
+linked() { [ "$(git -C "$DIR" rev-parse --path-format=absolute --git-dir)" != "$(git -C "$DIR" rev-parse --path-format=absolute --git-common-dir)" ]; }
+
+case "$VERB" in
+add)
+  [ $# = 3 ] || usage
+  NAME=$3
+  printf '%s' "$NAME" | LC_ALL=C grep -Eq '^[A-Za-z0-9][A-Za-z0-9_-]*$' || die 2 "a name holds letters, digits, - and _ only"
+  TOP=$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null) || as_is
+  TOP=$(cd "$TOP" && pwd -P); SUB=${DIR#"$TOP"}
+  [ ! -f "$TOP/home.config" ] || as_is
+  linked && as_is
+  G rev-parse -q --verify HEAD >/dev/null || as_is
+  [ -z "$SUB" ] || [ -n "$(G ls-files -- "$DIR" | head -1)" ] || as_is
+  W="$TOP.worktrees/$NAME"
+  if G worktree list --porcelain | grep -qxF "worktree $W" && [ -d "$W" ]; then :
+  elif [ -e "$W" ]; then die 3 "$W exists and is no worktree of $TOP"
+  else
+    G worktree prune
+    if G show-ref -q --verify "refs/heads/$NAME"; then set -- "$W" "$NAME"
+    else
+      "$HERE/lib/limited" 60 git -C "$TOP" fetch -q origin >/dev/null 2>&1 || echo "worktree: origin was not fetched; starting from what is here" >&2
+      FROM=$(G symbolic-ref -q --short refs/remotes/origin/HEAD) && G rev-parse -q --verify "$FROM^{commit}" >/dev/null || FROM=HEAD
+      set -- --no-track -b "$NAME" "$W" "$FROM"
+    fi
+    mkdir -p "$TOP.worktrees" && G worktree add -q "$@" >&2 || die 3 "git could not make $W"
+  fi
+  { for f in $LOCAL; do [ -f "$TOP/$f" ] && printf '%s\0' "$f"; done
+    [ -f "$TOP/.worktreeinclude" ] && G ls-files -z --others --ignored --exclude-from="$TOP/.worktreeinclude"; } |
+  while IFS= read -r -d '' f; do
+    G check-ignore -q -- "$f" || continue
+    { [ -e "$W/$f" ] || [ -L "$W/$f" ]; } && continue
+    mkdir -p "$W/$(dirname "$f")" && cp -pP "$TOP/$f" "$W/$f" || echo "worktree: not copied: $f" >&2
+  done
+  [ -d "$W$SUB" ] || die 3 "$W has no folder ${SUB#/}"
+  printf '%s\n' "$W$SUB" ;;
+remove)
+  [ $# = 2 ] || usage
+  TOP=$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null) || die 2 "no git repository: $DIR"
+  linked || die 3 "$DIR is no worktree"
+  [ -z "$(G status --porcelain)" ] || die 3 "$TOP holds uncommitted work"
+  G symbolic-ref -q HEAD >/dev/null || [ -z "$(G rev-list -1 HEAD --not --branches --remotes)" ] || die 3 "$TOP holds commits that are on no branch"
+  M=$(git -C "$TOP" rev-parse --path-format=absolute --git-common-dir)
+  git --git-dir="$M" worktree remove "$TOP" || die 3 "git did not remove $TOP" ;;
+*) usage ;;
+esac

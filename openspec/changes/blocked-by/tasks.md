@@ -1,0 +1,3 @@
+- [x] `scripts/home-log`, `scripts/home-status`
+- [x] Skills `orchestrate`, `task`, `status`; README
+- [x] Tests in `scripts/tests/depends.test.sh`

@@ -1,6 +1,6 @@
 ---
 name: status
-description: Short, plain status of this home and its related homes in one view. Use when the owner asks "status", "what's going on", "what needs me", "what's running", "what can I close", "what is frozen", "status by unit", or at the start of orchestration.
+description: Short, plain status of this home and its related homes in one view. Use when the owner asks "status", "what's going on", "what needs me", "what's running", "what can I close", "what is frozen", "status by unit", "doctor", "check the setup", or at the start of orchestration.
 ---
 
 # status
@@ -18,6 +18,10 @@ Read only: the status itself writes nothing, and uses no tool beyond `scripts/ho
    - **Parked**: `parked`.
    - **Can close**: `review` (`status:review` and `needs-summary`).
    - **Handed on (older)**: `delegated`, an older issue here whose work runs in another home; it closes when the sweep reports that issue closed.
+   - **Waiting**: `waiting`, ready but blocked by an open issue; name the blocker (`scripts/home-log depends <n>` prints it, add `--repo` for a related home).
    - **Ready**: count of `ready`; **Inbox**: count of `inbox`; **Other**: count of `open` (no status label).
 5. Add the session-start `SWEEP` lines that matter (stale claims, base ahead) as plain sentences.
 6. Output: plain text, short, readable aloud. No tables, no links unless asked, empty groups left out. End with the one thing the owner should do first.
+
+## "doctor", "check the setup"
+Run `scripts/doctor` and nothing else of this skill. It reads only. Say in plain words what does not work and its fix, failures first; nothing wrong is one sentence. Apply a fix only on the owner's word, except a free and reversible one inside this home; a home's own `.claude/settings.json` is the owner's file.

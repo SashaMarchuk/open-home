@@ -4,6 +4,25 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.26.0] - 2026-12-28
+
+### Added
+- After a compaction a session is told to read the rules, its skill and its own issue again. A worker in a code folder gets this too (HOME-595).
+- `CLAUDE.local.md` and `AGENTS.local.md` count the same for every agent: the start report names the one the running agent does not read by itself (HOME-596). In a home made earlier, add both names to `.gitignore` before you use them.
+- Order between tasks: `home-log depends <n> --blocked-by <m>` and `home-log new --blocked-by <m>` set GitHub's own "blocked by" link, also to an issue of another repository. The queue leaves such a task and `home-status` shows it as `waiting` until the other issue closes (HOME-597).
+- `scripts/doctor` (or say "doctor"): checks that this home is set up right on this machine (tools, settings, hooks, GitHub, terminal, related homes), changes nothing and names the fix for each problem. It also finds a guard hook that is not wired into the home's `.claude/settings.json` (HOME-594).
+- `term.sh backend` prints the terminal new tabs open in.
+- `scripts/worktree`: a git worktree for one worker, with the ignored files it needs: the agents' local files, and what the repository's `.worktreeinclude` lists (HOME-598).
+
+### Changed
+- After a compaction the start report no longer runs its GitHub reads again.
+- Codex: one new hook entry (`clear|compact`). It runs after you trust it once with `/hooks`; the entries you trusted stay as they are.
+- A worker opened in a code repository works in its own worktree, `<repository>.worktrees/<home folder>-<issue>`, on a new branch. Turn it off with `worktree.workers=off`, or for one worker with `term.sh open ... --no-worktree` (HOME-598).
+
+### Fixed
+- Codex tabs: the input box of Codex 0.180 (drawn between two rules) is read, so `term.sh state`, `probe` and `send` work on it; its question about folder trust counts as a dialog (HOME-599).
+- The README named iTerm2 as the only terminal and decisions as quotes; both are as in the releases since.
+
 ## [1.25.1] - 2026-12-28
 
 ### Fixed

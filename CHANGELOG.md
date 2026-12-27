@@ -4,6 +4,11 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.25.1] - 2026-12-28
+
+### Fixed
+- Two rules in `CLAUDE.md` that 1.25.0 made longer are short again, so a home close to the 16 KiB limit passes its checks. The meaning is the same.
+
 ## [1.25.0] - 2026-12-28
 
 ### Added

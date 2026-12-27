@@ -6,6 +6,8 @@ HERE=$(cd "$(dirname "$0")/.." && pwd -P)
 . "$HERE/lib/config"
 #   session-start --surface codex   Codex (.codex/hooks.json): also records the thread id of this tab
 #                                    in .local/codex-threads/<tty> for scripts/term/term.sh
+# After a compaction (.source is "compact") it prints only what brings the rules back, reads nothing from GitHub and
+# is done at once. term.sh gives a worker in a folder outside the home this same hook, for that case only.
 SURFACE=""
 [ "${1:-}" = --surface ] && SURFACE=${2:-}
 IN=$(cat 2>/dev/null) || IN=""
@@ -42,6 +44,26 @@ codex_record() { # the thread id of the Codex session on this tty, with the code
 echo "== home: ${HOME_REPO:-?} =="
 echo "Every request gets an issue first: first call scripts/home-log new --title T --body B --start (opens and claims it); last scripts/home-log finish <n> --text ..., a question or an explanation included. Work another home owns: its one issue goes there (new --repo <its repo> --ready), none here."
 [ -z "$(cfg services.dir)" ] || printf '%s' "$IN" | "$HERE/service" hook   # who else works here, before the slow parts below
+recs_off() {
+  local r off=""
+  for r in $(rec_ids); do rec_on "$r" || off="$off${off:+, }$r"; done
+  [ -z "$off" ] || echo "recommendations off here (skip the rules and steps marked [rec: <id>] for them): $off"
+}
+if [ "$(printf '%s' "$IN" | jq -r '.source // empty' 2>/dev/null)" = compact ]; then
+  sid=$(printf '%s' "$IN" | jq -r '.session_id // empty' 2>/dev/null); mine=""
+  # the issues this session claimed and has not finished (home-log keeps one file per run)
+  [ -z "$sid" ] || mine=$(cd .local/runs 2>/dev/null && grep -lxF -- "run=$sid" * 2>/dev/null | while read -r f; do
+    printf ', %s#%s' "$(sed -n 's/^repo=//p' "$f" | head -1)" "${f##*_}"; done)
+  echo "Your context was compacted. The rules hold as before, and a summary does not replace them. Before the next step read again, from the files: $HOME_ROOT/CLAUDE.md (all of it, the home's own section too), the skill you were following, and your task's issue with its comments${mine:+ (${mine#, })}."
+  recs_off
+  exit 0
+fi
+# Local rule files of one person or machine: all count the same, whichever agent reads them.
+for f in CLAUDE.local.md AGENTS.local.md; do
+  [ -f "$f" ] || continue
+  [ "$f" = CLAUDE.local.md ] && [ "$SURFACE" != codex ] && continue   # Claude Code reads this one by itself
+  echo "Local rules of this machine: read $f now and follow it like CLAUDE.md. CLAUDE.local.md and AGENTS.local.md count the same for every agent."
+done
 # The owner's questions as counts (the texts: scripts/questions list), and interviews nobody collected. The parts
 # run at the same time, each with its own time limit and files of this start only; a part that did not finish is
 # named, never shown as zero.
@@ -67,8 +89,7 @@ i=0; while kill -0 "$sp" 2>/dev/null && [ $i -lt 40 ]; do sleep 1; i=$((i + 1));
 if kill -0 "$sp" 2>/dev/null; then kill "$sp" 2>/dev/null; echo "sweep: timed out (run scripts/home-sweep)"; fi
 # base-ahead, base-moved and drift lines always show; up to 12 other findings follow (question-closed is counted above already).
 [ -s .local/sweep.out ] && { echo "Sweep:"; grep -E '^SWEEP (base-ahead|base-moved|drift) ' .local/sweep.out; grep -vE '^SWEEP (base-ahead|base-moved|drift|question-closed) ' .local/sweep.out | sed -n '1,12p'; }
-off=""; for r in $(rec_ids); do rec_on "$r" || off="$off${off:+, }$r"; done
-[ -n "$off" ] && echo "recommendations off here (skip the rules and steps marked [rec: <id>] for them): $off"
+recs_off
 verdict=$("$HERE/limits" 2>/dev/null | cut -d' ' -f1)
 echo "limits: $(cfg limits.mode none) (${verdict:-ok})"
 if [ "$(cfg dreams.mode manual)" = daily ]; then

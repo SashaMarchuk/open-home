@@ -197,6 +197,7 @@ A base update never touches these, so put everything of yours here rather than i
 | Rules for the agent, standing approvals | the home section of `CLAUDE.md`, below the four `BUFFER` lines. A rule there may replace a base rule it names. |
 | Settings shared by everyone who uses the home | `home.config` |
 | Settings of one machine, secrets paths | `.local/config` (gitignored) |
+| Rules for the agent on one machine | `CLAUDE.local.md` or `AGENTS.local.md`, gitignored (a home made before 1.26.0 adds both names to its `.gitignore`). They count the same for every agent: Claude Code reads the first by itself, and the session-start report names whichever the running agent does not read. Do not use `AGENTS.override.md` in a home: Codex reads it instead of the home's rules. |
 | Your own scripts | `tools/` |
 | Your own skills, including topic instructions (one kind of work each) | `.claude/skills/<a name the base does not use>/`; Claude Code and Codex both read it. A skill several homes need goes to your agent's own skills folder or a plugin, not into one home. |
 | Knowledge and decisions | `wiki/`, `DECISIONS.md` |

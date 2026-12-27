@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # base-update: take a release of the base into this home. People and agents run the same command.
 #   scripts/base-update [<version>] [--dry-run]   update to <version> (older ones too), else to base.pin, else to the newest release
+#   scripts/base-update <version> --reviewed <commit>   take exactly the release a dry run showed (its last line prints this command)
 #   scripts/base-update --rollback [--dry-run]     go back to the release this home was on before its last update
 #   scripts/base-update --check [--no-fetch]       print this home's release and the target; change nothing
 # A release is a tag vX.Y.Z of the base. The base-owned file VERSION says which release a home is on.
+# Nothing is taken unseen: at a terminal an update first shows what changes and asks; anywhere else (an agent,
+# a script, CI) it refuses without --reviewed <commit>, and it refuses when the release is another commit now.
+# A tag is recorded once: when the base later points it at another commit, or removes it, it is not taken.
 # An update refuses uncommitted changes to tracked files, fetches the release tags into refs/base-tags/,
 # records the release as a merge (strategy "ours") and then sets every base-owned path of the
 # release's base.manifest to the release's exact content: the flows paths, the base block and buffer
@@ -36,13 +40,14 @@ die() { local c=$1; shift; printf 'base-update: %s\n' "$*" >&2; exit "$c"; }
 usage() {
   cat >&2 <<'EOF'
 scripts/base-update [<version>|--to <version>] [--dry-run]   update to <version>, else to base.pin, else to the newest release
+scripts/base-update <version> --reviewed <commit>             take the release a dry run showed (its last line prints this)
 scripts/base-update --rollback [--dry-run]                    go back to the release this home was on before its last update
 scripts/base-update --check [--no-fetch]                      print this home's release and the target; change nothing
 EOF
   exit 2
 }
 
-DRY=0; MODE=update; WANT=""; FETCH=1
+DRY=0; MODE=update; WANT=""; FETCH=1; REVIEWED=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
@@ -50,6 +55,7 @@ while [ $# -gt 0 ]; do
     --check) MODE=check ;;
     --no-fetch) FETCH=0 ;;
     --to) [ $# -ge 2 ] || usage; WANT=$2; shift ;;
+    --reviewed) [ $# -ge 2 ] || usage; REVIEWED=$2; shift ;;
     -h|--help) usage ;;
     -*) printf 'base-update: unknown option %s\n' "$1" >&2; usage ;;
     *) [ -z "$WANT" ] || usage; WANT=$1 ;;
@@ -57,6 +63,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ "$MODE" = update ] || [ -z "$WANT" ] || die 2 "a version goes with an update only"
+[ -z "$REVIEWED" ] || { [ "$MODE" = update ] && [ "$DRY" = 0 ]; } || die 2 "--reviewed goes with an update only"
 
 # The home: the folder above this script's scripts/ folder. Only when the script is not a file
 # (run as bash <(git show ...) to bootstrap an old home) is it the repo of the current folder.
@@ -79,11 +86,22 @@ G() { git -C "$W" "$@"; }
 
 # ---------------------------------------------------------------- versions
 is_release() { printf '%s\n' "$1" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; }
-releases() { # every release tag fetched, oldest first
-  R for-each-ref --format='%(refname:lstrip=2)' refs/base-tags/ | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1.2,1n -k2,2n -k3,3n
+# refs/base-tags/ holds each release as this home first saw it; refs/base-tags-now/ what the base has at the last fetch.
+releases() { # every release the base has now, oldest first (before the first fetch into base-tags-now: every one recorded)
+  local ns=refs/base-tags-now/
+  [ "$(R config --local --get base-update.fetched)" = true ] || ns=refs/base-tags/
+  R for-each-ref --format='%(refname:lstrip=2)' "$ns" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1.2,1n -k2,2n -k3,3n
 }
 newer() { # newer <a> <b>: a is a later release than b
   [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1.2,1n -k2,2n -k3,3n | tail -1)" = "$1" ]
+}
+tag_diff() { # tag_diff new|moved: the tags the base has now that this home has not recorded / recorded at another commit
+  { R for-each-ref --format='old %(refname:lstrip=2) %(objectname) %(*objectname)' refs/base-tags/
+    R for-each-ref --format='now %(refname:lstrip=2) %(objectname) %(*objectname)' refs/base-tags-now/; } | awk -v want="$1" '
+    { c = NF > 3 ? $4 : $3 }
+    $1 == "old" { old[$2] = c; next }
+    !($2 in old) { if (want == "new") print $2, $3; next }
+    old[$2] != c && want == "moved" { print $2 }'
 }
 tag_commit() { R rev-parse -q --verify "refs/base-tags/$1^{commit}"; }
 version_at() { # version_at <commit>: the release named by its VERSION file, or nothing
@@ -139,7 +157,7 @@ xg() { # xg <list file> <git args...>: git args -- <paths of the list>
 #   old: the base content this home is on; new: the base content it moves to. Runs in $W.
 apply() {
   local old=$1 new=$2 from=$3 to=$4 subject=$5 trailer=$6 pre f p o n path
-  pre=$(G rev-parse HEAD); LOSTREF=$old
+  pre=$(G rev-parse HEAD); LOSTREF=$old; NEWC=$new
   manifest_of "$new" > "$T/m.new"; manifest_of "$old" > "$T/m.old"
   [ -s "$T/m.new" ] || die 1 "$to has no base.manifest"
   [ -s "$T/m.old" ] || cp "$T/m.new" "$T/m.old"
@@ -252,7 +270,12 @@ apply() {
     G merge --abort >/dev/null 2>&1 || G reset -q --hard "$pre"
     die 1 "the commit failed (see above); nothing changed"
   fi
-  G diff --stat "$pre" HEAD > "$T/stat"
+  G diff --stat=200 "$pre" HEAD > "$T/stat"
+  : > "$T/runs"; : > "$T/rules"   # what the person must see: code, and text the assistant follows
+  G diff --name-only -z "$pre" HEAD | tr '\0' '\n' | while IFS= read -r f; do
+    if is_guard "$f"; then printf '%s\n' "$f" >> "$T/runs"
+    else case "$f" in *.md|.claude/*|.agents/*|.codex/*) printf '%s\n' "$f" >> "$T/rules" ;; esac; fi
+  done
   # Conflicts: the commit holds the release's file; the working tree gets the merge with its markers.
   while IFS= read -r f; do
     if [ "$f" = "CLAUDE.md (base block)" ]; then { cat "$T/b.merged"; G show HEAD:CLAUDE.md | home_of; } > "$W/CLAUDE.md"
@@ -278,6 +301,9 @@ report() { # report <from> <to> <patch name>
   if [ "$DRY" = 1 ]; then say "dry run: $from -> $to would change these files (nothing was changed):"
   else say "$from -> $to committed as $(R rev-parse --short HEAD) (not pushed):"; fi
   sed 's/^/  /' "$T/stat"
+  [ -s "$T/runs" ] && { say "of these, files that can run code on your computer or in your CI:"; sed 's/^/  /' "$T/runs"; }
+  [ -s "$T/rules" ] && { say "of these, files the assistant reads as instructions:"; sed 's/^/  /' "$T/rules"; }
+  [ "$DRY" = 1 ] && say "read any of them line by line: git diff $(R rev-parse --short=12 "$LOSTREF") $(R rev-parse --short=12 "$NEWC") -- <file>"
   if [ -s "$T/lost" ]; then
     dest="$ROOT/.local/base-update/$name.patch"
     if [ "$DRY" = 1 ]; then say "a copy of your edits to base-owned files would be saved to $dest"
@@ -349,14 +375,17 @@ mkwt() { # the dry run works in a temporary worktree; its commit is thrown away 
 }
 fetch() {
   [ "$FETCH" = 1 ] || return 0
-  R fetch -q --no-tags base '+refs/tags/v*:refs/base-tags/v*' 2> "$T/fetch.err" \
+  R fetch -q --no-tags --prune base '+refs/tags/v*:refs/base-tags-now/v*' 2> "$T/fetch.err" \
     || { sed -n '1,3p' "$T/fetch.err" >&2; die 3 "cannot reach the base ($(R remote get-url base)); nothing changed"; }
+  R config --local base-update.fetched true   # from now on an empty refs/base-tags-now/ means: the base has no release
+  tag_diff new | while read -r v o; do R update-ref "refs/base-tags/$v" "$o"; done
 }
 
 # ---------------------------------------------------------------- check
 if [ "$MODE" = check ]; then
   # Lines for people and for the sweep: current, newest, target, update (a release to take, or none),
-  # base (the base commit whose content this home is on, or none).
+  # base (the base commit whose content this home is on, or none), and, only when there are any, moved
+  # (releases that point to another commit than when this home first saw them).
   fetch
   PIN=$(cfg base.pin)
   NEWEST=$(releases | tail -1)
@@ -373,6 +402,7 @@ if [ "$MODE" = check ]; then
   echo "target ${TARGET:-none}${PIN:+ (pinned to $PIN)}"
   echo "update $UPD"
   echo "base ${BASEC:-none}"
+  MOVED=$(tag_diff moved | tr '\n' ' '); [ -z "$MOVED" ] || echo "moved ${MOVED% }"
   exit 0
 fi
 
@@ -397,6 +427,8 @@ fi
 
 # ---------------------------------------------------------------- update
 fetch
+MOVED=$(tag_diff moved | tr '\n' ' '); MOVED=${MOVED% }
+[ -z "$MOVED" ] || die 1 "the base now points $MOVED at another commit than when this home first saw it. A published release never changes, so nothing is taken. Ask the base's maintainer; only when they confirm the change: git update-ref -d refs/base-tags/<version>, then run this again"
 PIN=$(cfg base.pin)
 if [ -n "$WANT" ]; then
   TO="v${WANT#v}"; is_release "$TO" || die 2 "a version looks like 1.4.0 or v1.4.0, not '$WANT'"
@@ -407,7 +439,8 @@ else
   TO=$(releases | tail -1)
   [ -n "$TO" ] || die 1 "the base has no release yet (no tag vX.Y.Z)"
 fi
-TOC=$(tag_commit "$TO") || die 1 "the base has no release $TO (releases: $(releases | tr '\n' ' '))"
+TOC=""; releases | grep -qxF -- "$TO" && TOC=$(tag_commit "$TO")
+[ -n "$TOC" ] || die 1 "the base has no release $TO (releases: $(releases | tr '\n' ' '))"
 
 if [ -n "$CUR" ]; then
   OLDC=$(tag_commit "$CUR") || die 1 "VERSION says $CUR, but the base has no tag $CUR; restore VERSION from git history"
@@ -420,9 +453,20 @@ else
   FROM="unreleased-$(R rev-parse --short "$OLDC")"
   for v in $(releases); do [ "$(tag_commit "$v")" = "$OLDC" ] && FROM=$v; done
 fi
-{ is_release "$FROM" && newer "$FROM" "$TO"; } || changelog "$FROM" "$TO" "$TOC"
+SHOWN=0
+if [ "$DRY" = 0 ] && [ -z "$REVIEWED" ]; then
+  { [ -t 0 ] && [ -t 1 ]; } || die 1 "nothing changed: an update is taken only after its owner has seen it. Run scripts/base-update ${TO#v} --dry-run, show the owner what it prints, and on their yes run the command in its last line"
+  c=$(mktemp "${TMPDIR:-/tmp}/base-update.XXXXXX") || exit 1
+  cp "$0" "$c" && BASE_UPDATE_COPY=1 BASE_UPDATE_ASK=1 bash "$c" "$TO" --dry-run --no-fetch || exit $?
+  printf 'base-update: take %s now? Type yes: ' "$TO"; read -r a || a=""
+  [ "$a" = yes ] || die 1 "nothing changed"
+  REVIEWED=$TOC; SHOWN=1
+fi
+[ "$DRY" = 1 ] || [ "$REVIEWED" = "$TOC" ] || die 1 "nothing changed: $TO is commit $TOC, not the reviewed $REVIEWED. Run the dry run again and show the owner what it prints"
+[ "$SHOWN" = 1 ] || { is_release "$FROM" && newer "$FROM" "$TO"; } || changelog "$FROM" "$TO" "$TOC"
 [ "$DRY" = 1 ] && mkwt
 apply "$OLDC" "$TOC" "$FROM" "$TO" "base-update: $FROM -> $TO" "Base-Update: $FROM -> $TO"
 report "$FROM" "$TO" "$FROM-to-$TO-$(date -u +%Y%m%dT%H%M%SZ)"
+[ "$DRY" = 1 ] && [ "${BASE_UPDATE_ASK:-}" != 1 ] && say "after the owner's yes, to take exactly this: scripts/base-update ${TO#v} --reviewed $TOC"
 [ "$DRY" = 0 ] && { [ -s "$T/conflict" ] || [ -s "$T/held" ]; } && exit 4
 exit 0

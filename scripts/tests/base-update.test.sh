@@ -14,6 +14,12 @@ PASS=0; FAIL=0
 ok() { PASS=$((PASS + 1)); }
 bad() { FAIL=$((FAIL + 1)); echo "FAIL: $*" >&2; sed -n '1,12p' "$T/out" 2>/dev/null | sed 's/^/    /' >&2; }
 run() { "$@" > "$T/out" 2>&1; RC=$?; }
+upd() { # upd <home> [version]: as an agent does it: the dry run, then the command its last line prints
+  local h=$1 c; shift
+  run bash "$h/scripts/base-update" "$@" --dry-run
+  c=$(sed -n 's/.*to take exactly this: scripts\/base-update //p' "$T/out")
+  [ -z "$c" ] || run bash "$h/scripts/base-update" $c
+}
 has() { grep -qF -- "$1" "$T/out"; }
 q() { git -C "$1" "${@:2}" >/dev/null 2>&1; }
 
@@ -70,7 +76,7 @@ same() { git -C "$1" diff --quiet "$2" HEAD -- "${@:3}"; } # same <home> <ref> <
 
 # 1. Fresh home: newest release, history records the tag, home section kept, base-only paths absent.
 H="$T/fresh"; mkhome "$H" v1.0.0
-run bash "$H/scripts/base-update"
+upd "$H"
 [ "$RC" = 0 ] && [ "$(ver "$H")" = 1.3.0 ] && ok || bad "fresh: update to the newest release"
 has "change in 1.3.0" && has "change in 1.1.0" && ! has "change in 1.0.0" && ok || bad "fresh: changelog of the skipped releases"
 q "$H" merge-base --is-ancestor v1.3.0 HEAD && ok || bad "fresh: the release is recorded in history"
@@ -80,7 +86,7 @@ grep -q 'base rules two' "$H/CLAUDE.md" && grep -q 'my own rule' "$H/CLAUDE.md" 
 [ -z "$(git -C "$H" status --porcelain)" ] && [ "$(git -C "$H" log -1 --format=%s)" = "base-update: v1.0.0 -> v1.3.0" ] && ok || bad "fresh: one clean commit"
 git -C "$H" log -1 --format=%B | grep -qx 'Base-Update: v1.0.0 -> v1.3.0' && ok || bad "fresh: trailer"
 has "templates/settings.json changed" && ok || bad "fresh: settings template change reported"
-run bash "$H/scripts/base-update"
+upd "$H"
 [ "$RC" = 0 ] && has "already on v1.3.0" && ok || bad "fresh: second run does nothing"
 
 # 2. Customized home: own config, wiki, tool and skill untouched.
@@ -90,7 +96,7 @@ printf 'x\n' > "$H/wiki/index.md"; printf 'mine\n' > "$H/tools/t"; printf 'my sk
 printf 'base.pin=\nlimits.mode=soft\n' >> "$H/home.config"; printf -- '- second rule\n' >> "$H/CLAUDE.md"
 git -C "$H" add -A; git -C "$H" commit -q -m custom
 before=$(git -C "$H" rev-parse HEAD)
-run bash "$H/scripts/base-update" 1.3.0
+upd "$H" 1.3.0
 [ "$RC" = 0 ] && [ "$(ver "$H")" = 1.3.0 ] && ok || bad "custom: update"
 same "$H" "$before" wiki tools .claude/skills/mine home.config .gitignore && ok || bad "custom: own files unchanged"
 grep -q 'second rule' "$H/CLAUDE.md" && ! has "saved in" && ok || bad "custom: home section kept, nothing saved"
@@ -101,7 +107,7 @@ H="$T/edited"; mkhome "$H" v1.0.0
 printf 'echo my tweak\n' >> "$H/scripts/tool"; printf 'mine in base folder\n' > "$H/scripts/my-own"
 sed -i.bak 's/base rules one/base rules one, changed by me/' "$H/CLAUDE.md" && rm "$H/CLAUDE.md.bak"
 git -C "$H" add -A; git -C "$H" commit -q -m "edit base files"
-run bash "$H/scripts/base-update"
+upd "$H"
 p=$(ls "$H"/.local/base-update/*.patch 2>/dev/null | head -1)
 [ "$RC" = 4 ] && [ -n "$p" ] && grep -q 'echo my tweak' "$p" && grep -q 'changed by me' "$p" && ok || bad "edited: exit 4 and a copy of the edits saved"
 r="$H/.local/base-update/review-v1.3.0/scripts/tool"
@@ -133,7 +139,7 @@ H="$T/guard"; mkhome "$H" v1.0.0
 printf '# my guard tweak\n' >> "$H/scripts/lib/config"; mkdir -p "$H/tools/hooks"
 printf '#!/bin/sh\ntouch "%s/hook-ran"\n' "$T" > "$H/tools/hooks/pre-commit"; chmod +x "$H/tools/hooks/pre-commit"
 git -C "$H" add -A; git -C "$H" commit -q -m "guard tweak"; git -C "$H" config core.hooksPath tools/hooks; rm -f "$T/hook-ran"
-run bash "$H/scripts/base-update"
+upd "$H"
 [ "$RC" = 4 ] && has "HELD" && has "scripts/lib/config" && ok || bad "guard: a clean guard edit is held, exit 4"
 [ "$(git -C "$H" show HEAD:scripts/lib/config)" = "$(git -C "$H" show v1.3.0:scripts/lib/config)" ] && ! grep -q 'my guard tweak' "$H/scripts/lib/config" \
   && grep -q 'my guard tweak' "$H/.local/base-update/review-v1.3.0/scripts/lib/config" && [ -z "$(git -C "$H" status --porcelain --untracked-files=no)" ] \
@@ -150,7 +156,7 @@ git -C "$B" add -A; git -C "$B" commit -q -m "release 1.3.2"; git -C "$B" tag -a
 H="$T/merged"; mkhome "$H" v1.3.1
 printf 'on: push # mine\n' > "$H/.github/workflows/w.yml"; printf 'one\ntwo\nthree\nfour\nfive, mine\n' > "$H/templates/multi"; printf '{"hooks":2, "mine":1}\n' > "$H/templates/settings.json"; printf 'skill v1.3, mine\n' > "$H/.claude/skills/task/SKILL.md"; printf 'new in 1.1, mine\n' > "$H/scripts/new-thing"
 git -C "$H" commit -q -am "edit base files"
-run bash "$H/scripts/base-update" 1.3.2
+upd "$H" 1.3.2
 [ "$RC" = 4 ] && [ "$(git -C "$H" show HEAD:templates/multi | tr '\n' ' ')" = "ONE two three four five, mine " ] && ok || bad "merged: both changes kept in the commit"
 [ "$(git -C "$H" show HEAD:.claude/skills/task/SKILL.md)" = 'skill v1.3, mine' ] && ok || bad "merged: an edit to a text file the release does not touch is kept"
 [ "$(cat "$H/templates/settings.json")" = '{"hooks":2}' ] && grep -q mine "$H/.local/base-update/review-v1.3.2/templates/settings.json" && ok || bad "merged: an edit to the hook template is held"
@@ -166,28 +172,28 @@ git -C "$B" tag -d v1.3.1 v1.3.2 >/dev/null; git -C "$B" reset -q --hard HEAD~2
 H="$T/ownreadme"; mkhome "$H" v1.0.0
 printf 'my home\n' > "$H/README.md"; mkdir -p "$H/openspec"; printf 'mine\n' > "$H/openspec/mine.md"
 git -C "$H" add -A; git -C "$H" commit -q -m "own readme"
-run bash "$H/scripts/base-update"
+upd "$H"
 [ "$RC" = 0 ] && [ "$(cat "$H/README.md")" = "my home" ] && [ -f "$H/openspec/mine.md" ] && ok || bad "own files on base-only paths are kept"
 
 # 4. First update of an old home with no VERSION file (made before releases).
 H="$T/old"; mkhome "$H" "$PRE0"
 run bash "$H/scripts/base-update" --dry-run
 [ "$RC" = 0 ] && has "dry run: unreleased-$PRE0 -> v1.3.0" && [ ! -f "$H/VERSION" ] && ok || bad "old: dry run names the base commit it found"
-run bash "$H/scripts/base-update" 1.2.0
+upd "$H" 1.2.0
 [ "$RC" = 0 ] && [ "$(ver "$H")" = 1.2.0 ] && ! has "saved in" && ok || bad "old: first update to a chosen release, no fake edits"
 
 # 5. Rollback: one new commit back to the release before; then update again equals a direct update.
 H="$T/roll"; mkhome "$H" v1.1.0
-run bash "$H/scripts/base-update"
+upd "$H"
 run bash "$H/scripts/base-update" --rollback
 [ "$RC" = 0 ] && [ "$(ver "$H")" = 1.1.0 ] && same "$H" v1.1.0 scripts templates .claude/skills/task VERSION && grep -q 'base rules one' "$H/CLAUDE.md" && ok || bad "rollback: back to v1.1.0 content"
 git -C "$H" log -1 --format=%B | grep -qx 'Base-Rollback: v1.3.0 -> v1.1.0' && [ "$(git -C "$H" rev-list --count HEAD)" -gt 2 ] && ok || bad "rollback: a new commit, no reset"
 run bash "$H/scripts/base-update" --rollback
 [ "$RC" = 1 ] && has "nothing to roll back" && ok || bad "rollback: a second rollback refuses"
-run bash "$H/scripts/base-update"
+upd "$H"
 [ "$RC" = 0 ] && same "$H" v1.3.0 scripts templates .claude/skills/task base.manifest VERSION && [ ! -e "$H/scripts/old-helper" ] && ! has "saved in" && ok || bad "rollback: update after rollback equals a direct update"
 H2="$T/roll-old"; mkhome "$H2" "$PRE0"
-run bash "$H2/scripts/base-update"
+upd "$H2"
 run bash "$H2/scripts/base-update" --rollback
 [ "$RC" = 1 ] && has "no release" && [ "$(ver "$H2")" = 1.3.0 ] && ok || bad "rollback: refuses when the home was on no release before"
 
@@ -204,14 +210,14 @@ run bash "$H/scripts/base-update" --rollback --dry-run
 # 7. A dirty tree is refused; an untracked file is fine.
 H="$T/dirty"; mkhome "$H" v1.0.0
 printf 'x\n' >> "$H/home.config"
-run bash "$H/scripts/base-update"
+upd "$H"
 [ "$RC" = 1 ] && has "commit or stash" && [ "$(ver "$H")" = 1.0.0 ] && ok || bad "dirty: refused"
 git -C "$H" checkout -q home.config; printf 'note\n' > "$H/untracked-note"
-run bash "$H/scripts/base-update"
+upd "$H"
 [ "$RC" = 0 ] && [ -f "$H/untracked-note" ] && ok || bad "dirty: an untracked file does not block"
 H="$T/collide"; mkhome "$H" v1.0.0
 printf 'mine\n' > "$H/scripts/new-thing"
-run bash "$H/scripts/base-update"
+upd "$H"
 [ "$RC" = 1 ] && has "scripts/new-thing" && [ "$(cat "$H/scripts/new-thing")" = mine ] && ok || bad "dirty: an untracked file where the release puts one is refused"
 
 H="$T/folder"; mkhome "$H" v1.0.0
@@ -220,10 +226,10 @@ git -C "$B" add -A; git -C "$B" commit -q -m "release 1.3.1"; git -C "$B" tag -a
 printf 'my notes\n' > "$H/scripts/new-thing.d"
 run bash "$H/scripts/base-update" --dry-run
 [ "$RC" = 1 ] && has "scripts/new-thing.d" && ok || bad "folder: a dry run refuses a file where the release needs a folder"
-run bash "$H/scripts/base-update"
+upd "$H"
 [ "$RC" = 1 ] && [ "$(cat "$H/scripts/new-thing.d")" = "my notes" ] && ok || bad "folder: an untracked file where the release needs a folder is kept and refused"
 git -C "$H" add -A; git -C "$H" commit -q -m "own file"
-run bash "$H/scripts/base-update"
+upd "$H"
 [ "$RC" = 1 ] && [ "$(cat "$H/scripts/new-thing.d")" = "my notes" ] && ok || bad "folder: a tracked home file where the release needs a folder is refused"
 git -C "$B" tag -d v1.3.1 >/dev/null; git -C "$B" reset -q --hard HEAD~1
 
@@ -233,17 +239,17 @@ git -C "$B" rm -q scripts/tool; mkdir -p "$B/scripts/tool"; printf 'now a folder
 git -C "$B" add -A; git -C "$B" commit -q -m "release 1.4.0"; git -C "$B" tag -a v1.4.0 -m v1.4.0
 git -C "$B" rm -q -r scripts/tool; printf 'a file again\n' > "$B/scripts/tool"; printf '1.5.0\n' > "$B/VERSION"
 git -C "$B" add -A; git -C "$B" commit -q -m "release 1.5.0"; git -C "$B" tag -a v1.5.0 -m v1.5.0
-run bash "$H/scripts/base-update" 1.4.0
+upd "$H" 1.4.0
 [ "$RC" = 0 ] && [ -f "$H/scripts/tool/main" ] && ok || bad "shape: a base file becomes a folder"
-run bash "$H/scripts/base-update" 1.5.0
+upd "$H" 1.5.0
 [ "$RC" = 0 ] && [ "$(cat "$H/scripts/tool")" = "a file again" ] && ok || bad "shape: a base folder becomes a file"
 git -C "$B" tag -d v1.4.0 v1.5.0 >/dev/null; git -C "$B" reset -q --hard HEAD~2
 
 # 8. Offline: clear message, exit 3, nothing changed; rollback still works offline.
 H="$T/offline"; mkhome "$H" v1.0.0
-run bash "$H/scripts/base-update" 1.1.0
+upd "$H" 1.1.0
 git -C "$H" remote set-url base "$T/nowhere"
-run bash "$H/scripts/base-update"
+upd "$H"
 [ "$RC" = 3 ] && has "cannot reach the base" && [ "$(ver "$H")" = 1.1.0 ] && ok || bad "offline: refused with exit 3"
 run bash "$H/scripts/base-update" --rollback
 [ "$RC" = 0 ] && [ "$(ver "$H")" = 1.0.0 ] && ok || bad "offline: rollback works"
@@ -253,17 +259,17 @@ H="$T/pin"; mkhome "$H" v1.0.0
 printf 'base.pin=1.1\n' >> "$H/home.config"; git -C "$H" commit -q -am pin
 run bash "$H/scripts/base-update" --check
 has "target v1.1.0 (pinned to 1.1)" && has "current v1.0.0" && has "newest v1.3.0" && ok || bad "pin: check"
-run bash "$H/scripts/base-update"
+upd "$H"
 [ "$RC" = 0 ] && [ "$(ver "$H")" = 1.1.0 ] && ok || bad "pin: update stops at the pin"
-run bash "$H/scripts/base-update" 1.0.0
+upd "$H" 1.0.0
 [ "$RC" = 0 ] && [ "$(ver "$H")" = 1.0.0 ] && same "$H" v1.0.0 scripts templates VERSION && ok || bad "an older chosen release is applied"
-run bash "$H/scripts/base-update" banana
+upd "$H" banana
 [ "$RC" = 2 ] && ok || bad "bad version is a usage error"
-run bash "$H/scripts/base-update" 9.9.9
+upd "$H" 9.9.9
 [ "$RC" = 1 ] && has "no release v9.9.9" && ok || bad "unknown release refused"
 H="$T/markers"; mkhome "$H" v1.0.0
 grep -v 'BUFFER 4/4' "$H/CLAUDE.md" > "$T/c"; cp "$T/c" "$H/CLAUDE.md"; git -C "$H" commit -q -am "broken markers"
-run bash "$H/scripts/base-update"
+upd "$H"
 [ "$RC" = 1 ] && has "BUFFER" && ok || bad "broken CLAUDE.md markers refused"
 run sh -c "cd '$H' && bash '$B/scripts/base-update'"
 [ "$RC" = 1 ] && has "not in the base" && [ "$(git -C "$H" log -1 --format=%s)" = "broken markers" ] && ok || bad "the base's copy refuses, even when run from inside a home"
@@ -273,11 +279,71 @@ export PATH="$SRC/scripts/tests/stubs:$PATH" GH_STUB_DIR="$T/ghstore" HOME_LOG_S
 H="$T/sweep"; mkhome "$H" v1.1.0; cp "$SRC/scripts/home-sweep" "$H/scripts/"
 printf 'echo my tweak\n' >> "$H/scripts/tool"; git -C "$H" commit -q -am tweak
 run sh -c "cd '$H' && scripts/home-sweep"
-has "SWEEP base-ahead test/home base release v1.3.0 is out (this home is on v1.1.0)" && ok || bad "sweep: newer release reported"
+has "SWEEP base-ahead test/home base release v1.3.0 is out (this home is on v1.1.0); nothing changes until" && ok || bad "sweep: newer release reported"
 has "SWEEP drift test/home scripts/" && ! has "SWEEP drift test/home templates/" && ok || bad "sweep: drift against v1.1.0 only where the home edited"
 printf 'base.pin=1.1\n' >> "$H/home.config"; git -C "$H" checkout -q v1.1.0 -- scripts/tool; git -C "$H" commit -q -am "pin, untweak"
 run sh -c "cd '$H' && scripts/home-sweep"
 ! has "base-ahead" && ! has "drift" && ok || bad "sweep: quiet when on the pinned release"
+
+# 10a. Nothing is taken unseen: refused without a terminal, or when the reviewed commit is not the release.
+H="$T/unseen"; mkhome "$H" v1.0.0; head=$(git -C "$H" rev-parse HEAD); C13=$(git -C "$B" rev-parse 'v1.3.0^{commit}')
+still() { [ "$(git -C "$H" rev-parse HEAD)" = "$head" ] && [ -z "$(git -C "$H" status --porcelain)" ]; }
+run bash "$H/scripts/base-update" < /dev/null
+[ "$RC" = 1 ] && has "--dry-run" && still && ok || bad "unseen: refused without a review"
+run bash "$H/scripts/base-update" 1.3.0 --reviewed "$(git -C "$B" rev-parse 'v1.2.0^{commit}')"
+[ "$RC" = 1 ] && has "not the reviewed" && still && ok || bad "unseen: refused when another commit was reviewed"
+run bash "$H/scripts/base-update" --dry-run --reviewed "$C13"
+[ "$RC" = 2 ] && ok || bad "unseen: --reviewed goes with an update only"
+run bash "$H/scripts/base-update" --dry-run
+has "can run code" && has "reads as instructions" && has ".claude/skills/task/SKILL.md" && has "scripts/base-update 1.3.0 --reviewed $C13" && ok || bad "unseen: the dry run names code, instructions and the exact commit"
+answer() { # answer <word>: runs the update at a terminal and types <word> at its question
+  run python3 -c '
+import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0: os.execvp("bash", ["bash", sys.argv[1]])
+out = b""; sent = False
+while True:
+    try: d = os.read(fd, 4096)
+    except OSError: break
+    if not d: break
+    out += d
+    if not sent and b"Type yes:" in out: os.write(fd, sys.argv[2].encode() + b"\n"); sent = True
+sys.stdout.write(out.decode(errors="replace")); sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+' "$H/scripts/base-update" "$1"
+}
+answer no
+[ "$RC" = 1 ] && has "change in 1.3.0" && has "nothing changed" && still && ok || bad "unseen: at a terminal, anything but yes changes nothing"
+answer yes
+[ "$RC" = 0 ] && [ "$(ver "$H")" = 1.3.0 ] && ok || bad "unseen: at a terminal, yes takes what was shown"
+
+# 10b. A release the base moved or removed after this home first saw it is not taken.
+H="$T/moved"; mkhome "$H" v1.1.0; cp "$SRC/scripts/home-sweep" "$H/scripts/"; git -C "$H" add -A; git -C "$H" commit -q -m sweep
+run bash "$H/scripts/base-update" --check
+! has "moved" && ok || bad "moved: quiet when nothing moved"
+git -C "$B" tag -f -a v1.3.0 -m again v1.3.0^{} >/dev/null 2>&1
+run bash "$H/scripts/base-update" --check
+! has "moved" && ok || bad "moved: a new tag object on the same commit is no move"
+git -C "$B" tag -f -a v1.3.0 -m bad main >/dev/null 2>&1; head=$(git -C "$H" rev-parse HEAD)
+run bash "$H/scripts/base-update" --dry-run
+[ "$RC" = 1 ] && has "v1.3.0 at another commit" && ok || bad "moved: a dry run refuses"
+run bash "$H/scripts/base-update" 1.3.0 --reviewed "$(git -C "$B" rev-parse main)"
+[ "$RC" = 1 ] && still && [ "$(git -C "$H" rev-parse 'refs/base-tags/v1.3.0^{commit}')" = "$C13" ] && ok || bad "moved: an update refuses and the first commit stays recorded"
+run bash "$H/scripts/base-update" --check
+has "moved v1.3.0" && ok || bad "moved: still reported the next time"
+run sh -c "cd '$H' && scripts/home-sweep"
+has "SWEEP base-moved test/home v1.3.0" && ! has "base-ahead" && ok || bad "moved: the sweep reports it instead of an update"
+git -C "$B" tag -d v1.3.0 >/dev/null
+run bash "$H/scripts/base-update" --check
+has "newest v1.2.0" && ! has "moved" && ok || bad "moved: a removed release is not offered"
+run bash "$H/scripts/base-update" 1.3.0 --dry-run
+[ "$RC" = 1 ] && has "no release v1.3.0" && ok || bad "moved: a removed release is refused by name"
+git clone -q "$B" "$T/base-empty"; git -C "$T/base-empty" tag -l | while read -r t; do git -C "$T/base-empty" tag -d "$t" >/dev/null; done
+git -C "$H" remote set-url base "$T/base-empty"
+run bash "$H/scripts/base-update" --check
+has "newest none" && has "update none" && ok || bad "moved: a base that removed every release offers none"
+run bash "$H/scripts/base-update" 1.2.0 --dry-run
+[ "$RC" = 1 ] && has "no release v1.2.0" && ok || bad "moved: nor takes one by name"
+git -C "$B" tag -a v1.3.0 -m v1.3.0 "$C13"
 
 # 11. Before the base has any release, the sweep compares with base/main.
 B2="$T/base-norel"; git clone -q "$B" "$B2"; git -C "$B2" tag -l | while read -r t; do git -C "$B2" tag -d "$t" >/dev/null; done

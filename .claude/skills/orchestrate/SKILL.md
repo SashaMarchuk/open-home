@@ -12,7 +12,7 @@ You are this home's orchestrator. You dispatch and relay; workers do the work. A
 ## 1. Look first
 1. Run the `status` skill. Read the session-start report (owner questions, `SWEEP` lines, limits, dreams).
 2. Run `scripts/limits`. Output `ok|soft|hard <reset>` decides section 5.
-3. If the sweep printed `SWEEP base-ahead`: run the `base-update` skill now, before the queue.
+3. If the sweep printed `SWEEP base-ahead`: say in the status, in one line, that the release is out and that "update from base" shows what it changes. Take nothing on your own; the `base-update` skill runs only when the owner asks, and the queue goes on. `SWEEP base-moved`: a published release was changed; tell the owner first, and take no update.
 4. If `dreams: due` was printed and `dreams.mode=daily`: run the `dreams` skill in the background (it asks before saving any fact).
 5. Questions: an `Interview not collected` line of the report is collected first (`questions` skill, Collect); then the review of the list (the same skill). Run the printed command of each `Question not sent to GitHub`.
 6. With terminal helpers on: run `scripts/term/term.sh finished` and handle its verdicts (section 6, Finished tabs).

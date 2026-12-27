@@ -55,7 +55,8 @@ Write every answer and default as `key=value` lines (repeatable keys one per lin
 ## Finish
 Once every asked key is answered; the person's language, plain words, no key or file names. Quoted sentences are fixed: translate faithfully, never shorten.
 - **Summary**, as bullets:
-  - "Improvements to this setup can be pulled later from: <base.url>"
+  - "New versions of this setup come from <base.url>. When one is out, the assistant tells you at the start of a session. Nothing changes until you say 'update from base', see what is new and say yes."
+  - Only when <base.url> is on github.com: "To hear about new versions by GitHub notification too: open that page, then Watch, Custom, Releases."
   - "Language: <files language> for files, <their language> with you"
   - On a computer: "When a task needs its own window, the assistant opens a new terminal tab for it" when on, "The assistant does not open terminal tabs for you" when off.
   - A board: "Team board: <name>; the assistant reads it and asks before changing anything there".

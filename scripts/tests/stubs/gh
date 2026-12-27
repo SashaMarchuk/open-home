@@ -11,7 +11,7 @@ Login: "owner". A comment is by "owner" (association OWNER) unless its file entr
 or an "association". Errors exit 1 with a message on stderr, like the real CLI. A call matching the regex $GH_STUB_FAIL_MATCH fails with
 $GH_STUB_FAIL_MESSAGE (default an HTTP 502).
 """
-import fcntl, json, os, re, subprocess, sys, time
+import fcntl, json, os, re, subprocess, sys, time, zlib
 from datetime import datetime, timezone
 from urllib.parse import urlsplit, parse_qs, unquote
 
@@ -87,8 +87,20 @@ class Store:
         die("gh: Not Found (HTTP 404)")
 
 
-def public_issue(owner, repo, i):
-    o = {k: v for k, v in i.items() if k != "comments"}
+def issue_id(owner, repo, n):
+    return zlib.crc32(f"{owner}/{repo}".encode()) * 10000 + n
+
+
+def blockers_of(st, i):
+    return [(b[0], b[1], st.get(*b)) for b in i.get("blocked_by", [])]
+
+
+def public_issue(owner, repo, i, st=None):
+    o = {k: v for k, v in i.items() if k not in ("comments", "blocked_by")}
+    o["id"] = issue_id(owner, repo, i["number"])
+    if st:
+        bs = blockers_of(st, i)
+        o["issue_dependencies_summary"] = {"blocked_by": sum(b[2]["state"] == "open" for b in bs), "total_blocked_by": len(bs)}
     o["comments"] = len(i["comments"])
     o["labels"] = [{"name": n} for n in i["labels"]]
     o["html_url"] = issue_url(owner, repo, i["number"])
@@ -202,7 +214,7 @@ def route(st, method, path, q, body):
                 continue
             if any(w not in i["labels"] for w in want):
                 continue
-            out.append(public_issue(owner, repo, i))
+            out.append(public_issue(owner, repo, i, st))
         return sorted(out, key=lambda x: -x["number"])
     if rest == "/issues" and method == "POST":
         if not body.get("title"):
@@ -219,7 +231,7 @@ def route(st, method, path, q, body):
     if m:
         i = st.get(owner, repo, int(m.group(1)))
         if method == "GET":
-            return public_issue(owner, repo, i)
+            return public_issue(owner, repo, i, st)
         if method == "PATCH":
             for k in ("title", "body", "state", "state_reason"):
                 if k in body:
@@ -230,6 +242,20 @@ def route(st, method, path, q, body):
             i["updated_at"] = now()
             st.put(owner, repo, i)
             return public_issue(owner, repo, i)
+    m = re.fullmatch(r"/issues/(\d+)/dependencies/blocked_by(?:/(\d+))?", rest)
+    if m:
+        i = st.get(owner, repo, int(m.group(1)))
+        if method == "GET":
+            return [public_issue(o, r, b) for o, r, b in blockers_of(st, i)]
+        want = int(m.group(2) or body.get("issue_id", 0))
+        found = [(o, r, b["number"]) for o, r in (d.split("__", 1) for d in sorted(os.listdir(D)) if "__" in d and os.path.isdir(os.path.join(D, d)))
+                 for b in st.issues(o, r) if issue_id(o, r, b["number"]) == want]
+        have = [tuple(b) for b in i.get("blocked_by", [])]
+        if not found or (method == "POST") == (found[0] in have):
+            die("gh: Validation Failed (HTTP 422)")
+        i["blocked_by"] = have + found if method == "POST" else [b for b in have if b != found[0]]
+        st.put(owner, repo, i)
+        return public_issue(owner, repo, i, st)
     m = re.fullmatch(r"/issues/(\d+)/comments", rest)
     if m:
         i = st.get(owner, repo, int(m.group(1)))

@@ -4,6 +4,11 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.24.0] - 2026-12-27
+
+### Added
+- Dreams offers a standing approval for an action you keep approving: after three yeses in at least two sessions with the same limits and no "no" in between, as one question. Internal, reversible actions only; it is written down only after your yes to that question, never by merging the Dreams pull request (HOME-586).
+
 ## [1.23.0] - 2026-12-28
 
 ### Added

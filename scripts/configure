@@ -141,9 +141,12 @@ guard.boundary_terms="
 HOME_FIELDS="owner.names home.domain home.boundary plugins accounts.multi"
 
 device_ok() { # terminal helpers need macOS, osascript and iTerm2; or tmux with term.backend=tmux (any terminal, any OS)
-  local b
-  b=$(sed -n 's/^[[:space:]]*term\.backend[[:space:]]*=[[:space:]]*//p' "$ROOT/.local/config" 2>/dev/null | tail -1)
-  [ -n "$b" ] || b=$( { [ -n "${ANS:-}" ] && [ -f "$ANS" ] && ans term.backend; } 2>/dev/null)
+  # the term.backend that will be in force: the last --set of this run (an empty value unsets it), else the answers file,
+  # else what .local/config holds already
+  local b="" a found=0
+  for a in ${SETS[@]+"${SETS[@]}"}; do case "$a" in term.backend=*) b=${a#*=}; found=1 ;; esac; done
+  if [ "$found" = 0 ] && [ -n "$ANS" ] && [ -f "$ANS" ] && ans_has term.backend; then b=$(ans term.backend); found=1; fi
+  [ "$found" = 1 ] || b=$(sed -n 's/^[[:space:]]*term\.backend[[:space:]]*=[[:space:]]*//p' "$ROOT/.local/config" 2>/dev/null | sed 's/[[:space:]].*$//' | tail -1)
   if [ "$b" = tmux ]; then command -v tmux >/dev/null 2>&1; return; fi
   [ "$(uname -s)" = Darwin ] || return 1
   command -v osascript >/dev/null 2>&1 || return 1

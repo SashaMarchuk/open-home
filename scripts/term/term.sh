@@ -964,7 +964,7 @@ resolve() { # resolve <target> [any]: sets T_*; "any" also accepts a closed regi
 
 adopt_target() { # adopt_target <target>: after resolve; verify a tab the owner opened by hand
   local name pids n cmd sid cwd sf s_sid s_status s_cwd s_name prof s_pdir ct
-  case "$1" in /dev/tty*|tty*) ;; *) die 2 "--adopt needs an explicit tty, not '$1'" ;; esac
+  tty_ok "${1#/dev/}" || die 2 "--adopt needs an explicit tty, not '$1'"
   if [ "$T_REG" = 1 ]; then
     [ "$T_ADOPTED" = 1 ] || die 2 "the tab on $T_TTY is in this home's registry already; drop --adopt"
     return 0

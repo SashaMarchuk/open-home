@@ -47,6 +47,13 @@ check "survey lists the tab by its tty" sh -c "/bin/bash '$TERM_SH' survey --jso
 check "state reads the tab" sh -c "/bin/bash '$TERM_SH' state '$tty_a' >/dev/null 2>&1; [ \$? -ne 2 ]"
 check "survey reads the session's folder (lsof, else /proc)" sh -c "/bin/bash '$TERM_SH' survey --json 2>/dev/null | grep -q '$(cd "$W1" && pwd -P)'"
 
-[ "$FAIL" -eq 0 ] || { echo "--- open.err"; cat "$T/open.err"; echo "--- registry windows"; jq -c "[.[] | .window]" "$HOME_ROOT/.local/registry.json"; } >&2
+# a tab opened by hand: --adopt takes its tty (pts/N on Linux). The stand-in shows no Claude Code screen, so close may still
+# refuse, but never because of the tty's name
+h=$(tmux new-window -d -t '=Group-Two:' -c "$W2" -P -F '#{pane_tty}' "exec '$T/bin/claude'")
+ts close "$h" --adopt >"$T/adopt.out" 2>&1; ts close "${h#/dev/}" --adopt >>"$T/adopt.out" 2>&1
+check "--adopt answered for the hand-opened tab" [ -s "$T/adopt.out" ]
+check "--adopt accepts the tty, with and without /dev/" sh -c "! grep -qE 'explicit tty|not a tty' '$T/adopt.out'"
+
+[ "$FAIL" -eq 0 ] || { echo "--- adopt"; cat "$T/adopt.out"; echo "--- open.err"; cat "$T/open.err"; echo "--- registry windows"; jq -c "[.[] | .window]" "$HOME_ROOT/.local/registry.json"; } >&2
 echo "tmux-real: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

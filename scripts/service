@@ -67,7 +67,7 @@ find_me() { # ME_PID, ME_KIND, ME_TTY: the nearest claude or codex process above
     cmd=$(ps -o command= -p "$pid" 2>/dev/null) || return 0
     b=$(base_name "$cmd")
     case "$b" in codex) ME_KIND=codex ;; claude|"$own") ME_KIND=claude ;; esac
-    if [ -n "$ME_KIND" ]; then ME_PID=$pid; ME_TTY=$(ps -o tty= -p "$pid" 2>/dev/null | tr -d ' '); case "$ME_TTY" in *[!A-Za-z0-9]*) ME_TTY="" ;; esac
+    if [ -n "$ME_KIND" ]; then ME_PID=$pid; ME_TTY=$(ps -o tty= -p "$pid" 2>/dev/null | tr -d ' '); printf '%s' "$ME_TTY" | grep -Eq '^(tty[A-Za-z0-9]+|pts/[0-9]+)$' || ME_TTY=""
       # no id in the environment: the registry entry of this process, else the id on its command line
       [ -n "$ME_SID" ] || ME_SID=$(jq -r --arg p "$pid" '[.[] | select(.closed == null and ((.pid // "") | tostring) == $p)] | last | .session_id // empty' "$REG" 2>/dev/null)
       [ -n "$ME_SID" ] || ME_SID=$(printf '%s\n' "$cmd" | awk '{ for (i = 1; i < NF; i++) if ($i == "--session-id" || $i == "--resume" || $i == "-r") { print $(i + 1); exit } }' | grep -E "$UUID")

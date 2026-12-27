@@ -9,7 +9,7 @@ Each Dreams run SHALL record itself on one open issue labelled `dreams`, which i
 
 #### Scenario: Run comment
 - **WHEN** a run read something
-- **THEN** it writes one final comment with `read-until: <UTC ISO>`, `result: <PR link | no findings>`, `facts: <shown>/<saved>`, `standing: <offered>/<accepted>`, `used: <n>`, `revoke-candidates: <n>` and one `tally:` line per action counted and not offered yet, and the issue stays open
+- **THEN** it writes one final comment with `read-until: <UTC ISO>`, `result: <PR link | no findings>`, `facts: <shown>/<saved>`, `standing: <offered>/<accepted>`, `used: <n>`, `revoke-candidates: <n>` and one `tally:` line per action counted, with the time of each counted answer and of the last refusal or offer, and the issue stays open
 
 ## ADDED Requirements
 
@@ -18,7 +18,7 @@ Dreams SHALL offer a standing approval only for an internal, reversible action t
 
 #### Scenario: Three yeses in one session
 - **WHEN** the owner approved the same action three times in a single session
-- **THEN** nothing is offered and the count is kept in a `tally:` line
+- **THEN** nothing is offered and the count is kept in its `tally:` line
 
 #### Scenario: Yeses in different weeks
 - **WHEN** the newest run comment holds two yeses for an action and this run reads a third one in another session
@@ -26,7 +26,11 @@ Dreams SHALL offer a standing approval only for an internal, reversible action t
 
 #### Scenario: The same answer is seen again
 - **WHEN** a session read before continues, or an answer stands both in a transcript and in an issue comment
-- **THEN** an answer given before the watermark is not counted again, and the one in two places counts once
+- **THEN** an answer whose time the `tally:` line lists, or that is older than the last refusal or offer in it, is not counted again
+
+#### Scenario: An older answer is first seen now
+- **WHEN** an issue closes after the watermark and holds an approval older than the watermark that no `tally:` line lists
+- **THEN** the approval is counted
 
 #### Scenario: A no in between
 - **WHEN** the owner refused, edited or undid the action between two yeses

@@ -170,6 +170,12 @@ adopt_row() { # adopt_row <survey row> <issue> <repo> <group> <named 0|1> [role]
   else
     reg_update --argjson e "$entry" '. + [$e]'
   fi || { echo "SKIP $tty: registry write failed"; return 3; }
+  # a tag an earlier session of this tab left must not speak for this one: set right at once (nothing typed); a tab
+  # without a tag gets none here, so the owner's own tab never becomes a grid for other sessions
+  if printf '%s' "$r" | jq -e '(.tag // "") != ""' >/dev/null; then
+    tag_own "$(jq -nc --argjson r "$r" --argjson e "$entry" --arg p "$(role_window "$role")" '$r + $e
+      + {registered: true, registry_stale: false, place: (if $p == "" then null else $p end)}')"
+  fi
   echo "ADOPTED $tty $sid $(printf '%s' "$entry" | jq -r '.group // "general"')"
   if printf '%s' "$entry" | jq -e '.resume == null and .profile != null' >/dev/null; then
     echo "NOTE $tty: it runs under profile '$(printf '%s' "$entry" | jq -r .profile)' and launch.profile_flag is empty in .local/config, so it has no resume line (resume: manual) and reopen cannot bring it back until the flag is set"
@@ -607,8 +613,8 @@ cmd_names() { # names [--dry-run]: check and fix the names of this home's live t
 }
 
 tag_own() { # tag_own <survey rows>: tag each registered live tab of this home with its place, so every home reads it
-  # (only the home that registered a tab writes its tag; a place --group, classify or the home's own group chose gets
-  # the mark "explicit:<place>": no folder rule finds it in another home)
+  # (only the home that registered a tab writes its tag; a place it knows, all but the fallback, gets the mark
+  # "explicit:<place>": other homes trust only a marked tag)
   local tty tab p by
   while IFS=$'\t' read -r tty tab p by; do
     [ -n "$p" ] || continue
@@ -616,7 +622,7 @@ tag_own() { # tag_own <survey rows>: tag each registered live tab of this home w
   done <<EOF
 $(printf '%s\n' "$1" | jq -r 'select(.registered and (.registry_stale | not) and .kind != "shell" and (.place // .group // .folder_group) != null)
     | (.place // .group // .folder_group) as $p
-    | (if (.group_from == "explicit" or .group_from == "classify" or .group_from == "home") and .group == $p then "explicit:" + $p else "" end) as $by
+    | (if (.group_from == "explicit" or .group_from == "classify" or .group_from == "home" or .group_from == "cwd") and .group == $p then "explicit:" + $p else "" end) as $by
     | select(.tag != $p or (.tag_by // "") != $by) | [.tty, .tab, $p, $by] | @tsv')
 EOF
 }

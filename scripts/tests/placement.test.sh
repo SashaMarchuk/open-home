@@ -102,7 +102,7 @@ t3=$(opened "$HT" "$HT" --issue 317)
 check "t2: the first top worker opens a window of its own" [ "$(win_of "$t3")" != w2 ]
 t4=$(opened "$HT" "$HT" --issue 320)
 check "t2: the next top worker joins the general window, not the window with more 'general' tags" [ "$(win_of "$t4")" = "$(win_of "$t3")" ]
-check "t2: survey: another home's tab tagged plainly 'general' in a brands folder is brands" [ "$(at "$HT" survey --json 2>/dev/null | jq -r 'select(.tty == "ttya") | .place + " " + (.sure | tostring)')" = "brands true" ]
+check "t2: survey: another home's tab in that home's folder with an old plain tag is not sure (it may be its orchestrator)" [ "$(at "$HT" survey --json 2>/dev/null | jq -r 'select(.tty == "ttya") | .sure')" = false ]
 
 # ---------------------------------------------------------------- trust order of tags
 reset; machine
@@ -228,6 +228,33 @@ xn=$(opened "$HT" "$WX" --issue 30)
 check "shared window nobody owns: a new x tab opens elsewhere" [ "$(win_of "$xn")" != "$(win_of "$xa")" ]
 pt=$(rc_of at "$HT" regroup --all --dry-run; moves)
 check "shared window nobody owns: then the first x tab goes to that window" in_plan "$pt" "^$xa $(win_of "$xn")$"
+
+# ---------------------------------------------------------------- an orchestrator with an old plain "general" tag
+# top's orchestrator carries a tag from an older term.sh and shares a window with a brands worker: only the worker moves
+reset; machine
+ot=$(opened "$HT" "$HT" --role orchestrator)
+printf general > "$(tabdir "$ot")/place"; rm -f "$(tabdir "$ot")/place_by"
+fw=$(opened "$HF" "$HF" --issue 41); printf '%s' "$(win_of "$ot")" > "$(tabdir "$fw")/window"
+wg=$(opened "$HT" "$HT" --issue 42)
+check "old tag: a worker placed by its folder is marked, so other homes trust it" [ "$(cat "$(tabdir "$wg")/place_by")" = "explicit:general" ]
+q1=$(rc_of at "$HT" regroup --all --dry-run; moves); q2=$(rc_of at "$HF" regroup --all --dry-run; moves)
+check "old tag: its own home moves only the brands worker" not in_plan "$q1" "^$ot "
+check "old tag: another home does not move the orchestrator" not in_plan "$q2" "^$ot "
+# its own home's next real regroup writes the right tag; from then on every home plans the same move
+printf Orch > "$(tabdir "$ot")/place"
+q1=$(rc_of at "$HT" regroup --all --dry-run; moves); q2=$(rc_of at "$HF" regroup --all --dry-run; moves)
+check "old tag corrected: another home moves the brands worker" in_plan "$q2" "^$fw "
+check "old tag corrected: both homes plan the same" [ "$q1" = "$q2" ]
+# a worker's tab, left open, now runs the orchestrator: adopting it corrects the worker's tag; an untagged tab stays untagged
+reset; machine
+hand_tab ttyq 970 "$HT" w5 general "explicit:general"; hand_tab ttyr 971 "$HT" w6
+mkdir -p "$TERM_FAKE_DIR/profiles/w/sessions"
+for n in 970 971; do jq -n --argjson n $n --arg c "$HT" '{pid: $n, sessionId: ("00000000-0000-4000-8000-000000000" + ($n | tostring)), cwd: $c, name: "o", status: "idle"}' > "$TERM_FAKE_DIR/profiles/w/sessions/$n.json"; done
+printf '970\n' > "$TERM_FAKE_DIR/self-pid"
+at "$HT" orchestrator --claim >"$T/claim.out" 2>&1
+check "claim: the worker's old tag becomes the orchestrators' window" [ "$(cat "$(tabdir ttyq)/place")" = Orch ]
+rm -f "$TERM_FAKE_DIR/self-pid"; at "$HT" adopt ttyr >/dev/null 2>&1
+check "adopt: an untagged tab gets no tag" [ ! -s "$(tabdir ttyr)/place" ]
 
 echo "placement: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

@@ -750,8 +750,8 @@ live_entry() { # live_entry <tty> <tab id> <pid> -> the open registry entry that
 tab_json() { # tab_json <tab id> <tty> <window> <procs> [title] [tag] [tag mark]: one JSON object for a live tab
   # [tag]: the place another home's term.sh gave the tab (user.home_place); it speaks for a tab this home did not open.
   # With the machine's layout file it speaks only when it names a role's window or its mark is "explicit:<that place>"
-  # (--group, classify): a place taken from a folder is found again from that folder, the same in every home.
-  local tab=$1 tty=$2 win=$3 procs=$4 title=${5:-} tag=${6:-} tagby=${7:-} place="" name pids n=0 pid="" kind=shell cmd="" cwd="" sid="" src=none sure=false hg=""
+  # (its home knew the place): a tag without the mark may come from an older term.sh or an earlier session of the tab.
+  local tab=$1 tty=$2 win=$3 procs=$4 title=${5:-} tag=${6:-} tagby=${7:-} place="" name pids n=0 pid="" kind=shell cmd="" cwd="" sid="" src=none sure=false hg="" tagok=false
   local sf="" status="" prof="" pdir="" sname="" entry="" reg=false issue="" role="" adopted=false resume="" caller=false
   local group="" gfrom="" stale=false ct="" moved="" fgroup="" fgfrom=""
   name=$(launch_name)
@@ -838,14 +838,15 @@ EOF
   is_caller "$tty" && caller=true
   place=$(role_window "$role")
   if [ "$kind" != shell ] && [ -n "$tag" ] && { [ "$reg" = false ] || [ "$stale" = true ]; }; then
-    if ! machine_on || [ "$tagby" = "explicit:$tag" ] || role_windows | grep -qxF -- "$tag"; then place=$tag; sure=true; fi
+    if ! machine_on || [ "$tagby" = "explicit:$tag" ] || role_windows | grep -qxF -- "$tag"; then place=$tag; sure=true; tagok=true; fi
   fi
   # sure: this home's live entry, a tag that speaks (above), or a group a folder, --group, classify or the home names;
   # a tab that is general only because nothing names its folder is not sure (another home may know it)
   [ "$reg" = true ] && [ "$stale" = false ] && sure=true
   case "$gfrom" in cwd|explicit|classify|home) sure=true ;; esac
-  # another home's untagged tab in a home's own folder (an adopted orchestrator): only that home knows its place
-  if [ "$sure" = true ] && [ "$reg" = false ] && [ -z "$tag" ] && machine_on && [ -n "$cwd" ] &&
+  # another home's tab in a home's own folder with no tag that speaks (none, or an old one): it may be that home's
+  # orchestrator, and only that home knows
+  if [ "$sure" = true ] && [ "$reg" = false ] && [ "$tagok" = false ] && machine_on && [ -n "$cwd" ] &&
      [ -f "$cwd/home.config" ] && [ "$(real_dir "$cwd")" != "$(real_dir "$HOME_ROOT")" ]; then sure=false; fi
   [ -n "$fgroup" ] && sure=true
   [ "$kind" = shell ] && sure=false

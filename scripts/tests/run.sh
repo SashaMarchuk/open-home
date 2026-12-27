@@ -291,11 +291,11 @@ if sel close-signal; then
   printf 'term.close.pass_work=[\n' >> "$H/home.config"; HOME_ROOT=$H prompt "$RW"; HOME_ROOT=$H stop "[$MON]"
   case "$(last_log)" in "turn ended with 1 background"*) ok ;; *) bad "close-signal: an invalid pass_work must let nothing pass: $(last_log)" ;; esac
   sed -i.bak '/^term.close.pass_work=/d' "$H/home.config"; rm -f "$H/home.config.bak"
-  sleep 1; rm -f "$H/closer.calls"   # the monitor case may have started a closer (when a session runs above the tests)
-  HOME_ROOT=$H prompt "$RW"; HOME_ROOT=$H stop; sleep 1
+  HOME_ROOT=$H prompt "$RW"; HOME_ROOT=$H stop
   [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: Stop must use up the mark"
   grep -c . "$D/log.jsonl" >/dev/null && ok || bad "close-signal: decisions go to the log"
-  HOME_ROOT=$H stop; sleep 1; [ "$(grep -c . "$H/closer.calls" 2>/dev/null || echo 0)" -le 1 ] && ok || bad "close-signal: a second Stop without a new mark must start no closer"
+  # the hook logs each decision before it starts a closer; the detached closer itself may write late, so the log is read
+  n1=$(grep -c . "$D/log.jsonl"); HOME_ROOT=$H stop; [ "$(grep -c . "$D/log.jsonl")" = "$n1" ] && ok || bad "close-signal: a second Stop without a new mark must start no closer"
   # one person's own word in .local/config overrides the home; a non-ASCII word, made from its bytes at run time
   W2=$(printf '\320\223\320\276\321\202\320\276\320\262\320\276'); mkdir -p "$H/.local"; printf 'term.read_word=%s\n' "$W2" >> "$H/.local/config"
   fin_at "$(date +%s)"; HOME_ROOT=$H prompt "$RW"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: the default word must not mark once term.read_word is set"

@@ -46,7 +46,7 @@ flowchart LR
 - **park**: stop a session at a question; the question and a resume line go to its issue.
 - **freeze / thaw**: close a group of sessions with a snapshot, and reopen them later.
 - **unit**: an optional part of a home's domain, one folder with a one-line `UNIT.md`.
-- **decision**: an owner's choice, quoted word for word in the append-only `DECISIONS.md`.
+- **decision**: an owner's choice, written as a final rule in the append-only `DECISIONS.md`.
 
 ## What a home gives you
 
@@ -62,7 +62,7 @@ flowchart LR
 - macOS or Linux with `bash`, `git`, `jq`, `python3` and `perl`.
 - The GitHub CLI, logged in: `gh auth login` (`gh api user` prints your login).
 - Claude Code (`claude`) or the Codex CLI (`codex`), or both: a home works with either from the same files.
-- Optional, macOS only: iTerm2, for the terminal helpers that open and close worker tabs for you. Without it you get the worker prompts to paste yourself.
+- Optional: iTerm2 (macOS) or tmux (any system, inside any terminal), for the terminal helpers that open and close worker tabs for you. Without either you get the worker prompts to paste yourself.
 
 ## Two kinds of home
 
@@ -260,11 +260,13 @@ Git holds links and knowledge only. Never commit secrets or tokens, personal val
 <details>
 <summary>Show the fixes</summary>
 
+Run `scripts/doctor` first (or say "doctor"): it checks this home on this machine (tools, settings, hooks, GitHub, terminal, related homes), changes nothing and names the fix for each problem.
+
 - **`gh` uses the wrong account:** set `gh.config_dir` in that home's `.local/config`; every script exports it as `GH_CONFIG_DIR`. Never switch accounts.
 - **Status labels are missing:** run `scripts/labels` in the home (`gh auth refresh -s repo` first if it says the login may not manage labels).
 - **`home-log` exits 4:** the text looked like a personal value or another domain's term; change the wording.
 - **Codex ignores the rules or hooks:** trust the folder, then `/hooks` once.
-- **No tabs open:** the terminal helpers are on only on macOS with iTerm2: `scripts/configure --set terminal_helpers=on`.
+- **No tabs open:** the terminal helpers need iTerm2 on macOS, or tmux: `scripts/configure --set terminal_helpers=on` (tmux: `--set term.backend=tmux` first).
 - **Status says `sessions: unknown`:** add `homes.<name>.path` for that home on this machine.
 - **Status says `issues: cannot read <repo>`:** the login of that home (`gh.config_dir` in its `.local/config`) cannot read the repo.
 
@@ -279,7 +281,7 @@ Git holds links and knowledge only. Never commit secrets or tokens, personal val
 |---|---|
 | `CLAUDE.md` | base block (rules, where things live), a fixed four-line buffer, then your home section |
 | `.claude/skills/` | `orchestrate`, `task`, `status`, `wiki`, `decide`, `repo-hygiene`, `configure`, `dreams`, `questions`, `base-update` (`.agents/skills` is the same folder, for Codex) |
-| `scripts/` | `home-log`, `home-sweep`, `home-due`, `home-status`, `labels`, `limits`, `configure`, `base-update`, `unit`, `service`, `voice-collect`, `questions`, `checks/run`, `hooks/`, `term/term.sh`, `tests/` |
+| `scripts/` | `doctor`, `home-log`, `home-sweep`, `home-due`, `home-status`, `labels`, `limits`, `configure`, `base-update`, `unit`, `service`, `voice-collect`, `questions`, `checks/run`, `hooks/`, `term/term.sh`, `tests/` |
 | `.codex/` | `hooks.json`: the same hooks for Codex (the home's own `config.toml` sits beside it) |
 | `templates/` | the files `configure` writes into a home |
 | `base.manifest` | which paths the base owns and which stay in the base only |

@@ -1,0 +1,3 @@
+- [x] `scripts/hooks/session-start`, `.codex/hooks.json`, `scripts/term/term.sh`
+- [x] README, `templates/gitignore`
+- [x] Tests in `scripts/tests/run.sh` (sweep) and `scripts/tests/service.test.sh`

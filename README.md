@@ -46,11 +46,12 @@ flowchart LR
 - **park**: stop a session at a question; the question and a resume line go to its issue.
 - **freeze / thaw**: close a group of sessions with a snapshot, and reopen them later.
 - **unit**: an optional part of a home's domain, one folder with a one-line `UNIT.md`.
-- **decision**: an owner's choice, quoted word for word in the append-only `DECISIONS.md`.
+- **decision**: an owner's choice, written as a final rule in the append-only `DECISIONS.md`.
 
 ## What a home gives you
 
 - **One task, one issue**, in the home that owns the work. `scripts/home-log` writes the record: one comment per session run, claimed with a label, finished with one final comment. The GitHub app on a phone is enough to see what runs and to answer questions.
+- **Order between tasks:** a task that needs another one first is linked with GitHub's own "blocked by" (`scripts/home-log depends <n> --blocked-by <m>`). The queue leaves it until the other issue closes.
 - **One list of questions.** Whatever an agent needs from you is a comment on its task's issue, with its context and a recommendation. Say "questions" to a session when you have a minute: answer there, or paste the text of `scripts/questions prompt --copy` into a voice chat. Answer some, skip some, stop anywhere; the rest stays on the list.
 - **Git holds knowledge, not state:** rules (`CLAUDE.md`; `AGENTS.md` is a symlink to it for Codex), skills, small bash scripts, a markdown wiki and an append-only `DECISIONS.md`. No database, no daemon, no state file.
 - **Homes work together:** a request that belongs to another home gets its one issue there; a parent home shows its children's issues, questions and sessions in one status.
@@ -61,7 +62,7 @@ flowchart LR
 - macOS or Linux with `bash`, `git`, `jq`, `python3` and `perl`.
 - The GitHub CLI, logged in: `gh auth login` (`gh api user` prints your login).
 - Claude Code (`claude`) or the Codex CLI (`codex`), or both: a home works with either from the same files.
-- Optional, macOS only: iTerm2, for the terminal helpers that open and close worker tabs for you. Without it you get the worker prompts to paste yourself.
+- Optional: iTerm2 (macOS) or tmux (any system, inside any terminal), for the terminal helpers that open and close worker tabs for you. Without either you get the worker prompts to paste yourself.
 
 ## Two kinds of home
 
@@ -197,6 +198,7 @@ A base update never touches these, so put everything of yours here rather than i
 | Rules for the agent, standing approvals | the home section of `CLAUDE.md`, below the four `BUFFER` lines. A rule there may replace a base rule it names. |
 | Settings shared by everyone who uses the home | `home.config` |
 | Settings of one machine, secrets paths | `.local/config` (gitignored) |
+| Rules for the agent on one machine | `CLAUDE.local.md` or `AGENTS.local.md`, gitignored (a home made before 1.26.0 adds both names to its `.gitignore`). They count the same for every agent: Claude Code reads the first by itself, and the session-start report names whichever the running agent does not read. Do not use `AGENTS.override.md` in a home: Codex reads it instead of the home's rules. |
 | Your own scripts | `tools/` |
 | Your own skills, including topic instructions (one kind of work each) | `.claude/skills/<a name the base does not use>/`; Claude Code and Codex both read it. A skill several homes need goes to your agent's own skills folder or a plugin, not into one home. |
 | Knowledge and decisions | `wiki/`, `DECISIONS.md` |
@@ -267,11 +269,13 @@ Git holds links and knowledge only. Never commit secrets or tokens, personal val
 <details>
 <summary>Show the fixes</summary>
 
+Run `scripts/doctor` first (or say "doctor"): it checks this home on this machine (tools, settings, hooks, GitHub, terminal, related homes), changes nothing and names the fix for each problem.
+
 - **`gh` uses the wrong account:** set `gh.config_dir` in that home's `.local/config`; every script exports it as `GH_CONFIG_DIR`. Never switch accounts.
 - **Status labels are missing:** run `scripts/labels` in the home (`gh auth refresh -s repo` first if it says the login may not manage labels).
 - **`home-log` exits 4:** the text looked like a personal value or another domain's term; change the wording.
 - **Codex ignores the rules or hooks:** trust the folder, then `/hooks` once.
-- **No tabs open:** the terminal helpers are on only on macOS with iTerm2: `scripts/configure --set terminal_helpers=on`.
+- **No tabs open:** the terminal helpers need iTerm2 on macOS, or tmux: `scripts/configure --set terminal_helpers=on` (tmux: `--set term.backend=tmux` first).
 - **Status says `sessions: unknown`:** add `homes.<name>.path` for that home on this machine.
 - **Status says `issues: cannot read <repo>`:** the login of that home (`gh.config_dir` in its `.local/config`) cannot read the repo.
 
@@ -286,7 +290,7 @@ Git holds links and knowledge only. Never commit secrets or tokens, personal val
 |---|---|
 | `CLAUDE.md` | base block (rules, where things live), a fixed four-line buffer, then your home section |
 | `.claude/skills/` | `orchestrate`, `task`, `status`, `wiki`, `decide`, `repo-hygiene`, `configure`, `dreams`, `questions`, `base-update` (`.agents/skills` is the same folder, for Codex) |
-| `scripts/` | `home-log`, `home-sweep`, `home-due`, `home-status`, `labels`, `limits`, `configure`, `base-update`, `unit`, `worktree`, `service`, `voice-collect`, `questions`, `checks/run`, `hooks/`, `term/term.sh`, `tests/` |
+| `scripts/` | `doctor`, `home-log`, `home-sweep`, `home-due`, `home-status`, `labels`, `limits`, `configure`, `base-update`, `unit`, `worktree`, `service`, `voice-collect`, `questions`, `checks/run`, `hooks/`, `term/term.sh`, `tests/` |
 | `.codex/` | `hooks.json`: the same hooks for Codex (the home's own `config.toml` sits beside it) |
 | `templates/` | the files `configure` writes into a home |
 | `base.manifest` | which paths the base owns and which stay in the base only |

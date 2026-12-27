@@ -150,10 +150,14 @@ printf 'repo=test/home\n' > "$H/home.config"
 tool other $B mcp__chat__post; check "not declared: every tool passes, silently" [ "$RC$OUT$ERR" = 0 ]
 start other $B; check "not declared: the start hook is silent" [ "$RC$OUT$ERR" = 0 ]
 settings() { HOME_ROOT=$H bash -c 'eval "$(sed -n "/^close_signal_settings()/,/^}/p;/^shq()/p;/^reg_read()/,/^}/p" "$1")"; . "$2/scripts/lib/config"; REG=$3; TERM_SH_DIR=$2/scripts/term; close_signal_settings "$4"' _ "$TS" "$H" "$REG" "$1"; }
-hooks_of() { local s; s=$(settings "$1"); eval "set -- $s"; printf '%s' "$2" | jq -r '.hooks | keys | join(",")'; }
+hooks_of() { local s q=${2:-'.hooks | keys | join(",")'}; s=$(settings "$1"); eval "set -- $s"; printf '%s' "$2" | jq -r "$q"; }
+reg "[$(rec $A 1 x "$H"), $(rec $B 1 x "$T/work")]"
 check "not declared: a tab's --settings hold the close-signal hooks only" [ "$(hooks_of $A)" = PostToolUse,Stop,UserPromptSubmit ]
 echo term.close_on_read=off >> "$H/.local/config"
 check "not declared, close on read off: no --settings" [ -z "$(settings $A)" ]
+check "not declared, close on read off: none for a tab in the home" [ -z "$(settings $A)" ]
+check "not declared, close on read off: a tab in another folder gets the rules back after a compaction" [ "$(hooks_of $B)" = SessionStart ]
+check "that hook runs on a compaction only" [ "$(hooks_of $B '.hooks.SessionStart | map(.matcher) | join(",")')" = compact ]
 conf
 reg "[$(rec $A 1 x "$H"), $(rec $B 1 x "$T/work")]"
 check "declared: a tab in the home gets the guard" [ "$(hooks_of $A)" = PostToolUse,PreToolUse,Stop,UserPromptSubmit ]

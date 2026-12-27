@@ -1,0 +1,3 @@
+- [x] `scripts/doctor`, `term.sh backend`
+- [x] `status` skill, README
+- [x] Tests in `scripts/tests/doctor.test.sh`

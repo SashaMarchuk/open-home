@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# doctor: is this home set up right on this machine? Reads only; every problem comes with its fix.
+#   scripts/doctor [--quiet]
+# One line per check: "OK|WARN|FAIL <area>: <what was found>", then "  fix: <what to do>" under a WARN or FAIL.
+# --quiet leaves out the OK lines. The last line counts them.
+# Areas: tools, home (settings, folder links), hooks (are the guards wired in and able to run), github (login,
+# repo, labels), terminal (only with terminal_helpers=on), homes (the related homes on this machine).
+# It checks the setup, not the content (scripts/checks/run) and not the tasks (scripts/home-sweep).
+# Exit: 0 no FAIL, 1 at least one FAIL, 2 usage or no home.config here.
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd -P)
+. "$HERE/lib/config"
+QUIET=0
+case "$*" in '') ;; --quiet) QUIET=1 ;; *) echo "usage: scripts/doctor [--quiet]" >&2; exit 2 ;; esac
+cfg_has_home || { echo "doctor: no home.config in $HOME_ROOT: this is not a home yet (say configure to your assistant)" >&2; exit 2; }
+cd "$HOME_ROOT" || exit 2
+NOK=0; NWARN=0; NFAIL=0
+good() { NOK=$((NOK + 1)); [ "$QUIET" = 1 ] || echo "OK $*"; }
+warn() { NWARN=$((NWARN + 1)); echo "WARN $1"; echo "  fix: $2"; }
+fail() { NFAIL=$((NFAIL + 1)); echo "FAIL $1"; echo "  fix: $2"; }
+has() { command -v "$1" >/dev/null 2>&1; }
+
+# --- tools
+miss=""; for t in git gh jq perl python3; do has "$t" || miss="$miss $t"; done
+[ -z "$miss" ] && good "tools: git, gh, jq, perl and python3 are installed" || fail "tools: missing:$miss" "install them; the scripts and the guards need every one"
+has gitleaks && good "tools: gitleaks is installed" || warn "tools: gitleaks is not installed, so the commit check knows fewer kinds of secrets" "install gitleaks"
+
+# --- home
+[ -n "$HOME_REPO" ] && good "home: repo is $HOME_REPO" || fail "home: home.config names no repo" "add repo=<owner>/<name> to home.config"
+for l in "AGENTS.md CLAUDE.md" ".agents/skills ../.claude/skills"; do
+  p=${l% *}; to=${l#* }
+  [ "$(readlink "$p" 2>/dev/null)" = "$to" ] && [ -e "$p" ] && good "home: $p links to $to" ||
+    fail "home: $p is not a link to $to, so Codex does not read the same rules and skills" "ln -sfn $to $p (look at what is there first)"
+done
+if git check-ignore -q --no-index .local/x 2>/dev/null; then good "home: git ignores .local/"
+else fail "home: git does not ignore .local/, so settings of this machine can be committed" "add .local/ to .gitignore"; fi
+if [ -f .local/registry.json ] && has jq && ! jq empty .local/registry.json >/dev/null 2>&1; then
+  fail "home: .local/registry.json cannot be read" "ask your assistant to look at it: it lists the open sessions; do not delete it while they run"
+fi
+
+# --- hooks
+if [ "$(git config --local core.hooksPath 2>/dev/null)" = .githooks ] && [ -x .githooks/pre-commit ]; then good "hooks: git runs the commit check"
+else fail "hooks: git does not run the commit check" "git config --local core.hooksPath .githooks (and .githooks/pre-commit must be executable)"; fi
+if has jq; then
+  S=.claude/settings.json
+  if ! jq empty "$S" >/dev/null 2>&1; then
+    fail "hooks: $S is missing or is not valid JSON, so Claude Code runs without the guards" "start from templates/settings.json"
+  elif [ "$(jq -r '.disableAllHooks // false' "$S")" = true ]; then
+    fail "hooks: $S turns all hooks off (disableAllHooks)" "remove that line"
+  else
+    before=$((NWARN + NFAIL))
+    # every hook the template wires: its event, one tool it must see ("-": no tool) and its script
+    while IFS=$'\t' read -r ev tool script; do
+      [ "$script" = scripts/service ] && [ -z "$(cfg services.dir)" ] && continue   # needed only with service sessions
+      jq -e --arg e "$ev" --arg t "$tool" --arg s "$script" 'any(.hooks[$e][]?; (.matcher // "") as $m
+          | ($m == "" or $m == "*" or $t == "-" or ($t | test("^(" + $m + ")$"))) and any(.hooks[]?; .command // "" | contains("/" + $s)))' "$S" >/dev/null 2>&1 ||
+        fail "hooks: $S does not run $script on $ev$([ "$tool" = - ] || printf ' of %s' "$tool")" "copy that entry, its matcher too, from templates/settings.json"
+      [ -x "$script" ] || fail "hooks: $script is missing or not executable" "git checkout HEAD -- $script"
+    done < <(jq -r '.hooks | to_entries[] | .key as $e | .value[]
+      | (.matcher // "-" | split("|")[] | sub("\\.\\*$"; "x")) as $t | .hooks[].command | [$e, $t, (capture("/(?<s>scripts/[A-Za-z0-9/_-]+)").s)] | @tsv' templates/settings.json | sort -u)
+    [ $((NWARN + NFAIL)) = "$before" ] && good "hooks: Claude Code runs the guards and the session hooks"
+  fi
+  if has codex; then
+    jq empty .codex/hooks.json >/dev/null 2>&1 && good "hooks: Codex has its hooks file (it runs them after you trusted them once with /hooks; that cannot be read here)" ||
+      fail "hooks: .codex/hooks.json is missing or is not valid JSON, so Codex runs without the guards" "git checkout HEAD -- .codex/hooks.json"
+  fi
+fi
+
+# --- github
+if has gh && has jq && [ -n "$HOME_REPO" ]; then
+  if ! login=$("$HERE/lib/limited" 20 gh api user --jq .login 2>/dev/null) || [ -z "$login" ]; then
+    fail "github: not logged in, or GitHub cannot be reached" "gh auth login (another account for this home: gh.config_dir in .local/config)"
+  elif ! r=$("$HERE/lib/limited" 20 gh api "repos/$HOME_REPO" --jq '[.permissions.push, .has_issues, .archived] | map(tostring) | join(" ")' 2>/dev/null); then
+    fail "github: $login cannot read $HOME_REPO, or GitHub did not answer" "check repo= in home.config and which account this home uses (gh.config_dir in .local/config)"
+  else
+    read -r push issues archived <<<"$r"
+    if [ "$push" = false ]; then fail "github: $login may not write to $HOME_REPO" "use the account that owns it (gh.config_dir in .local/config)"
+    elif [ "$issues" = false ]; then fail "github: issues are turned off in $HOME_REPO" "turn them on in the repository settings: every task is an issue"
+    elif [ "$archived" = true ]; then fail "github: $HOME_REPO is archived" "unarchive it, or set repo= to the home's present repository"
+    else good "github: $login works with $HOME_REPO"; fi
+    if have=$("$HERE/lib/limited" 20 gh api --paginate "repos/$HOME_REPO/labels?per_page=100" --jq '.[].name' 2>/dev/null); then
+      miss=$({ sed -n 's/^mk \([a-z][a-z:-]*\) .*/\1/p' "$HERE/labels"; cfg labels.needs_owner needs-owner; } | while read -r l; do
+        printf '%s\n' "$have" | grep -qxF -- "$l" || printf ' %s' "$l"; done)
+      [ -z "$miss" ] && good "github: every label of the queue exists" || fail "github: missing labels:$miss" "scripts/labels"
+    else warn "github: the labels of $HOME_REPO cannot be read" "run scripts/doctor again; it did not answer"; fi
+  fi
+fi
+
+# --- terminal
+if [ "$(cfg terminal_helpers off)" != on ]; then good "terminal: the helpers are off; the assistant opens no tabs"
+else
+  b=$("$HERE/term/term.sh" backend 2>/dev/null)
+  case "$b" in
+    iterm2) if has osascript; then good "terminal: tabs open in iTerm2"; else fail "terminal: term.backend is iterm2, which needs macOS" "install tmux and set term.backend=tmux in .local/config"; fi ;;
+    tmux) if has tmux; then good "terminal: tabs open in tmux"; else fail "terminal: term.backend is tmux and tmux is not installed" "install tmux"; fi ;;
+    *) fail "terminal: the helpers are on and no terminal is found that they can drive" "install tmux and set term.backend=tmux in .local/config, or set terminal_helpers=off" ;;
+  esac
+  c=$(cfg launch.command claude)
+  if [ "$c" = codex ]; then fail "terminal: launch.command is codex, and the helpers open Claude Code tabs only" "set terminal_helpers=off, or launch.command=claude, in .local/config"
+  elif has "$c"; then good "terminal: a session starts with $c"; else fail "terminal: launch.command is $c, which is not installed" "install it or change launch.command in .local/config"; fi
+  py=$(cfg term.iterm_python)
+  [ -z "$py" ] || [ -x "$py" ] || fail "terminal: term.iterm_python names a file that cannot run" "point it at a Python with the iterm2 module, or remove the line"
+fi
+
+# --- homes
+for n in $(cat home.config .local/config 2>/dev/null | sed -n 's/^[[:space:]]*homes\.\([A-Za-z0-9_-]*\)\.repo[[:space:]]*=.*/\1/p' | sort -u); do
+  p=$(cfg "homes.$n.path")
+  if [ -z "$p" ]; then warn "homes: $n has no folder on this machine, so its sessions are not shown" "add homes.$n.path=<folder> when a clone is here"
+  elif [ -f "$p/home.config" ]; then good "homes: $n is here"
+  else fail "homes: the folder of $n holds no home.config" "clone it there, or correct homes.$n.path"; fi
+done
+
+echo "doctor: $NOK ok, $NWARN warnings, $NFAIL failures"
+[ "$NFAIL" = 0 ]

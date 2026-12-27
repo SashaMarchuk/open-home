@@ -384,6 +384,20 @@ if sel sweep; then
   printf '%s\n' "$ss" | grep -q '^gh: cannot read the issues of test/ghf' && ok || bad "session-start must say gh failed: $ss"
   ss=$(echo '{}' | GH_STUB_FAIL_MATCH='graphql' "$H/scripts/hooks/session-start")
   printf '%s\n' "$ss" | grep -q '^question check not finished' && ! printf '%s\n' "$ss" | grep -q '^Questions: 0' && ok || bad "session-start must not print zero questions when they cannot be read: $ss"
+  # After a compaction: the rules and this session's own issue, nothing from GitHub.
+  mkdir -p "$H/.local/runs"; printf 'run=s-1\nrepo=test/ghf\n' > "$H/.local/runs/7"; printf 'run=s-1\nrepo=test/far\n' > "$H/.local/runs/test_far_9"
+  printf 'run=s-2\nrepo=test/ghf\n' > "$H/.local/runs/8"; echo x > "$H/AGENTS.local.md"; echo x > "$H/CLAUDE.local.md"
+  calls=$(wc -l < "$GH_STUB_DIR/calls.log"); ss=$(cd "$T" && echo '{"source":"compact","session_id":"s-1"}' | "$H/scripts/hooks/session-start")
+  printf '%s\n' "$ss" | grep -q "compacted.*/ghf/CLAUDE.md .*(test/ghf#7, test/far#9)\.$" && ! printf '%s\n' "$ss" | grep -q '#8\|^limits\|local.md' && ok || bad "session-start after a compaction: $ss"
+  [ "$(wc -l < "$GH_STUB_DIR/calls.log")" = "$calls" ] && ok || bad "session-start after a compaction must not call gh"
+  ss=$(echo '{"source":"compact","session_id":"s-3"}' | "$H/scripts/hooks/session-start")
+  printf '%s\n' "$ss" | grep -q 'with its comments\.$' && ok || bad "session-start after a compaction without an issue: $ss"
+  # Local rule files: each agent is told the ones it does not read by itself.
+  ss=$(echo '{"source":"startup"}' | "$H/scripts/hooks/session-start")
+  printf '%s\n' "$ss" | grep -q 'read AGENTS.local.md now' && ! printf '%s\n' "$ss" | grep -q 'read CLAUDE.local.md now' && ok || bad "session-start names AGENTS.local.md to Claude Code: $ss"
+  ss=$(echo '{"source":"startup"}' | "$H/scripts/hooks/session-start" --surface codex)
+  [ "$(printf '%s\n' "$ss" | grep -c '^Local rules of this machine')" = 2 ] && ok || bad "session-start names both local files to Codex: $ss"
+  [ "$(jq -c '[.hooks.SessionStart[].matcher]' "$SRC/.codex/hooks.json")" = '["startup|resume","clear|compact"]' ] && ok || bad "Codex: the first SessionStart entry stays as it was trusted"
   # A fresh clone has no .local/: session-start makes it and still writes its reports (home#33 item 2).
   rm -rf "$H/.local"; ss=$(echo '{}' | "$H/scripts/hooks/session-start" 2>&1)
   [ -f "$H/.local/sweep.out" ] && ! printf '%s\n' "$ss" | grep -q 'No such file' && ok || bad "session-start must make .local/ on a fresh clone: $ss"

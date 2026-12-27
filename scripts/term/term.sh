@@ -34,6 +34,7 @@
 #   term.sh autoclose <session_id> --tty T --pid P [--read-at S]
 #                                    -> one shot, started detached by scripts/hooks/close-signal after the owner's read
 #                                       answer; never by hand, refused inside a session; it runs close itself
+#   term.sh backend                  -> iterm2 | tmux | none: where new tabs open on this machine (term.backend)
 #   term.sh survey [--cwd DIR]       -> "<tty> <pid|-> <claude|codex|shell> <session_id|-> <cwd>" per live tab; the id
 #                                       is the registry's only while its entry names that tab and that process, else -;
 #                                       codex only for a Codex tab whose registry entry names its one codex process
@@ -1552,19 +1553,22 @@ close_signal_settings() { # close_signal_settings [<session id>] -> " --settings
   # A session started outside the home does not read the home's .claude/settings.json; these hooks reach it anyway.
   # With service sessions declared (scripts/service) the tab gets their hook too: the guard everywhere, the start
   # report only outside the home (there session-start prints it). A tab in another home follows that home's services.
-  local c s="" cwd
+  # A tab in a folder that is no home also gets session-start for a compaction, which brings this home's rules back.
+  local c s="" cwd r=""
   c="$(shq "$TERM_SH_DIR/../hooks/close-signal")"
+  cwd=$(reg_read -r --arg s "${1:-}" '[.[] | select(.session_id == $s)] | last | .cwd // ""')
+  [ -z "$cwd" ] || [ -f "$cwd/home.config" ] || r="$(shq "$TERM_SH_DIR/../hooks/session-start")"
   if [ -n "$(cfg services.dir)" ]; then
-    cwd=$(reg_read -r --arg s "${1:-}" '[.[] | select(.session_id == $s)] | last | .cwd // ""')
     if [ "$cwd" = "$(cd "$HOME_ROOT" && pwd -P)" ]; then s=guard; elif [ ! -f "$cwd/home.config" ]; then s=all; fi
   fi
-  [ "$(cfg term.close_on_read on)" = on ] || [ -n "$s" ] || return 0
-  printf ' --settings %s' "$(shq "$(jq -cn --arg c "$c" --arg s "$s" --arg v "$(shq "$TERM_SH_DIR/../service") hook" '{hooks: ({
+  [ "$(cfg term.close_on_read on)" = on ] || [ -n "$s$r" ] || return 0
+  printf ' --settings %s' "$(shq "$(jq -cn --arg c "$c" --arg s "$s" --arg r "$r" --arg on "$(cfg term.close_on_read on)" --arg v "$(shq "$TERM_SH_DIR/../service") hook" '{hooks: ((if $on != "on" and $s == "" then {} else {
     PostToolUse: [{matcher: "AskUserQuestion", hooks: [{type: "command", command: $c}]}],
     UserPromptSubmit: [{hooks: [{type: "command", command: $c}]}],
-    Stop: [{hooks: [{type: "command", command: $c}]}]}
+    Stop: [{hooks: [{type: "command", command: $c}]}]} end)
     + (if $s == "" then {} else {PreToolUse: [{matcher: "AskUserQuestion|mcp__.*", hooks: [{type: "command", command: $v}]}]} end)
-    + (if $s == "all" then {SessionStart: [{hooks: [{type: "command", command: $v}]}]} else {} end))}')")"
+    + ([(if $s == "all" then {hooks: [{type: "command", command: $v}]} else empty end),
+        (if $r == "" then empty else {matcher: "compact", hooks: [{type: "command", command: $r}]} end)] | if . == [] then {} else {SessionStart: .} end))}')")"
 }
 launch_tab() { # launch_tab <sid> <command line> <match> [<window id>|new|current] [process name] [prompt word]: open, record tty/tab/window/pid, print the triple
   # <command line> is the command and its options; [prompt word] is the brief or message as one shell word
@@ -2549,6 +2553,7 @@ case "$VERB" in
   resume) cmd_resume "$@" ;;
   close) cmd_close "$@" ;;
   survey) cmd_survey "$@" ;;
+  backend) term_backend ;;
   finished) cmd_finished "$@" ;;
   autoclose) cmd_autoclose "$@" ;;
   freeze) cmd_freeze "$@" ;;
@@ -2560,5 +2565,5 @@ case "$VERB" in
   names) cmd_names "$@" ;;
   forget) cmd_forget "$@" ;;
   orchestrator) cmd_orchestrator "$@" ;;
-  *) die 2 "usage: term.sh open|screen|state|probe|send|park|resume|close|finished|survey|orchestrator|freeze|thaw|reconcile|adopt|reopen|forget|regroup|names ... (see the header of this script, freeze.sh, thaw.sh and recover.sh)" ;;
+  *) die 2 "usage: term.sh open|screen|state|probe|send|park|resume|close|finished|survey|backend|orchestrator|freeze|thaw|reconcile|adopt|reopen|forget|regroup|names ... (see the header of this script, freeze.sh, thaw.sh and recover.sh)" ;;
 esac

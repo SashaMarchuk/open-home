@@ -16,9 +16,9 @@
 # .local/codex-threads/<tty> (thread id, pid of the codex process, cwd, time); "term.sh resume" writes the same
 # record for the tab it opened. The tab has that thread id
 # only while the record names the pid of the one live codex process on the tab, the id's rollout file
-# exists under ${CODEX_HOME:-~/.codex}/sessions, the thread is not archived and no "cli" thread for the
-# same cwd was created at or after the record's time (as after /new); the thread list is read only from
-# Codex's state database. Anything else, a database that cannot be read included: no id, listed only.
+# exists under ${CODEX_HOME:-~/.codex}/sessions, the thread is not archived and no "cli" or "vscode" thread for the
+# same cwd was created at or after the record's time (as after /new, which makes a "vscode" one in a resumed
+# tab); the thread list is read only from Codex's state database. Anything else, a database that cannot be read included: no id, listed only.
 #
 # The calling session (the one running this script) is found by two signals: the first claude (or codex)
 # process above this script's own process, and CLAUDE_CODE_SESSION_ID matched against the session files
@@ -269,7 +269,7 @@ EOF
   rows=$(be_codex_threads "$home") || return 1
   printf '%s\n' "$rows" | awk -F"$US" -v id="$id" -v at="$at" -v cwd="$cwd" '
     $1 == id { if ($3 != 0) bad = 1; next }
-    $4 == "cli" && $5 == cwd && $2 + 0 >= at + 0 { bad = 1 }
+    ($4 == "cli" || $4 == "vscode") && $5 == cwd && $2 + 0 >= at + 0 { bad = 1 }
     END { exit bad }' || return 1
   printf '%s%s%s\n' "$id" "$US" "$cwd"
 }

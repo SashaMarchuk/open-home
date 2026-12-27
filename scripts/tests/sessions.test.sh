@@ -1181,8 +1181,11 @@ check "codex: no input box found -> park refused, nothing typed (second half)" [
 creset; codex_tab ttyx1 901; claim 31 "$C1"
 ts park ttyx1 --adopt --issue 31 >/dev/null 2>&1; out=$(ts resume "$C1" 2>/dev/null); NT=$(printf '%s' "$out" | awk '{ print $2 }'); NP=$(printf '%s' "$out" | awk '{ print $3 }')
 threads "$C1|900|0|cli|$W1" "$C2|9999999999|0|cli|$W1"
-check "codex: after a new thread in the tab, park -> exit 3, nothing typed" [ "$(rc_of ts park "$NT")" = 3 ]
+check "codex: after a new thread in the tab, park -> exit 3, nothing typed" [ "$(rc_of ts park "$NT" --adopt)" = 3 ]
 check "codex: after a new thread in the tab, park -> exit 3, nothing typed (second half)" [ -z "$(keys "$NT")" ]
+threads "$C1|900|0|cli|$W1" "$C2|9999999999|0|vscode|$W1"   # /new in a resumed tab goes through Codex's server
+check "codex: after a new thread made by the server, park -> exit 3" [ "$(rc_of ts park "$NT" --adopt)" = 3 ]
+check "codex: after a new thread made by the server, close -> exit 3, nothing typed" [ "$(rc_of ts close "$NT" --adopt) $(keys "$NT")" = "3 " ]
 
 creset; codex_tab ttyx1 901; claim 31 "$C1"
 ts park ttyx1 --adopt --issue 31 >/dev/null 2>&1; out=$(ts resume "$C1" 2>/dev/null); NT=$(printf '%s' "$out" | awk '{ print $2 }')

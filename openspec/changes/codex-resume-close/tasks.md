@@ -1,0 +1,2 @@
+- [x] `scripts/term/term.sh`, `scripts/term/sessions.sh`, README
+- [x] Tests in `scripts/tests/sessions.test.sh`; checked on a real Codex tab

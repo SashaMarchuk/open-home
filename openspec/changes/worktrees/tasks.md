@@ -1,0 +1,3 @@
+- [x] `scripts/worktree`, `term.sh open`
+- [x] `orchestrate` skill, README, `templates/home.config`
+- [x] Tests in `scripts/tests/worktree.test.sh`

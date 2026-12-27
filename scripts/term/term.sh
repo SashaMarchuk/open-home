@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # term.sh: open, read, type into and close terminal tabs (iTerm2) for this home.
 #
-#   term.sh open <dir> [--issue N] [--role worker|orchestrator|service] [--group G] [--name TEXT] [--tmux] [--brief TEXT | --brief-file F]
-#                                    (placed in its group's window when term.groups is set or --group is given, in
+#   term.sh open <dir> [--issue N] [--role worker|orchestrator|service] [--group G] [--name TEXT] [--tmux] [--no-worktree] [--brief TEXT | --brief-file F]
+#                                    (a worker in a git repository that is no home gets a worktree of its own there, see
+#                                    scripts/worktree; not with --no-worktree or worktree.workers=off;
+#                                    placed in its group's window when term.groups is set or --group is given, in
 #                                    the window term.role.<role>.window names when that is set; started with
 #                                    --name: TEXT, else the default name, see "Session names" in sessions.sh;
 #                                    --tmux: in a new detached tmux session "<home folder>-<issue>", no window)
@@ -1623,8 +1625,8 @@ record_profile() { # record_profile <sid> <pid> <role> <dir>: the resume line na
 
 cmd_open() {
   local dir="" issue="" role=worker brief="" brief_file="" sid prefix line resume match entry group="" gfrom win=current out
-  local name="" place="" prompt tmux=0 tty
-  [ $# -ge 1 ] || die 2 "usage: open <dir> [--issue N] [--role worker|orchestrator|service] [--group G] [--name T] [--tmux] [--brief T|--brief-file F]"
+  local name="" place="" prompt tmux=0 tty wt=1
+  [ $# -ge 1 ] || die 2 "usage: open <dir> [--issue N] [--role worker|orchestrator|service] [--group G] [--name T] [--tmux] [--no-worktree] [--brief T|--brief-file F]"
   dir=$1; shift
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1635,6 +1637,7 @@ cmd_open() {
       --brief) optval $# "$1"; brief=${2:-}; shift 2 ;;
       --brief-file) optval $# "$1"; brief_file=${2:-}; shift 2 ;;
       --tmux) tmux=1; shift ;;
+      --no-worktree) wt=0; shift ;;
       *) die 2 "open: unknown option '$1'" ;;
     esac
   done
@@ -1685,8 +1688,14 @@ EOF
   else   # its place's window; a pane of its grid when the layout is a grid (see "Layout" in sessions.sh)
     win=$(layout_target "$place" "$role" "$group" "$(survey_json)")
   fi
-  out=""
   sid=$(be_uuid)
+  # the tab's place was found from the folder given; the session works in the worktree
+  if [ "$role$wt" = worker1 ] && [ "$(cfg worktree.workers on)" != off ]; then
+    out=$("$TERM_SH_DIR/../worktree" add "$dir" "$(tmux_base "${issue:-w-${sid%%-*}}" | sed 's/^[_-]*//')") || die 3 "no worktree for this worker, so nothing was opened (--no-worktree opens it in the folder itself)"
+    [ "$out" = "$dir" ] || note "the worker's worktree: $out"
+    dir=$out
+  fi
+  out=""
   resume="cd $(shq "$dir") && $prefix --resume $sid"
   line="cd $(shq "$dir") && $prefix --session-id $sid"
   prompt=""

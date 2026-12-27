@@ -206,6 +206,14 @@ If you edited a base-owned file anyway, an update keeps your edit: it merges it 
 
 This merge runs from the release you update from onwards: a home still on a release before 1.6.0 takes the update with its old command, which saves the edits as a patch instead. To merge on that first update, run the new command once from the release itself: `git fetch base 'refs/tags/v1.6.0:refs/base-tags/v1.6.0' && bash <(git show refs/base-tags/v1.6.0:scripts/base-update) 1.6.0`.
 
+## Workers in worktrees
+
+A worker that `term.sh open` starts in a code repository gets a git worktree of its own, `<repository>.worktrees/<home folder>-<issue>`, on a new branch from the default branch of `origin`. Two workers in one repository then never touch each other's files. A home itself is not split: its sessions share `.local/`.
+
+- Ignored files are not in a new worktree. The agents' local files (`CLAUDE.local.md`, `AGENTS.local.md`, `AGENTS.override.md`, `.claude/settings.local.json`) are copied when git ignores them. For others, such as `.env`, put a `.worktreeinclude` file with gitignore patterns into that repository; Claude Code reads the same file.
+- `scripts/worktree add <folder> <name>` makes one by hand; `scripts/worktree remove <folder>` takes it away when nothing uncommitted is left. The branch stays.
+- Turn it off with `worktree.workers=off` in `home.config` or `.local/config`, or for one worker with `term.sh open ... --no-worktree`.
+
 ## Units (optional)
 
 A home can split its work into units: parts of its domain, one folder each. It is off until `home.config` holds `units.dir=units`; without that line nothing changes.
@@ -278,7 +286,7 @@ Git holds links and knowledge only. Never commit secrets or tokens, personal val
 |---|---|
 | `CLAUDE.md` | base block (rules, where things live), a fixed four-line buffer, then your home section |
 | `.claude/skills/` | `orchestrate`, `task`, `status`, `wiki`, `decide`, `repo-hygiene`, `configure`, `dreams`, `questions`, `base-update` (`.agents/skills` is the same folder, for Codex) |
-| `scripts/` | `home-log`, `home-sweep`, `home-due`, `home-status`, `labels`, `limits`, `configure`, `base-update`, `unit`, `service`, `voice-collect`, `questions`, `checks/run`, `hooks/`, `term/term.sh`, `tests/` |
+| `scripts/` | `home-log`, `home-sweep`, `home-due`, `home-status`, `labels`, `limits`, `configure`, `base-update`, `unit`, `worktree`, `service`, `voice-collect`, `questions`, `checks/run`, `hooks/`, `term/term.sh`, `tests/` |
 | `.codex/` | `hooks.json`: the same hooks for Codex (the home's own `config.toml` sits beside it) |
 | `templates/` | the files `configure` writes into a home |
 | `base.manifest` | which paths the base owns and which stay in the base only |

@@ -1106,17 +1106,22 @@ check "codex: resume reopens it" [ -n "$NT" ]
 check "codex: resume reopens it (second half)" [ "$(printf '%s' "$out" | awk '{ print $1 }')" = "$C1" ]
 check "codex: resume starts codex resume <id> with one message" \
   [ "$(tail -1 "$TERM_FAKE_DIR/launches")" = "cd '$W1' && codex resume $C1 'You were resumed. Continue where you stopped.'" ]
-check "codex: the reopened tab has no id until its record is written" unmapped "$NT"
+REC="$HOME_ROOT/.local/codex-threads/$NT"
+check "codex: resume writes the thread record of the tab it opened" [ "$(jq -r '"\(.id) \(.pid) \(.cwd)"' "$REC")" = "$C1 $NP $W1" ]
+check "codex: the reopened tab is mapped at once" [ "$(sj "$NT" | jq -r '.session_id + " " + (.registered | tostring)')" = "$C1 true" ]
 issue_final() { # issue_final <n> <run id>: the issue ends with a final home-log comment
   jq -n --argjson n "$1" --arg body "<!-- home-log run=$2 state=final -->" \
     '{number: $n, title: "t", body: "", state: "open", state_reason: null, labels: [], created_at: "x", updated_at: "x",
       closed_at: null, author: "owner", comments: [{id: 1, body: $body}]}' > "$GH_STUB_DIR/test__home/issues/$1.json"
 }
 issue_final 31 "$C1"
-check "codex: close before the record matches -> exit 3, nothing typed" [ "$(rc_of ts close "$NT" --adopt)" = 3 ]
-check "codex: close before the record matches -> exit 3, nothing typed (second half)" [ -z "$(keys "$NT")" ]
+codex_rec "$NT" "$C1" 902 "$W1"
+check "codex: the record names another pid than the reopened tab's -> close exit 3" [ "$(rc_of ts close "$NT" --adopt)" = 3 ]
+check "codex: the record names another pid than the reopened tab's -> park exit 3" [ "$(rc_of ts park "$NT" --adopt)" = 3 ]
+check "codex: another pid in the record -> nothing typed" [ -z "$(keys "$NT")" ]
+codex_rec "$NT" "$C2" "$NP" "$W1"; rollout "$C2"
+check "codex: the record names another thread than the registry -> close exit 3, nothing typed" [ "$(rc_of ts close "$NT" --adopt) $(keys "$NT")" = "3 " ]
 codex_rec "$NT" "$C1" "$NP" "$W1"
-check "codex: with its record the reopened tab is mapped again" [ "$(sj "$NT" | jq -r '.session_id + " " + (.registered | tostring)')" = "$C1 true" ]
 check "codex: close of the reopened tab without --adopt -> exit 3 (it stays the owner's own)" [ "$(rc_of ts close "$NT")" = 3 ]
 check "codex: finished keeps it" [ "$(ts finished | awk -v t="$NT" '$1 == t { print $4 }')" = keep:owner-tab ]
 check "codex: close of the finished, mapped tab" ts close "$NT" --adopt
@@ -1175,9 +1180,22 @@ check "codex: no input box found -> park refused, nothing typed" [ "$(rc_of ts p
 check "codex: no input box found -> park refused, nothing typed (second half)" [ -z "$(keys ttyx1)" ]
 creset; codex_tab ttyx1 901; claim 31 "$C1"
 ts park ttyx1 --adopt --issue 31 >/dev/null 2>&1; out=$(ts resume "$C1" 2>/dev/null); NT=$(printf '%s' "$out" | awk '{ print $2 }'); NP=$(printf '%s' "$out" | awk '{ print $3 }')
-codex_rec "$NT" "$C1" "$NP" "$W1"; threads "$C1|900|0|cli|$W1" "$C2|2000|0|cli|$W1"
-check "codex: after a new thread in the tab, park -> exit 3, nothing typed" [ "$(rc_of ts park "$NT")" = 3 ]
+threads "$C1|900|0|cli|$W1" "$C2|9999999999|0|cli|$W1"
+check "codex: after a new thread in the tab, park -> exit 3, nothing typed" [ "$(rc_of ts park "$NT" --adopt)" = 3 ]
 check "codex: after a new thread in the tab, park -> exit 3, nothing typed (second half)" [ -z "$(keys "$NT")" ]
+threads "$C1|900|0|cli|$W1" "$C2|9999999999|0|vscode|$W1"   # /new in a resumed tab goes through Codex's server
+check "codex: after a new thread made by the server, park -> exit 3" [ "$(rc_of ts park "$NT" --adopt)" = 3 ]
+check "codex: after a new thread made by the server, close -> exit 3, nothing typed" [ "$(rc_of ts close "$NT" --adopt) $(keys "$NT")" = "3 " ]
+
+creset; codex_tab ttyx1 901; claim 31 "$C1"
+ts park ttyx1 --adopt --issue 31 >/dev/null 2>&1; out=$(ts resume "$C1" 2>/dev/null); NT=$(printf '%s' "$out" | awk '{ print $2 }')
+check "codex: a resumed tab is parked again" ts park "$NT" --adopt
+check "codex: a resumed tab is parked again (second half)" [ "$(sent "$NT" | tail -2 | tr '\n' ' ')" = "/quit exit " ]
+threads "$C2|900|0|cli|$W1"
+out=$(ts resume "$C1" 2>"$T/err"); NT=$(printf '%s' "$out" | awk '{ print $2 }')
+check "codex: resume of a thread the list does not hold -> the tab is named, with a note" [ -n "$NT" ]
+check "codex: resume of a thread the list does not hold -> the tab is named, with a note (second half)" grep -q "no thread record could be written" "$T/err"
+check "codex: ... and close refuses it, nothing typed" [ "$(rc_of ts close "$NT" --adopt) $(keys "$NT")" = "3 " ]
 
 # the real reader of Codex's thread list (read only; skipped without sqlite3)
 if command -v sqlite3 >/dev/null 2>&1; then

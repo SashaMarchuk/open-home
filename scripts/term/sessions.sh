@@ -13,7 +13,8 @@
 # first id as "moved_from": the run on the issue was started under it.
 #
 # A Codex tab: the Codex SessionStart hook (scripts/hooks/session-start --surface codex) writes
-# .local/codex-threads/<tty> (thread id, pid of the codex process, cwd, time). The tab has that thread id
+# .local/codex-threads/<tty> (thread id, pid of the codex process, cwd, time); "term.sh resume" writes the same
+# record for the tab it opened. The tab has that thread id
 # only while the record names the pid of the one live codex process on the tab, the id's rollout file
 # exists under ${CODEX_HOME:-~/.codex}/sessions, the thread is not archived and no "cli" thread for the
 # same cwd was created at or after the record's time (as after /new); the thread list is read only from
@@ -207,6 +208,14 @@ codex_record_write() { # codex_record_write <tty> <thread id> <pid> <cwd>: the r
   ( umask 077; jq -n --arg id "$2" --argjson pid "$3" --arg cwd "$4" --argjson time "$(date +%s)" \
       '{id: $id, pid: $pid, cwd: $cwd, time: $time}' > "$LOCAL_DIR/codex-threads/$(tty_key "$1").new" ) 2>/dev/null &&
     mv "$LOCAL_DIR/codex-threads/$(tty_key "$1").new" "$LOCAL_DIR/codex-threads/$(tty_key "$1")" || { rm -f "$LOCAL_DIR/codex-threads/$(tty_key "$1").new"; return 1; }
+}
+
+codex_record_resumed() { # codex_record_resumed <tty> <thread id> <pid>: the record of a tab resume just opened. The hook may not
+  # reach the tab, but resume knows all three: the one process on that tty whose command line names the thread. The folder
+  # is the thread's own (Codex's database), as the check for a newer thread compares it with the others
+  local cwd
+  cwd=$(be_codex_threads "${CODEX_HOME:-$HOME/.codex}" | awk -F"$US" -v id="$2" '$1 == id { print $5 }') && [ -n "$cwd" ] || return 1
+  codex_record_write "$1" "$2" "$3" "$cwd"
 }
 
 codex_title_shown() { # codex_title_shown <screen, spaces squeezed> <title>: Codex draws the thread's title in the tab's footer

@@ -1602,6 +1602,8 @@ EOF
   }
   reg_set "$sid" '{pid: ($p | tonumber)}' --arg p "$pid" ||
     { echo "$sid $tty $pid"; die 3 "tab $tty (PID $pid) opened but the registry could not be updated"; }
+  [ "$name" != codex ] || codex_record_resumed "$tty" "$sid" "$pid" ||
+    note "no thread record could be written for the Codex tab $tty; it is listed only, and park and close refuse it"
   name_tab "$sid" "$tty" "$tab"
   # a tab that just became a grid loses a title it got while it held one session: each pane shows its own name
   case "${4:-}" in split:*) names_on && be_layout untitle "$tty" >/dev/null 2>&1 ;; esac

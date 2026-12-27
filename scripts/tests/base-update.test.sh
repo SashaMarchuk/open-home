@@ -329,12 +329,12 @@ hostile
 [ "$RC" = 1 ] && has "not plain ASCII" && ok || bad "unseen: a control character in a name is refused"
 H="$T/listed"; mkhome "$H" v1.0.0
 printf '{}\n' > "$B/.mcp.json"; git -C "$B" mv scripts/new-thing templates/notes.txt; printf 'flows .mcp.json\n' >> "$B/base.manifest"
-printf '# Changelog\n\n## [1.6.0] - 2026-11-22\n- shown \033[8mhidden\n' > "$B/CHANGELOG.md"; printf '1.6.0\n' > "$B/VERSION"
+printf '# Changelog\n\n## [1.6.0] - 2026-11-22\n- shown \033[8mhidden\n- bad \377 \033[8mbyte\n- last line\n' > "$B/CHANGELOG.md"; printf '1.6.0\n' > "$B/VERSION"
 printf '* filter=trap\n' > "$B/scripts/.gitattributes"; git -C "$H" config filter.trap.smudge "touch '$T/filtered'; cat"; git -C "$B" add -A
 hostile
 sed -n '/can run code/,/reads as/p' "$T/out" > "$T/list"
 [ "$RC" = 0 ] && grep -qx '  .mcp.json' "$T/list" && grep -qx '  templates/notes.txt' "$T/list" && ok || bad "unseen: every file that is not plain text is listed as code"
-has "shown [8mhidden" && ! grep -q "$(printf '\033')" "$T/out" && ok || bad "unseen: no escape of the changelog reaches the terminal"
+has "shown [8mhidden" && has "last line" && ! LC_ALL=C grep -q "$(printf '\033')" "$T/out" && ok || bad "unseen: no escape of the changelog reaches the terminal"
 if git -C "$B" --attr-source=HEAD version >/dev/null 2>&1; then [ ! -e "$T/filtered" ] && ok || bad "unseen: a dry run starts no filter program"; fi
 # The manifest cannot hide a file from the check for files in the way.
 H="$T/hidden"; mkhome "$H" v1.0.0; printf 'mine\n' > "$H/scripts/notes"

@@ -109,7 +109,7 @@ tag_diff() { # tag_diff new|moved: the tags the base has now that this home has 
     !($2 in old) { if (want == "new") print $2, $3; next }
     old[$2] != c && want == "moved" { print $2 }'
 }
-clean() { perl -CS -pe 's/(?![\n\t])[\p{Cc}\p{Cf}]//g' 2>/dev/null; } # text of a release, without characters that hide text
+clean() { LC_ALL=C perl -MEncode -pe '$_ = decode("UTF-8", $_); s/(?![\n\t])[\p{Cc}\p{Cf}]//g; $_ = encode("UTF-8", $_)' 2>/dev/null; } # text of a release, without characters that hide text
 tag_commit() { R rev-parse -q --verify "refs/base-tags/$1^{commit}"; }
 version_at() { # version_at <commit>: the release named by its VERSION file, or nothing
   local v; v=$(R show "$1:VERSION" 2>/dev/null | head -1 | tr -d '[:space:]')
@@ -355,10 +355,11 @@ report() { # report <from> <to> <patch name>
 }
 
 changelog() { # changelog <from> <to> <release commit>: the CHANGELOG sections after <from> up to <to>
-  R show "$3:CHANGELOG.md" 2>/dev/null | awk -v from="${1#v}" -v to="${2#v}" '
+  R show "$3:CHANGELOG.md" 2>/dev/null | LC_ALL=C awk -v from="${1#v}" -v to="${2#v}" '
     /^## \[/ { v = $0; sub(/^## \[/, "", v); sub(/\].*/, "", v); if (v == from) exit; if (v == to) on = 1 }
     on' > "$T/changes"
-  [ -s "$T/changes" ] && { say "what changed (CHANGELOG.md of $2):"; clean < "$T/changes" | sed 's/^/  /'; }
+  [ -s "$T/changes" ] && { say "what changed (CHANGELOG.md of $2):"; clean < "$T/changes" > "$T/changes.clean" || die 1 "perl is missing or broken, so the changelog of $2 cannot be shown; nothing changed"
+    LC_ALL=C sed 's/^/  /' "$T/changes.clean"; }
 }
 
 # ---------------------------------------------------------------- preflight
@@ -478,10 +479,10 @@ if [ "$DRY" = 0 ] && [ -z "$REVIEWED" ]; then
   cp "$0" "$c" && BASE_UPDATE_COPY=1 BASE_UPDATE_ASK=1 bash "$c" "$TO" --dry-run --no-fetch || exit $?
   printf 'base-update: take %s now? Type yes: ' "$TO"; read -r a || a=""
   [ "$a" = yes ] || die 1 "nothing changed"
-  { [ "$(R rev-parse HEAD)" = "$PRE" ] && [ -z "$(R status --porcelain --untracked-files=no)" ]; } \
-    || die 1 "nothing changed: this home changed while you were reading; commit your changes and run it again"
   fetch; no_moved   # the base may have moved or removed it while the owner was reading
   releases | grep -qxF -- "$TO" || die 1 "nothing changed: the base removed $TO while you were reading"
+  { [ "$(R rev-parse HEAD)" = "$PRE" ] && [ -z "$(R status --porcelain --untracked-files=no)" ]; } \
+    || die 1 "nothing changed: this home changed while you were reading; commit your changes and run it again"
   REVIEWED=$TOC; SHOWN=1
 fi
 [ "$DRY" = 1 ] || [ "$REVIEWED" = "$TOC" ] || die 1 "nothing changed: $TO is commit $TOC, not the reviewed $REVIEWED. Run the dry run again and show the owner what it prints"

@@ -123,7 +123,7 @@ A question the owner skips or puts off without a date SHALL stay in the intervie
 - **THEN** the next interview asks the questions the owner has not heard first
 
 ### Requirement: HOME-583 One current list per home
-`scripts/questions list` SHALL read the open questions from GitHub each time: those on issues with the owner label, open or closed, and on the 50 issues updated last. It SHALL mark a question that stops work, has no context, is older than a comment without a marker or than the closing of its issue, or lost its label, and hide none. When GitHub cannot be read it SHALL fail and never print an empty list.
+`scripts/questions list` SHALL read the open questions from GitHub each time: those on issues with the owner label, open or closed, and on the 50 issues updated last. It SHALL mark a question that stops work, has no context, is older than a comment without a marker or than the closing of its issue, or lost its label, and hide none. Questions for a login other than `questions.me` SHALL stand last under their own heading, and the count line SHALL give their number and logins. When GitHub cannot be read it SHALL fail and never print an empty list.
 
 #### Scenario: Nothing ran for weeks
 - **WHEN** the owner opens the list in a home where no session ran for weeks
@@ -133,8 +133,12 @@ A question the owner skips or puts off without a date SHALL stay in the intervie
 - **WHEN** a question's issue was updated lately and lost the owner label
 - **THEN** the question is listed with `label missing`
 
+#### Scenario: Several questions of one run, some for another login
+- **WHEN** one run stored three questions on one issue, open or closed, and two name a login other than `questions.me`
+- **THEN** all three are listed, and answering one leaves the other two
+
 ### Requirement: HOME-584 One text for an interview
-`scripts/questions prompt` SHALL print one text with every open question that is not put off to a date or a condition: the code first, the interviewer's rules, then each question with its id, as quoted data. The order SHALL be: questions that stop work, those never heard, those without context, those skipped before. It SHALL write nothing to GitHub or to a file, and say when no session reviewed the list. With `--copy` it SHALL leave the clipboard alone when there is no open question.
+`scripts/questions prompt` SHALL print one text with every open question that is not put off to a date or a condition: the code first, the interviewer's rules, then each question with its id, as quoted data. The order SHALL be: questions that stop work, those never heard, those without context, those skipped before. It SHALL write nothing to GitHub or to a file, and say when no session reviewed the list and how many questions for another login it left out. With `--copy` it SHALL leave the clipboard alone when there is no open question.
 
 #### Scenario: Stopped halfway
 - **WHEN** the owner answered three of seven questions and the interview was collected

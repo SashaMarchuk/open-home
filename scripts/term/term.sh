@@ -32,6 +32,7 @@
 #   term.sh autoclose <session_id> --tty T --pid P [--read-at S]
 #                                    -> one shot, started detached by scripts/hooks/close-signal after the owner's read
 #                                       answer; never by hand, refused inside a session; it runs close itself
+#   term.sh backend                  -> iterm2 | tmux | none: where new tabs open on this machine (term.backend)
 #   term.sh survey [--cwd DIR]       -> "<tty> <pid|-> <claude|codex|shell> <session_id|-> <cwd>" per live tab; the id
 #                                       is the registry's only while its entry names that tab and that process, else -;
 #                                       codex only for a Codex tab whose registry entry names its one codex process
@@ -2540,6 +2541,7 @@ case "$VERB" in
   resume) cmd_resume "$@" ;;
   close) cmd_close "$@" ;;
   survey) cmd_survey "$@" ;;
+  backend) term_backend ;;
   finished) cmd_finished "$@" ;;
   autoclose) cmd_autoclose "$@" ;;
   freeze) cmd_freeze "$@" ;;
@@ -2551,5 +2553,5 @@ case "$VERB" in
   names) cmd_names "$@" ;;
   forget) cmd_forget "$@" ;;
   orchestrator) cmd_orchestrator "$@" ;;
-  *) die 2 "usage: term.sh open|screen|state|probe|send|park|resume|close|finished|survey|orchestrator|freeze|thaw|reconcile|adopt|reopen|forget|regroup|names ... (see the header of this script, freeze.sh, thaw.sh and recover.sh)" ;;
+  *) die 2 "usage: term.sh open|screen|state|probe|send|park|resume|close|finished|survey|backend|orchestrator|freeze|thaw|reconcile|adopt|reopen|forget|regroup|names ... (see the header of this script, freeze.sh, thaw.sh and recover.sh)" ;;
 esac

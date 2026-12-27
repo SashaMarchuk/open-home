@@ -9,7 +9,7 @@ for t in gitleaks codex claude tmux; do printf '#!/bin/sh\nexit 0\n' > "$T/bin/$
 export PATH="$SRC/scripts/tests/stubs:$T/bin:$PATH" GH_STUB_DIR="$T/gh" XDG_CONFIG_HOME="$T/xdg"
 unset CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID GH_CONFIG_DIR HOME_ROOT HOME_REPO TERM_SH_BACKEND
 PASS=0; FAILN=0
-bad() { FAILN=$((FAILN + 1)); echo "FAIL: $*"; sed 's/^/    /' "$T/out"; }
+bad() { FAILN=$((FAILN + 1)); echo "FAIL: $*"; grep -v '^OK' "$T/out" | sed 's/^/    /'; }
 run() { "$H/scripts/doctor" "$@" > "$T/out" 2>&1; RC=$?; }
 want() { # want <description> <exit> <regex on one line of the output>
   if [ "$RC" = "$2" ] && grep -qE -- "$3" "$T/out"; then PASS=$((PASS + 1)); else bad "$1 (exit $RC, want $2 and /$3/)"; fi
@@ -38,12 +38,19 @@ run --nope; want "an unknown option" 2 '^usage'
 
 # hooks
 jq 'del(.hooks.PreToolUse[] | select(.matcher == "Bash"))' "$SRC/templates/settings.json" > "$H/.claude/settings.json"
-run; want "a missing guard" 1 '^FAIL hooks: .*does not run scripts/hooks/bash-guard on PreToolUse'
+run; want "a missing guard" 1 '^FAIL hooks: .*does not run scripts/hooks/bash-guard on PreToolUse of Bash'
 want "a missing guard: its fix" 1 '^  fix: copy that entry'
 jq 'del(.hooks.PreToolUse[] | select(.hooks[0].command | contains("scripts/service")))' "$SRC/templates/settings.json" > "$H/.claude/settings.json"
 run; want "no service sessions: their hook is optional" 0 '^OK hooks: Claude Code'
 conf services.dir=services; run; want "service sessions: their hook is needed" 1 'does not run scripts/service on PreToolUse'
-conf ""; jq '. + {disableAllHooks: true}' "$SRC/templates/settings.json" > "$H/.claude/settings.json"
+conf ""
+sed 's/"matcher": "Bash"/"matcher": "Read"/' "$SRC/templates/settings.json" > "$H/.claude/settings.json"
+run; want "a guard on the wrong tool" 1 '^FAIL hooks: .*bash-guard on PreToolUse of Bash'
+sed 's/"Write|Edit|MultiEdit"/"Write"/' "$SRC/templates/settings.json" > "$H/.claude/settings.json"
+run; want "a guard on fewer tools" 1 'sensitive-guard on PreToolUse of Edit'
+sed 's/"matcher": "Bash"/"matcher": "Bash|Read"/; s/"Write|Edit|MultiEdit"/"*"/' "$SRC/templates/settings.json" > "$H/.claude/settings.json"
+run; want "a guard on more tools" 0 '^OK hooks: Claude Code'
+jq '. + {disableAllHooks: true}' "$SRC/templates/settings.json" > "$H/.claude/settings.json"
 run; want "all hooks off" 1 '^FAIL hooks: .*disableAllHooks'
 echo '{' > "$H/.claude/settings.json"; run; want "broken settings" 1 '^FAIL hooks: .*not valid JSON'
 cp "$SRC/templates/settings.json" "$H/.claude/settings.json"

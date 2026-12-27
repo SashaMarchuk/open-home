@@ -49,12 +49,15 @@ if has jq; then
     fail "hooks: $S turns all hooks off (disableAllHooks)" "remove that line"
   else
     before=$((NWARN + NFAIL))
-    while IFS=$'\t' read -r ev script; do   # every hook the template wires, by event and script
+    # every hook the template wires: its event, one tool it must see ("-": no tool) and its script
+    while IFS=$'\t' read -r ev tool script; do
       [ "$script" = scripts/service ] && [ -z "$(cfg services.dir)" ] && continue   # needed only with service sessions
-      jq -e --arg e "$ev" --arg s "$script" '[.hooks[$e][]?.hooks[]?.command // empty | select(contains("/" + $s))] | length > 0' "$S" >/dev/null 2>&1 ||
-        fail "hooks: $S does not run $script on $ev" "copy that entry from templates/settings.json"
+      jq -e --arg e "$ev" --arg t "$tool" --arg s "$script" 'any(.hooks[$e][]?; (.matcher // "") as $m
+          | ($m == "" or $m == "*" or $t == "-" or ($t | test("^(" + $m + ")$"))) and any(.hooks[]?; .command // "" | contains("/" + $s)))' "$S" >/dev/null 2>&1 ||
+        fail "hooks: $S does not run $script on $ev$([ "$tool" = - ] || printf ' of %s' "$tool")" "copy that entry, its matcher too, from templates/settings.json"
       [ -x "$script" ] || fail "hooks: $script is missing or not executable" "git checkout HEAD -- $script"
-    done < <(jq -r '.hooks | to_entries[] | .key as $e | .value[].hooks[].command | [$e, (capture("/(?<s>scripts/[A-Za-z0-9/_-]+)").s)] | @tsv' templates/settings.json | sort -u)
+    done < <(jq -r '.hooks | to_entries[] | .key as $e | .value[]
+      | (.matcher // "-" | split("|")[] | sub("\\.\\*$"; "x")) as $t | .hooks[].command | [$e, $t, (capture("/(?<s>scripts/[A-Za-z0-9/_-]+)").s)] | @tsv' templates/settings.json | sort -u)
     [ $((NWARN + NFAIL)) = "$before" ] && good "hooks: Claude Code runs the guards and the session hooks"
   fi
   if has codex; then

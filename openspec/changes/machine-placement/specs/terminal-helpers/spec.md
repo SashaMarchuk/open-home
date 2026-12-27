@@ -22,7 +22,7 @@ Every home SHALL place a live tab by the same order: its own registry entry; els
 - **THEN** a new home worker joins that worker's window
 
 ### Requirement: HOME-563 Every home plans the same moves
-A window that holds a sure tab of a role's window (the orchestrators') SHALL belong to that role: no group's tab SHALL open in it or stay in it. Otherwise a window SHALL belong to the place with the most of its sure tabs (no owner on a tie). `regroup` SHALL send each place's tabs to a window that holds only that place's sure tabs, else to the window that place owns, else to the window with most of its tabs, a tie to the lowest window id; a tab of a place that does not own its target window SHALL go to a new window. Run from any home with the same machine file, `regroup --all --dry-run` SHALL print the same moves.
+A window that holds a sure tab of a role's window (the orchestrators') SHALL belong to that role: no group's tab SHALL open in it or stay in it. Otherwise a window SHALL belong to the place with the most of its sure tabs (no owner on a tie). `regroup` SHALL send each place's tabs to a window that holds only that place's sure tabs, else to the window that place owns, else to the window with most of its tabs, a tie to the lowest window id; a tab of a place that does not own its target window SHALL go to a new window. `open`, `resume`, `reopen` and `thaw` SHALL pick a place's window by the same rule, so a new tab opens where `regroup` would put it. Run from any home with the same machine file, `regroup --all --dry-run` SHALL print the same moves.
 
 #### Scenario: Three homes, one stray tab
 - **WHEN** a family worker sits in the general window among two home workers

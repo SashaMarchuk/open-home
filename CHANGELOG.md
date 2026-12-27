@@ -4,6 +4,22 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.23.0] - 2026-12-28
+
+### Added
+- One layout for every home on a machine: the file `~/.config/open-home/term.conf` holds the groups, window titles, role windows and layouts (nothing else); when it exists, every home places tabs by it, so all homes agree (HOME-560).
+- `term.backend` (`iterm2`, `tmux`, `none`): where new tabs open. Unset: iTerm2 on macOS, else tmux, else none; with none, `open` says what to install and opens nothing (HOME-565).
+- tmux as the terminal for any system and any terminal app: each window of the layout is one tmux session of the same name (`tmux attach -t '=General'`) (HOME-566).
+- Linux and Windows (WSL): Linux ttys, `/proc` instead of macOS-only tools; `configure` turns the helpers on with tmux there (HOME-567).
+- `scripts/term/TERMINALS.md`: which terminals work, and why the others are not driven directly.
+
+### Fixed
+- A tab opened in a folder no group names goes to its home's group, never into the window in front (HOME-561).
+- Old place tags of other homes no longer pull tabs into the wrong window: one trust order for a tab's place, the same in every home (HOME-562).
+- `regroup` from any home plans the same moves; a window keeps the place that holds most of its tabs and only the others move out (HOME-563).
+- A misplaced tab never renames its window after its own place (HOME-564).
+- With the machine's layout file, a freeze record goes to the home that froze the session.
+
 ## [1.22.3] - 2026-12-27
 
 ### Fixed

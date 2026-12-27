@@ -101,6 +101,9 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+      - name: tmux, so the real-terminal test runs on Linux
+        if: matrix.shard == 'tmux-real'
+        run: sudo apt-get install -y -qq tmux >/dev/null && tmux -V
       - name: Tests
         env:
           SHARD: ${{ matrix.shard }}

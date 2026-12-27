@@ -9,6 +9,8 @@ LAYOUT="$ROOT/scripts/term/iterm-layout.py"
 mkdir -p "$ROOT/.local"
 T=$(mktemp -d "$ROOT/.local/layout-test.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
+# the machine's layout file (term.conf) is read from here only: a real one on this machine never reaches a test
+export XDG_CONFIG_HOME="$T/xdg"; unset TERM_SH_MACHINE_CONF
 
 PASS=0; FAIL=0
 ok() { PASS=$((PASS + 1)); }

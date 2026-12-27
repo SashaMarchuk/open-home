@@ -205,8 +205,8 @@ codex_resume_line() { printf 'cd %s && codex resume %s\n' "$(shq "${1:-.}")" "$2
 codex_record_write() { # codex_record_write <tty> <thread id> <pid> <cwd>: the record session-start writes when its hook has a tab
   mkdir -p "$LOCAL_DIR/codex-threads" 2>/dev/null || return 1
   ( umask 077; jq -n --arg id "$2" --argjson pid "$3" --arg cwd "$4" --argjson time "$(date +%s)" \
-      '{id: $id, pid: $pid, cwd: $cwd, time: $time}' > "$LOCAL_DIR/codex-threads/$1.new" ) 2>/dev/null &&
-    mv "$LOCAL_DIR/codex-threads/$1.new" "$LOCAL_DIR/codex-threads/$1" || { rm -f "$LOCAL_DIR/codex-threads/$1.new"; return 1; }
+      '{id: $id, pid: $pid, cwd: $cwd, time: $time}' > "$LOCAL_DIR/codex-threads/$(tty_key "$1").new" ) 2>/dev/null &&
+    mv "$LOCAL_DIR/codex-threads/$(tty_key "$1").new" "$LOCAL_DIR/codex-threads/$(tty_key "$1")" || { rm -f "$LOCAL_DIR/codex-threads/$(tty_key "$1").new"; return 1; }
 }
 
 codex_title_shown() { # codex_title_shown <screen, spaces squeezed> <title>: Codex draws the thread's title in the tab's footer
@@ -247,7 +247,7 @@ EOF
 }
 
 codex_thread() { # codex_thread <tty> <pid of the one codex process on it> -> "thread id US cwd"; rc 1 = no id, listed only
-  local f="$LOCAL_DIR/codex-threads/$1" id rpid at cwd home r rows
+  local f="$LOCAL_DIR/codex-threads/$(tty_key "$1")" id rpid at cwd home r rows
   [ -f "$f" ] || codex_find_record "$1" "$2" || return 1
   IFS=$US read -r id rpid at cwd <<EOF
 $(jq -r '[(.id // ""), (.pid // "" | tostring), (.time // "" | tostring), (.cwd // "")] | join("\u001f")' "$f" 2>/dev/null)
@@ -300,19 +300,76 @@ EOF
   if [ -n "$best" ]; then echo "$best cwd"; else echo "general fallback"; fi
 }
 
+home_group() { # home_group -> with the machine's layout file, the group of this home's own folder; rc 1 when none
+  # (a session this home opens in a folder no group names goes to its home's window, never to a "general" that
+  # another home's tabs also use)
+  local g f
+  machine_on || return 1
+  read -r g f <<EOF
+$(group_of_cwd "$(real_dir "$HOME_ROOT")")
+EOF
+  [ "$f" = cwd ] || return 1
+  printf '%s\n' "$g"
+}
+
+role_windows() { local r; for r in orchestrator worker; do role_window "$r"; done; }   # every role's window name
+
 group_repo() { # group_repo <group> -> the repo its freeze record goes to (empty when its home is unknown)
   local h
+  # the machine's layout file may name the repo itself (<owner>/<repo>); "self" is the home that froze the session
   h=$(local_cfg "term.group.$1.home" self)
-  if [ "$h" = self ]; then printf '%s\n' "$HOME_REPO"; else cfg "homes.$h.repo"; fi
+  case "$h" in self) printf '%s\n' "$HOME_REPO" ;; */*) printf '%s\n' "$h" ;; *) cfg "homes.$h.repo" ;; esac
 }
 
 WINDOWS="$LOCAL_DIR/windows.json"
 
-window_for_group() { # window_for_group <group or role window> <survey --json lines> -> a window id, or "new"
+# place_targets($roles; $all): input the survey rows; which window each place's tabs belong in, for open, thaw and regroup.
+# -> {tabs: the tabs it places (with $all = 0 only this home's own registered ones), each with its place .k,
+#     win: {place: its present window}, others: {place: other places with tabs staying in that window},
+#     to: {place: that window, or "new" when it is shared and another place's, or nobody's}}
+# Only tabs whose place is sure count (sure in tab_json); a tab that is general only because no group names its folder is
+# neither placed nor counted (another home may know it). tmux panes have no window to move to and are left out.
+JQ_PLACES='
+def place_targets($roles; $all):
+  ($roles | split(",")) as $r
+  | map(select((.window // "") | tostring | startswith("tmux:") | not)
+      | . + {k: (.place // .group // .folder_group), w: (.window | tostring),
+          sure: (if .sure != null then .sure else ((.registered and (.registry_stale | not)) or .tag != null or .group_from == "cwd" or .group_from == "explicit" or .group_from == "classify" or .folder_group != null) end)}
+      | select(.k != null and .kind != "shell"))
+  | map(select(.sure)) as $known
+  | map(select((.registered and (.registry_stale | not)) or ($all == 1 and .sure))) as $t
+  # the owner of a window: a role (the orchestrators) when its tabs are there, else the place with the most of its sure
+  # tabs (a tie: none)
+  | ($known | group_by(.w) | map({key: .[0].w, value: (group_by(.k) | map({k: .[0].k, n: length}) | sort_by(-.n)
+      | {kinds: length, owner: (map(select(.k as $k | $r | index($k))) as $role
+          | if ($role | length) == 1 then $role[0].k elif length > 1 and .[0].n == .[1].n then null else .[0].k end)})})
+      | from_entries) as $wins
+  # a place goes to a window that holds only its tabs, else one it owns, else the one with most of its tabs; a tie goes
+  # to the lowest window id, so every home picks the same
+  | ($t | group_by(.k) | map({key: .[0].k, value: (group_by(.w) | map(.[0].k as $k | $wins[.[0].w] as $o
+        | {window: .[0].window, w: .[0].w, n: length, rank: (if $o.kinds == 1 then 0 elif $o.owner == $k then 1 else 2 end)})
+      | sort_by(.rank, -.n, ((.w | tonumber?) // 1e18), .w) | .[0])}) | from_entries) as $best
+  # a tab that leaves its window does not count there
+  | ([$t[] | select(.w != $best[.k].w) | .tty]) as $leaving
+  | ($best | with_entries(.key as $k | .value.w as $w
+      | .value = ([$known[] | select(.w == $w and .k != $k and (.tty as $y | $leaving | index($y) | not)) | .k] | unique))) as $others
+  | {tabs: $t, win: ($best | map_values(.window)), others: $others,
+     to: ($best | with_entries(.key as $k
+       | .value = (if ($others[$k] | length) > 0 and $wins[.value.w].owner != $k then "new" else .value.window end)))};
+'
+
+window_for_group() { # window_for_group <group or role window> <survey --json lines> [to|win] -> a window id, or "new"
+  # to (default): where its next tab opens; win: the window it has now, also when that one is shared (freeze --window <group>)
   local g=$1 w cached
-  # a tmux pane's "window" (tmux:<session id>) is never a group's window: only iTerm2 windows are picked
-  w=$(printf '%s\n' "$2" | jq -rs --arg g "$g" '[.[] | select((.place // .group) == $g and ((.window // "") | tostring | startswith("tmux:") | not))] | group_by(.window)
-    | map({w: .[0].window, n: length}) | sort_by(-.n) | .[0].w // empty' 2>/dev/null)
+  # a tmux pane's "window" (tmux:<session id>) is never a group's window: only iTerm2 windows are picked.
+  # The place's live tabs decide by the rule of regroup (place_targets); with none live, a window that holds only
+  # finished tabs (shells) of it.
+  w=$(printf '%s\n' "$2" | jq -rs --arg g "$g" --arg f "${3:-to}" --arg roles "$(role_windows | paste -sd, -)" "$JQ_PLACES"'
+    place_targets($roles; 1)[$f][$g]
+    // ([.[] | select((.sure != false) and ((.window // "") | tostring | startswith("tmux:") | not))] | group_by(.window)
+        | map(select(all(.[]; (.place // .group) == $g)) | {w: .[0].window, n: length})
+        | sort_by(-.n, ((.w | tostring | tonumber?) // 1e18), (.w | tostring)) | .[0].w)
+    // empty' 2>/dev/null)
   [ -n "$w" ] && { echo "$w"; return 0; }
   cached=$(jq -r --arg g "$g" '[.[] | select(.group == $g)] | last | .window // empty' "$WINDOWS" 2>/dev/null)
   case "$cached" in tmux:*) cached="" ;; esac
@@ -526,6 +583,12 @@ name_tab() { # name_tab <session id> <tty> <tab id>: after a launch, name the ta
   names_on || return 0
   tmux_pane "$tab" >/dev/null && return 0   # a tmux pane has no window or tab title of its own
   p=$(entry_place "$sid"); [ -n "$p" ] && wn=$(place_title "$p")
+  # a window that holds tabs of another place is not renamed after this one (a misplaced tab never renames its window)
+  if [ "$wn" != "-" ] && machine_on && printf '%s\n' "$(survey_json 2>/dev/null)" | jq -es --arg t "$tty" --arg p "$p" '
+      (map(select(.tty == $t)) | .[0].window) as $w | $w != null and any(.[]; .window == $w and .sure and .kind != "shell"
+        and (.place // .group) != null and (.place // .group) != $p)' >/dev/null 2>&1; then
+    note "window of tab $tty holds tabs of another place: not named '$wn'"; wn="-"
+  fi
   tn=$(session_name "$sid"); [ -n "$tn" ] || tn="-"
   grid_entry "$sid" && tn="-"   # a grid tab holds several sessions: each pane shows its own name, the tab none
   [ "$wn$tn" = "--" ] && return 0
@@ -564,7 +627,7 @@ names_pass() { # names_pass <survey --json rows> [dry]: name every live tab this
 $(printf '%s\n' "$rows" | jq -sr '
     map(select((.window // "") | tostring | startswith("tmux:") | not) | . + {k: (.place // .group // .folder_group)})
     | . as $all
-    | ($all | map(select(.kind != "shell" and .k != null)) | group_by(.window)
+    | ($all | map(select(.kind != "shell" and .k != null and (.sure != false))) | group_by(.window)
         | map({key: (.[0].window | tostring), value: ([.[].k] | unique | length)}) | from_entries) as $n
     | $all[] | select(.registered and (.registry_stale | not) and .kind != "shell")
     | [.tty, .tab, (.session_id // ""), (.k // ""), (if $n[.window | tostring] == 1 then "1" else "0" end)] | join("\u001f")')
@@ -665,8 +728,8 @@ EOF
       p=$(jq -r --arg s "$CODEX_THREAD_ID" 'select(.id == $s) | .pid // empty' "$f" 2>/dev/null)
       case "$p" in ''|*[!0-9]*) continue ;; esac
       cmd=$(be_pid_cmd "$p") || continue
-      [ "$(first_base "$cmd")" = codex ] && [ "$(be_pid_tty "$p")" = "${f##*/}" ] || continue
-      CALLER_TTYS="$CALLER_TTYS ${f##*/}"
+      [ "$(first_base "$cmd")" = codex ] && [ "$(be_pid_tty "$p")" = "$(key_tty "${f##*/}")" ] || continue
+      CALLER_TTYS="$CALLER_TTYS $(key_tty "${f##*/}")"
     done
   fi
   return 0
@@ -684,9 +747,11 @@ live_entry() { # live_entry <tty> <tab id> <pid> -> the open registry entry that
     '[.[] | select(.tty == $t and .closed == null and (.tab == null or .tab == $tab) and ((.pid // "") | tostring) == $p)] | last // empty'
 }
 
-tab_json() { # tab_json <tab id> <tty> <window> <procs> [title] [tag]: one JSON object for a live tab
-  # [tag]: the place another home's term.sh gave the tab (user.home_place); it speaks for a tab this home did not open
-  local tab=$1 tty=$2 win=$3 procs=$4 title=${5:-} tag=${6:-} place="" name pids n=0 pid="" kind=shell cmd="" cwd="" sid="" src=none
+tab_json() { # tab_json <tab id> <tty> <window> <procs> [title] [tag] [tag mark]: one JSON object for a live tab
+  # [tag]: the place another home's term.sh gave the tab (user.home_place); it speaks for a tab this home did not open.
+  # With the machine's layout file it speaks only when it names a role's window or its mark is "explicit:<that place>"
+  # (its home knew the place): a tag without the mark may come from an older term.sh or an earlier session of the tab.
+  local tab=$1 tty=$2 win=$3 procs=$4 title=${5:-} tag=${6:-} tagby=${7:-} place="" name pids n=0 pid="" kind=shell cmd="" cwd="" sid="" src=none sure=false hg="" tagok=false
   local sf="" status="" prof="" pdir="" sname="" entry="" reg=false issue="" role="" adopted=false resume="" caller=false
   local group="" gfrom="" stale=false ct="" moved="" fgroup="" fgfrom=""
   name=$(launch_name)
@@ -757,6 +822,8 @@ EOF
     if [ -n "$group" ]; then gfrom=$(printf '%s' "$entry" | jq -r '.group_from // "registry"'); else read -r group gfrom <<EOF
 $(group_of_cwd "$cwd")
 EOF
+      # this home's own tab in a folder no group names: its home's group (machine's layout file only)
+      if [ "$gfrom" = fallback ] && [ "$reg" = true ] && [ "$stale" = false ] && hg=$(home_group); then group=$hg; gfrom=home; fi
     fi
   fi
   # a codex tab keeps no group (freeze and thaw do not select it by group); its folder's group is reported apart,
@@ -770,11 +837,23 @@ EOF
   fi
   is_caller "$tty" && caller=true
   place=$(role_window "$role")
-  if [ "$kind" != shell ] && [ -n "$tag" ] && { [ "$reg" = false ] || [ "$stale" = true ]; }; then place=$tag; fi
+  if [ "$kind" != shell ] && [ -n "$tag" ] && { [ "$reg" = false ] || [ "$stale" = true ]; }; then
+    if ! machine_on || [ "$tagby" = "explicit:$tag" ] || role_windows | grep -qxF -- "$tag"; then place=$tag; sure=true; tagok=true; fi
+  fi
+  # sure: this home's live entry, a tag that speaks (above), or a group a folder, --group, classify or the home names;
+  # a tab that is general only because nothing names its folder is not sure (another home may know it)
+  [ "$reg" = true ] && [ "$stale" = false ] && sure=true
+  case "$gfrom" in cwd|explicit|classify|home) sure=true ;; esac
+  [ -n "$fgroup" ] && sure=true
+  # another home's tab in a home's own folder with no tag that speaks (none, or an old one): it may be that home's
+  # orchestrator, and only that home knows
+  if [ "$sure" = true ] && [ "$reg" = false ] && [ "$tagok" = false ] && machine_on && [ -n "$cwd" ] &&
+     [ -f "$cwd/home.config" ] && [ "$(real_dir "$cwd")" != "$(real_dir "$HOME_ROOT")" ]; then sure=false; fi
+  [ "$kind" = shell ] && sure=false
   jq -nc --arg tty "$tty" --arg win "$win" --arg tab "$tab" --arg pid "$pid" --arg kind "$kind" --argjson n "$n" \
     --arg cmd "$cmd" --arg sid "$sid" --arg src "$src" --arg prof "$prof" --arg pdir "$pdir" --arg status "$status" \
     --arg cwd "$cwd" --arg name "$sname" --argjson reg "$reg" --arg issue "$issue" --arg role "$role" \
-    --argjson adopted "$adopted" --arg resume "$resume" --argjson caller "$caller" --arg group "$group" --arg gfrom "$gfrom" --argjson stale "$stale" --arg moved "$moved" --arg place "$place" --arg tag "$tag" --arg fgroup "$fgroup" --arg title "$title" \
+    --argjson adopted "$adopted" --arg resume "$resume" --argjson caller "$caller" --arg group "$group" --arg gfrom "$gfrom" --argjson stale "$stale" --arg moved "$moved" --arg place "$place" --arg tag "$tag" --arg fgroup "$fgroup" --arg title "$title" --argjson sure "$sure" --arg tagby "$tagby" \
     '{tty: $tty, window: $win, tab: $tab, title: $title, pid: (if $pid == "" then null else ($pid | tonumber) end), kind: $kind,
       processes: $n, command: $cmd, session_id: (if $sid == "" then null else $sid end), id_from: $src,
       profile: $prof, profile_dir: $pdir, status: (if $status == "" then null else $status end), cwd: $cwd,
@@ -783,9 +862,9 @@ EOF
       resume: (if $resume == "" then null else $resume end), caller: $caller,
       group: (if $group == "" then null else $group end), group_from: (if $gfrom == "" then null else $gfrom end),
       place: (if $place != "" then $place elif $group == "" then null else $group end),
-      tag: (if $tag == "" then null else $tag end),
+      tag: (if $tag == "" then null else $tag end), tag_by: (if $tagby == "" then null else $tagby end),
       folder_group: (if $fgroup == "" then null else $fgroup end),
-      registry_stale: $stale, moved_from: (if $moved == "" then null else $moved end)}'
+      registry_stale: $stale, moved_from: (if $moved == "" then null else $moved end), sure: $sure}'
 }
 
 tab_title() { # tab_title <tab id> <be_titles output> -> the title the owner sees, without the status glyph and " (claude)"
@@ -796,6 +875,10 @@ tab_title() { # tab_title <tab id> <be_titles output> -> the title the owner see
 
 tab_tag() { # tab_tag <tab id> <be_tags output> -> the place tag of that tab (a plain name only), else nothing
   printf '%s\n' "$2" | awk -F '\t' -v t="$1" '$1 == t && !f { print $2; f = 1 }' | grep -E '^[A-Za-z0-9][A-Za-z0-9 ._-]*$' || true
+}
+
+tab_tag_by() { # tab_tag_by <tab id> <be_tags output> -> the tag's mark (user.home_place_by: "explicit:<place>"), else nothing
+  printf '%s\n' "$2" | awk -F '\t' -v t="$1" '$1 == t && !f { print $3; f = 1 }'
 }
 
 retry_read() { # retry_read <reader>: a read that fails while tabs open, close or move is tried again (3 tries)
@@ -814,7 +897,7 @@ survey_json() { # one JSON line per live tab
   else tags=$(retry_read be_tags) || { tags=""; note "the place tags cannot be read; tabs count by their folders"; }; fi
   while read -r tab tty win; do
     [ -n "$tty" ] || continue
-    tab_json "$tab" "$tty" "${win:-}" "$procs" "$(tab_title "$tab" "$titles")" "$(tab_tag "$tab" "$tags")"
+    tab_json "$tab" "$tty" "${win:-}" "$procs" "$(tab_title "$tab" "$titles")" "$(tab_tag "$tab" "$tags")" "$(tab_tag_by "$tab" "$tags")"
   done <<EOF
 $(be_tabs)
 EOF

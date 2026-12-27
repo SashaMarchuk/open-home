@@ -28,10 +28,11 @@ codex_record() { # the thread id of the Codex session on this tty, with the code
   done
   [ -n "$cpid" ] || return 0
   tty=$(ps -o tty= -p "$cpid" 2>/dev/null | tr -d ' ')
-  case "$tty" in ''|*[!A-Za-z0-9]*) return 0 ;; esac   # "?" and "??" mean no tty
+  case "$tty" in tty[A-Za-z0-9]*|pts/[0-9]*) ;; *) return 0 ;; esac   # "?" and "??" mean no tty; pts/N on Linux
+  case "$tty" in *[!A-Za-z0-9/]*) return 0 ;; esac
   cwd=$(printf '%s' "$IN" | jq -r '.cwd // empty' 2>/dev/null); [ -n "$cwd" ] || cwd=$START_DIR
   mkdir -p .local/codex-threads || return 0
-  f=.local/codex-threads/$tty
+  f=.local/codex-threads/$(printf '%s' "$tty" | tr '/' '-')
   ( umask 077; jq -n --arg id "$id" --argjson pid "$cpid" --arg cwd "$cwd" --argjson time "$(date +%s)" \
       '{id: $id, pid: $pid, cwd: $cwd, time: $time}' > "$f.new" ) 2>/dev/null && mv "$f.new" "$f" || rm -f "$f.new"
   return 0

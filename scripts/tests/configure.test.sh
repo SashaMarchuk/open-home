@@ -484,6 +484,20 @@ check "helpers on, Codex orchestrator: config off" grep -qx 'terminal_helpers=of
 check "helpers on, Codex orchestrator: answers off" [ "$(grep '^terminal_helpers=' "$W/answers.hcx")" = terminal_helpers=off ]
 check "helpers on, Codex orchestrator: reason reported" grep -q 'Claude Code tabs only' <<<"$out"
 
+# 15b. tmux as the terminal on a system that is not macOS: the backend this run writes decides, not the one already there
+mkdir -p "$W/lin"; cp "$W/notmac/uname" "$W/lin/uname"; printf '#!/bin/sh\nexit 0\n' > "$W/lin/tmux"; chmod +x "$W/lin/tmux"
+R9="$W/home9"; mkdir -p "$R9"; cp -R "$SRC/scripts" "$SRC/templates" "$R9/"; printf 'repo=example-org/orchard-home\n' > "$R9/home.config"
+lc() { PATH="$W/lin:$PATH" "$R9/scripts/configure" "$@" >/dev/null 2>&1; echo $?; }
+check "tmux on Linux: backend and helpers set in one call" [ "$(lc --set term.backend=tmux --set terminal_helpers=on)" = 0 ]
+check "tmux on Linux: both written" [ "$(grep -cxE 'term.backend=tmux|terminal_helpers=on' "$R9/.local/config")" = 2 ]
+check "tmux on Linux: a new backend in the call beats the one in .local/config" [ "$(lc --set terminal_helpers=on --set term.backend=iterm2)" = 2 ]
+check "tmux on Linux: the backend already there counts when the call names none" [ "$(lc --set terminal_helpers=on)" = 0 ]
+printf 'term.backend=iterm2\nterminal_helpers=off\n' > "$R2/.local/config"
+{ grep -v '^term.backend=' "$W/answers.hon"; echo term.backend=tmux; } > "$W/answers.tmux"; sed -i.bak 's/^terminal_helpers=.*/terminal_helpers=on/' "$W/answers.tmux"
+PATH="$W/lin:$PATH" "$R2/scripts/configure" --answers "$W/answers.tmux" >/dev/null 2>&1
+check "tmux on Linux: the answers' backend beats the one in .local/config: helpers on" grep -qx 'terminal_helpers=on' "$R2/.local/config"
+check "tmux on Linux: the answers' backend is written" grep -qx 'term.backend=tmux' "$R2/.local/config"
+
 # 13. --set for the term.* session keys: value checks; the held options are refused
 R8="$W/home8"; mkdir -p "$R8"; cp -R "$SRC/scripts" "$SRC/templates" "$R8/"
 printf 'repo=example-org/orchard-home\nhomes.peer.repo=example-org/peer-home\n' > "$R8/home.config"

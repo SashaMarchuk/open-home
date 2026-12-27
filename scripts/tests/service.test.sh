@@ -10,6 +10,8 @@ trap 'for k in $KIDS; do kill "$k" 2>/dev/null; wait "$k" 2>/dev/null; done; rm 
 unset GH_CONFIG_DIR CLAUDE_CODE_SESSION_ID CLAUDE_CONFIG_DIR CODEX_THREAD_ID CLAUDE_CODE_REMOTE HOME_ROOT
 export PATH="$ROOT/scripts/tests/stubs:$PATH" GH_STUB_DIR="$T/gh" HOME_LOG_SETTLE=0 SERVICE_WAKE=0
 export TERM_SH_BACKEND=fake TERM_FAKE_DIR="$T/fake" TERM_SH_POLL=0.05 TERM_SH_SETTLE=0 TERM_SH_OPEN_WAIT=15 TERM_SH_EXIT_WAIT=5 TERM_SH_LOCK_TIMEOUT=30
+# the machine's layout file (term.conf) is read from here only: a real one on this machine never reaches a test
+export XDG_CONFIG_HOME="$T/xdg"; unset TERM_SH_MACHINE_CONF
 mkdir -p "$GH_STUB_DIR"
 PASS=0; FAIL=0
 ok() { PASS=$((PASS + 1)); }
@@ -222,7 +224,7 @@ check "finished: a service session stays open" has "$(ts finished 2>/dev/null)" 
 check "close: without an issue" [ "$(rc_of ts close "$Y")" = 0 ]
 ( ts resume "$S" >"$T/o1" 2>&1; echo $? > "$T/rc1" ) & w1=$!; ( ts resume "$S" >"$T/o2" 2>&1; echo $? > "$T/rc2" ) & w2=$!; wait $w1 $w2
 check "race: two resumes at once open one tab ($(cat "$T/rc1" "$T/rc2" | tr "\n" " ")tabs $(live_n))" [ "$(cat "$T/rc1" "$T/rc2" | grep -c '^0$')/$(live_n)" = 1/1 ]
-lay() { HOME_ROOT=$H bash -c '. "$1/scripts/lib/config"; LOCAL_DIR=$1/.local; eval "$(sed -n "/^local_cfg()/,/^}/p" "$1/scripts/term/term.sh" "$1/scripts/term/sessions.sh"; sed -n "/^layout_of()/,/^}/p" "$1/scripts/term/sessions.sh")"; layout_of service ""' _ "$H"; }
+lay() { HOME_ROOT=$H bash -c '. "$1/scripts/lib/config"; LOCAL_DIR=$1/.local; eval "$(sed -n "/^MACHINE_CONF=/p;/^machine_on()/p;/^placement_key()/p;/^local_cfg()/,/^}/p" "$1/scripts/term/term.sh" "$1/scripts/term/sessions.sh"; sed -n "/^layout_of()/,/^}/p" "$1/scripts/term/sessions.sh")"; layout_of service ""' _ "$H"; }
 check "layout: two service sessions share a tab by default" [ "$(lay)" = "grid 2 1" ]
 conf term.role.service.layout=tabs; check "layout: the home's own setting wins" [ "$(lay)" = tabs ]
 

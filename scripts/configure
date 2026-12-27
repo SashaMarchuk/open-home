@@ -127,6 +127,7 @@ sweep.stale_hours=24
 sweep.lookback_days=14"
 MACHINE_DEFAULTS="gh.config_dir=
 terminal_helpers=off
+term.backend=
 transcripts.paths=~/.claude/projects,~/.codex/sessions
 transcripts.exclude=
 limits.reader=none
@@ -139,7 +140,14 @@ guard.private_values=
 guard.boundary_terms="
 HOME_FIELDS="owner.names home.domain home.boundary plugins accounts.multi"
 
-device_ok() { # terminal helpers need macOS, osascript and iTerm2
+device_ok() { # terminal helpers need macOS, osascript and iTerm2; or tmux with term.backend=tmux (any terminal, any OS)
+  # the term.backend that will be in force: the last --set of this run (an empty value unsets it), else the answers file,
+  # else what .local/config holds already
+  local b="" a found=0
+  for a in ${SETS[@]+"${SETS[@]}"}; do case "$a" in term.backend=*) b=${a#*=}; found=1 ;; esac; done
+  if [ "$found" = 0 ] && [ -n "$ANS" ] && [ -f "$ANS" ] && ans_has term.backend; then b=$(ans term.backend); found=1; fi
+  [ "$found" = 1 ] || b=$(sed -n 's/^[[:space:]]*term\.backend[[:space:]]*=[[:space:]]*//p' "$ROOT/.local/config" 2>/dev/null | sed 's/[[:space:]].*$//' | tail -1)
+  if [ "$b" = tmux ]; then command -v tmux >/dev/null 2>&1; return; fi
   [ "$(uname -s)" = Darwin ] || return 1
   command -v osascript >/dev/null 2>&1 || return 1
   [ "$(osascript -e 'return "ok"' 2>/dev/null)" = ok ] || return 1
@@ -147,7 +155,7 @@ device_ok() { # terminal helpers need macOS, osascript and iTerm2
 }
 
 # ---------- --set / --get: machine keys in .local/config only ----------
-SETTABLE="launch.profile.orchestrator launch.profile.worker launch.profile.service launch.profile_flag launch.command launch.model terminal_helpers limits.reader gh.config_dir transcripts.paths transcripts.exclude term.sessions_dirs term.groups term.group.<name>.cwd term.group.<name>.home term.freeze.drafts term.freeze.busy term.freeze.default_mode term.freeze.soft_timeout term.freeze.hard_grace"
+SETTABLE="term.backend launch.profile.orchestrator launch.profile.worker launch.profile.service launch.profile_flag launch.command launch.model terminal_helpers limits.reader gh.config_dir transcripts.paths transcripts.exclude term.sessions_dirs term.groups term.group.<name>.cwd term.group.<name>.home term.freeze.drafts term.freeze.busy term.freeze.default_mode term.freeze.soft_timeout term.freeze.hard_grace"
 # defaults of the term.* keys, as scripts/term/term.sh applies them (never written by --set)
 TERM_DEFAULTS="term.freeze.drafts=skip
 term.freeze.busy=wait
@@ -204,6 +212,8 @@ if [ "$MACHINE_MODE" = 1 ]; then
         term.sessions_dirs|term.group.*.cwd)
           printf '%s\n' "$v" | tr ',' '\n' | sed 's/^[[:space:]]*//' | grep -qvE '^(/|~/)' &&
             BAD+=("$k=$v (a comma-separated list of folders, each starting with / or ~/)") ;;
+        term.backend)
+          case "$v" in iterm2|tmux|none) ;; *) BAD+=("$k=$v (allowed: iterm2 tmux none)") ;; esac ;;
         term.groups)
           printf '%s' "$v" | grep -Eq '^[a-z0-9][a-z0-9_-]*(,[a-z0-9][a-z0-9_-]*)*$' ||
             BAD+=("$k=$v (a comma-separated list of group names: a-z, 0-9, _ and -)") ;;
@@ -231,11 +241,16 @@ if [ "$MACHINE_MODE" = 1 ]; then
         terminal_helpers)
           case "$v" in
             off) ;;
-            on) device_ok || BAD+=("terminal_helpers=on (device check failed: needs macOS, osascript and iTerm2)") ;;
+            on) device_ok || BAD+=("terminal_helpers=on (device check failed: needs macOS, osascript and iTerm2, or tmux with term.backend=tmux)") ;;
             *) BAD+=("$k=$v (allowed: on off)") ;;
           esac ;;
       esac
     fi
+    # the machine's layout file of term.sh (README, "Several homes on one machine") hides these keys in .local/config
+    case "$k" in term.groups|term.group.*)
+      [ -f "${TERM_SH_MACHINE_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/open-home/term.conf}" ] &&
+        echo "configure: note: $k is written, but the machine's layout file (~/.config/open-home/term.conf) holds the window layout, so term.sh ignores it; change it there" >&2 ;;
+    esac
     KEYS+=("$k"); VALS+=("$v")
   done
   if [ ${#BAD[@]} -gt 0 ]; then
@@ -392,7 +407,7 @@ HELPERS_NOTE=""
 if [ "$HELPERS" = on ] && [ "$(ans launch.command)" = codex ]; then
   HELPERS=off; HELPERS_NOTE=" (asked on; the terminal helpers drive Claude Code tabs only, so a Codex orchestrator runs with them off)"
 elif [ "$HELPERS" = on ] && ! device_ok; then
-  HELPERS=off; HELPERS_NOTE=" (asked on; device check failed: needs macOS, osascript and iTerm2)"
+  HELPERS=off; HELPERS_NOTE=" (asked on; device check failed: needs macOS, osascript and iTerm2, or tmux with term.backend=tmux)"
 fi
 if [ "$(ans terminal_helpers)" != "$HELPERS" ]; then # the answers file keeps the value actually written
   awk -v v="$HELPERS" '{ i = index($0, "="); k = substr($0, 1, i - 1); gsub(/^[[:space:]]+|[[:space:]]+$/, "", k)

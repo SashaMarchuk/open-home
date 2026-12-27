@@ -1,0 +1,2 @@
+- [x] `scripts/term/term.sh`, README
+- [x] Screens of a real Codex tab as fixtures in `scripts/tests/fixtures/box/`

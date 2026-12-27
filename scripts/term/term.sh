@@ -806,7 +806,7 @@ nonblank() { grep -v '^[[:space:]]*$'; }
 screen_tail() { printf '%s\n' "$1" | nonblank | tail -n "${2:-15}"; }
 
 has_dialog() { # a question or a notice with options; Codex draws its keys in lower case ("enter confirm · esc skip")
-  screen_tail "$1" 15 | grep -qE -e '(Enter|enter) to (select|confirm)' -e '(Esc|esc) to (cancel|close)' -e '^[[:space:]]*enter [a-z]+ .{1,4}esc [a-z]+[[:space:]]*$'
+  screen_tail "$1" 15 | grep -qE -e '(Enter|enter) to (select|confirm)' -e '(Esc|esc) to (cancel|close)' -e '^[[:space:]]*enter [a-z]+ .{1,4}esc [a-z]+([[:space:]]*$| .{1,3} )'
 }
 has_headsup() { screen_tail "$1" 15 | grep -q '0: Dismiss'; }
 is_busy() { screen_tail "$1" 12 | grep -qi 'esc to interrupt'; }
@@ -823,7 +823,8 @@ bg_listed() { screen_tail "$1" 6 | grep -qE '[0-9]+ background tasks?'; }   # th
 box_raw() { # box_raw <screen> -> the input box's lines as drawn, prompt character removed; rc 1 when no box is drawn
   # Claude Code: the lines between the last two rules, the first one starting with the prompt; a draft taller
   # than the box draws its top rule as "─── ↑ N more ───" and the first line shown is no prompt line (the
-  # rule itself is printed first, so the text is never mistaken for the whole draft). Codex: the last
+  # rule itself is printed first, so the text is never mistaken for the whole draft). Codex: the same with its
+  # own prompt character; an older one draws no rules: the last
   # "›" line near the bottom down to the last blank line above the footer; a "› 1." line is a dialog
   # option, never a box.
   printf '%s\n' "$1" | LC_ALL=C awk -v R="$RULE" -v P="$PROMPT" -v C="$CODEX_PROMPT" -v U="$UPARROW" '
@@ -839,6 +840,11 @@ box_raw() { # box_raw <screen> -> the input box's lines as drawn, prompt charact
         if (index(s, P) == 1 || more) {
           if (more) print t
           for (i = r1 + 1; i < r2; i++) { s = L[i]; if (i == r1 + 1 && index(strip(s), P) == 1) { s = strip(s); s = substr(s, length(P) + 1) } print s }
+          exit 0 }
+        # Codex draws its box between two rules as well; a "› 1." line there is a dialog option
+        if (index(L[r1 + 1], C) == 1) {
+          s = substr(L[r1 + 1], length(C) + 1); if (strip(s) ~ /^[0-9]+\./) exit 1
+          print s; for (i = r1 + 2; i < r2; i++) print L[i]
           exit 0 } }
       # no rules: a prompt line near the bottom and every line under it (its end is not drawn, so a line
       # under it may belong to the draft: more text read only makes the probe refuse, never pass)

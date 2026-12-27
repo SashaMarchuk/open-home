@@ -24,6 +24,10 @@ Dreams SHALL offer a standing approval only for an internal, reversible action t
 - **WHEN** the newest run comment holds two yeses for an action and this run reads a third one in another session
 - **THEN** the action is offered
 
+#### Scenario: The same answer is seen again
+- **WHEN** a session read before continues, or an answer stands both in a transcript and in an issue comment
+- **THEN** an answer given before the watermark is not counted again, and the one in two places counts once
+
 #### Scenario: A no in between
 - **WHEN** the owner refused, edited or undid the action between two yeses
 - **THEN** its count starts again at zero

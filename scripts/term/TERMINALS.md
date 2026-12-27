@@ -5,7 +5,7 @@
 | Terminal | Where | What works |
 |---|---|---|
 | iTerm2 | macOS | Everything: tabs in named windows by group, pane grids, moving tabs between windows (`regroup`, needs `term.iterm_python`), names, reading and typing. |
-| tmux | macOS, Linux, Windows through WSL, inside any terminal | Everything except pane grids and `regroup` moves: each place (a group's window, the orchestrators' window) is one tmux session named after that window (`General`, `Brands`, `Orchestrators`); each session opens as a window of it. Attach with `tmux attach -t '=General'`. |
+| tmux | macOS, Linux, Windows through WSL, inside any terminal | Everything except pane grids and `regroup` moves: each place (a group's window, the orchestrators' window) is one tmux session named after that window, or by its group key when the title is not in Latin letters (`General`, `Brands`, `Orchestrators`); each session opens as a window of it. Attach with `tmux attach -t '=General'`. |
 
 Which one opens new tabs: `term.backend` in each home's `.local/config`: `iterm2`, `tmux` or `none`. Unset: iTerm2 on macOS when it is installed, else tmux when it is installed, else none. With none, `open` refuses with one line that says what to install; nothing is opened.
 

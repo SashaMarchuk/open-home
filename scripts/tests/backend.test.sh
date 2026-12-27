@@ -44,6 +44,11 @@ o=$(opened "$HOME_ROOT" --role orchestrator)
 check "tmux: an orchestrator goes to the orchestrators' session" [ "$(win_of "$o")" = "tmux:Orchestrators" ]
 check "tmux: open says how to attach" grep -q "tmux attach -t '=Group-One'" "$T/open.err"
 check "tmux: the registry records the place's session as the window" [ "$(jq -r '.[0].window' "$HOME_ROOT/.local/registry.json")" = "tmux:Group-One" ]
+# a title in other letters (here Cyrillic, from its bytes) has no letter a tmux name may keep: the place's key names it
+cp "$HOME_ROOT/.local/config" "$T/config.keep"
+{ grep -v '^term.group.g2.title=' "$T/config.keep"; printf 'term.group.g2.title=\320\234\320\260\321\200\320\270\320\275\320\260\n'; } > "$HOME_ROOT/.local/config"
+check "tmux: a window named in other letters gives a session named by the place's key" [ "$(win_of "$(opened "$W2" --issue 9)")" = "tmux:g2" ]
+cp "$T/config.keep" "$HOME_ROOT/.local/config"
 check "tmux: --tmux still opens a detached session of its own" [ "$(win_of "$(opened "$W1" --issue 4 --tmux)")" != "tmux:Group-One" ]
 
 # ---------------------------------------------------------------- term.backend=none: one clear line, nothing opened

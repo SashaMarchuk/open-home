@@ -8,7 +8,7 @@
 - **THEN** `open` exits 3, says to install tmux or use iTerm2, and no tab exists
 
 ### Requirement: HOME-566 tmux sessions by place
-With `term.backend=tmux`, `open` SHALL open each session as a window of the tmux session named after its place's window name (letters, digits, `-` and `_` only), creating that tmux session when it does not exist, and SHALL print how to attach. `resume`, `reopen` and `thaw` SHALL return a session to its place's tmux session. `open --tmux` SHALL keep opening a detached session of its own.
+With `term.backend=tmux`, `open` SHALL open each session as a window of the tmux session named after its place's window name (letters, digits, `-` and `_` only; a name with non-ASCII letters: the place's key instead), creating that tmux session when it does not exist, and SHALL print how to attach. `resume`, `reopen` and `thaw` SHALL return a session to its place's tmux session. `open --tmux` SHALL keep opening a detached session of its own.
 
 #### Scenario: Two places
 - **WHEN** two sessions of the group titled "Group One" and one of the group titled "S&F" open

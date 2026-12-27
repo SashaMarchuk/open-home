@@ -1761,8 +1761,14 @@ no_backend_text() { # the one line for a machine with no terminal this script ca
   echo "no terminal this script can drive: install tmux (it runs in any terminal: Terminal.app, kitty, WezTerm, Windows Terminal through WSL, GNOME Terminal, Konsole) and set term.backend=tmux, or use iTerm2 on macOS"
 }
 
-tmux_place_name() { # tmux_place_name <place> -> the tmux session of that place: its window's name, letters, digits, - and _ only
-  place_title "$1" | LC_ALL=C tr -c 'A-Za-z0-9_\n-' '-' | sed 's/--*/-/g; s/^-//; s/-$//'
+tmux_place_name() { # tmux_place_name <place> -> the tmux session of that place, letters, digits, - and _ only
+  # its window's name; a name with other letters (Cyrillic, ...) would lose them, so then the place's key, else its checksum
+  local t n
+  t=$(place_title "$1")
+  if [ "$(printf '%s' "$t" | LC_ALL=C tr -d '\200-\377')" != "$t" ]; then t=$1; fi
+  n=$(printf '%s\n' "$t" | LC_ALL=C tr -c 'A-Za-z0-9_\n-' '-' | sed 's/--*/-/g; s/^-//; s/-$//')
+  [ -n "$n" ] || n="place-$(printf '%s' "$1" | cksum | cut -d' ' -f1)"
+  printf '%s\n' "$n"
 }
 
 tmux_base() { # tmux_base <issue> -> "<home folder>-<issue>" (or "-worker"), letters, digits, - and _ only

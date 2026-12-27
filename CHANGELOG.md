@@ -16,7 +16,7 @@ Take a release into your home with `scripts/base-update` (see "Take base updates
 
 ### Security
 - A home records each release the first time it sees it. A version that later points to other code is refused and reported at session start, and a release the base removed is no longer offered (HOME-592).
-- A dry run runs no git hook of the release and writes through none of its links (HOME-591).
+- A dry run runs no git hook of the release and writes through none of its links; a release with odd file names (not plain ASCII, or different only in case) is refused (HOME-591).
 
 ## [1.24.0] - 2026-12-28
 

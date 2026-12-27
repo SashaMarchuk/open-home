@@ -295,7 +295,7 @@ run bash "$H/scripts/base-update" 1.3.0 --reviewed "$(git -C "$B" rev-parse 'v1.
 run bash "$H/scripts/base-update" --dry-run --reviewed "$C13"
 [ "$RC" = 2 ] && ok || bad "unseen: --reviewed goes with an update only"
 run bash "$H/scripts/base-update" --dry-run
-has "can run code" && has "reads as instructions" && has ".claude/skills/task/SKILL.md" && has "scripts/base-update 1.3.0 --reviewed $C13" && ok || bad "unseen: the dry run names code, instructions and the exact commit"
+has "can run code or change" && has "reads as instructions" && has ".claude/skills/task/SKILL.md" && has "scripts/base-update 1.3.0 --reviewed $C13" && ok || bad "unseen: the dry run names code, instructions and the exact commit"
 # The diff it prints compares this home now with this home after the update: an edit that would go is in it.
 H="$T/unseen-edit"; mkhome "$H" v1.0.0; printf '# my edit\n' >> "$H/scripts/lib/config"; git -C "$H" commit -q -am edit
 run bash "$H/scripts/base-update" --dry-run
@@ -313,6 +313,36 @@ git -C "$B" add -A; git -C "$B" commit -q -m "release 1.7.0"; git -C "$B" tag -a
 run bash "$H/scripts/base-update" --dry-run
 [ "$(cat "$T/victim")" = keep ] && [ "$(git -C "$H" worktree list | wc -l | tr -d ' ')" = 1 ] && ok || bad "unseen: a dry run writes through no link of the release"
 git -C "$B" tag -d v1.6.0 v1.7.0 >/dev/null; git -C "$B" reset -q --hard HEAD~2
+hostile() { # hostile <what>: tags what is staged in the base as v1.6.0 and dry-runs it in $H, then takes it back
+  git -C "$B" commit -q -m "release 1.6.0" && git -C "$B" tag -a v1.6.0 -m v1.6.0
+  run bash "$H/scripts/base-update" --dry-run
+  git -C "$B" tag -d v1.6.0 >/dev/null; git -C "$B" reset -q --hard HEAD~1; git -C "$H" for-each-ref --format='%(refname)' refs/base-tags/v1.6.0 | while read -r x; do git -C "$H" update-ref -d "$x"; done
+}
+# A link whose name differs only in case from a file the home edited (one file on a case-insensitive disk).
+H="$T/case"; mkhome "$H" v1.0.0; printf 'skill v1\nmine\n' > "$H/.claude/skills/task/SKILL.md"; git -C "$H" commit -q -am mine
+o=$(printf '%s' "$T/victim" | git -C "$B" hash-object -w --stdin); { echo "base-only .claude/skills/task/skill.md"; cat "$B/base.manifest"; } > "$T/m"; cp "$T/m" "$B/base.manifest"
+git -C "$B" add -A; git -C "$B" update-index --add --cacheinfo "120000,$o,.claude/skills/task/skill.md"
+hostile
+[ "$RC" = 1 ] && has "differ only in case" && [ "$(cat "$T/victim")" = keep ] && ok || bad "unseen: names that differ only in case are refused, nothing written"
+o=$(echo x | git -C "$B" hash-object -w --stdin); git -C "$B" update-index --add --cacheinfo "100644,$o,$(printf 'scripts/a\033[8mb')"
+hostile
+[ "$RC" = 1 ] && has "not plain ASCII" && ok || bad "unseen: a control character in a name is refused"
+H="$T/listed"; mkhome "$H" v1.0.0
+printf '{}\n' > "$B/.mcp.json"; git -C "$B" mv scripts/new-thing templates/notes.txt; printf 'flows .mcp.json\n' >> "$B/base.manifest"
+printf '# Changelog\n\n## [1.6.0] - 2026-11-22\n- shown \033[8mhidden\n' > "$B/CHANGELOG.md"; printf '1.6.0\n' > "$B/VERSION"
+printf '* filter=trap\n' > "$B/scripts/.gitattributes"; git -C "$H" config filter.trap.smudge "touch '$T/filtered'; cat"; git -C "$B" add -A
+hostile
+sed -n '/can run code/,/reads as/p' "$T/out" > "$T/list"
+[ "$RC" = 0 ] && grep -qx '  .mcp.json' "$T/list" && grep -qx '  templates/notes.txt' "$T/list" && ok || bad "unseen: every file that is not plain text is listed as code"
+has "shown [8mhidden" && ! grep -q "$(printf '\033')" "$T/out" && ok || bad "unseen: no escape of the changelog reaches the terminal"
+if git -C "$B" --attr-source=HEAD version >/dev/null 2>&1; then [ ! -e "$T/filtered" ] && ok || bad "unseen: a dry run starts no filter program"; fi
+# The manifest cannot hide a file from the check for files in the way.
+H="$T/hidden"; mkhome "$H" v1.0.0; printf 'mine\n' > "$H/scripts/notes"
+{ echo "base-only scripts/notes"; cat "$B/base.manifest"; } > "$T/m"; cp "$T/m" "$B/base.manifest"; printf 'theirs\n' > "$B/scripts/notes"; printf '1.6.0\n' > "$B/VERSION"
+git -C "$B" add -A; git -C "$B" commit -q -m "release 1.6.0"; git -C "$B" tag -a v1.6.0 -m v1.6.0
+upd "$H"
+[ "$RC" = 0 ] && [ "$(cat "$H/scripts/notes")" = mine ] && ok || bad "unseen: a file the manifest calls base-only never enters"
+git -C "$B" tag -d v1.6.0 >/dev/null; git -C "$B" reset -q --hard HEAD~1
 H="$T/unseen"
 answer() { # answer <word> [command]: runs the update at a terminal; at its question runs the command, then types <word>
   run python3 -c '
@@ -339,6 +369,9 @@ git -C "$B" tag -a v1.3.0 -m v1.3.0 "$C13"
 answer yes "git -C '$B' tag -f -a v1.3.0 -m bad main"
 [ "$RC" = 1 ] && has "at another commit" && still && ok || bad "unseen: a release moved while the owner reads is not taken"
 git -C "$B" tag -f -a v1.3.0 -m v1.3.0 "$C13" >/dev/null
+answer yes "echo late >> '$H/home.config'"
+[ "$RC" = 1 ] && has "changed while you were reading" && grep -q late "$H/home.config" && ok || bad "unseen: an edit made while the owner reads is not lost"
+git -C "$H" checkout -q home.config
 answer yes
 [ "$RC" = 0 ] && [ "$(ver "$H")" = 1.3.0 ] && ok || bad "unseen: at a terminal, yes takes what was shown"
 

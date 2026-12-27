@@ -33,6 +33,7 @@ eq "add again gives the same one" "$(add "$R" home-7)" "$W"
 eq ".worktreeinclude: what it lists, when git ignores it" "$(LC_ALL=C ls -A "$W" | tr '\n' ' ')$(cat "$W/build/big" "$W/web/a" | tr '\n' ' ')" ".claude .env .git .gitignore CLAUDE.local.md build web b 2 "
 eq "a file that is there is never written over" "$(cat "$W/CLAUDE.local.md")" own
 eq "a folder in the repository" "$(add "$R/web" home-8)" "$R.worktrees/home-8/web"
+eq "a folder with nothing git tracks: itself" "$(add "$R/build" x)" "$R/build"
 eq "in a worktree: itself" "$(add "$W" home-9)" "$W"
 
 mkdir "$T/plain"; eq "no repository: the folder itself" "$(add "$T/plain" x)" "$T/plain"

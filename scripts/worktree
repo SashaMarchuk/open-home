@@ -5,8 +5,8 @@
 # add: <folder> is a git repository, or a folder in one. The worktree is <repository>.worktrees/<name>, next to the
 #   repository, on the branch <name>: new from the default branch of origin (fetched first), else from HEAD; a
 #   branch or worktree of that name that exists is used as it is. The folder is printed as given when no
-#   worktree is needed or possible: no git repository, no commit yet, a home (its state is in .local/), or a
-#   worktree already.
+#   worktree is needed or possible: no git repository, no commit yet, a folder in it that
+#   holds nothing git tracks, a home (its state is in .local/), or a worktree already.
 #   Files git ignores are not in a new worktree. Copied from the repository, never over a file that is there:
 #     - the local instruction and settings files of the agents (LOCAL below);
 #     - what the repository's .worktreeinclude lists: gitignore patterns, the file Claude Code reads too.
@@ -37,6 +37,7 @@ add)
   [ ! -f "$TOP/home.config" ] || as_is
   linked && as_is
   G rev-parse -q --verify HEAD >/dev/null || as_is
+  [ -z "$SUB" ] || [ -n "$(G ls-files -- "$DIR" | head -1)" ] || as_is
   W="$TOP.worktrees/$NAME"
   if G worktree list --porcelain | grep -qxF "worktree $W" && [ -d "$W" ]; then :
   elif [ -e "$W" ]; then die 3 "$W exists and is no worktree of $TOP"

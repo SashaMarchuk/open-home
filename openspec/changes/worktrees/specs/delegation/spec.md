@@ -16,7 +16,7 @@
 - **THEN** it works in that worktree
 
 #### Scenario: A home, or no repository
-- **WHEN** the folder is a home, a worktree already, or in no git repository
+- **WHEN** the folder is a home, a worktree already, in no git repository, or holds nothing git tracks
 - **THEN** the worker works in the folder itself
 
 #### Scenario: Taking it away

@@ -296,6 +296,24 @@ run bash "$H/scripts/base-update" --dry-run --reviewed "$C13"
 [ "$RC" = 2 ] && ok || bad "unseen: --reviewed goes with an update only"
 run bash "$H/scripts/base-update" --dry-run
 has "can run code" && has "reads as instructions" && has ".claude/skills/task/SKILL.md" && has "scripts/base-update 1.3.0 --reviewed $C13" && ok || bad "unseen: the dry run names code, instructions and the exact commit"
+# The diff it prints compares this home now with this home after the update: an edit that would go is in it.
+H="$T/unseen-edit"; mkhome "$H" v1.0.0; printf '# my edit\n' >> "$H/scripts/lib/config"; git -C "$H" commit -q -am edit
+run bash "$H/scripts/base-update" --dry-run
+d=$(sed -n 's/.*line by line: git diff --text \([0-9a-f]*\) \([0-9a-f]*\) .*/\1 \2/p' "$T/out")
+[ -n "$d" ] && git -C "$H" diff --text $d -- scripts/lib/config | grep -q '^-# my edit' && ok || bad "unseen: the printed diff shows a home edit the update replaces"
+# Nothing of a release runs or writes outside the worktree before the yes.
+echo keep > "$T/victim"; mkdir -p "$B/.githooks"; printf '#!/bin/sh\ntouch "%s/pwned"\n' "$T" > "$B/.githooks/post-checkout"; chmod +x "$B/.githooks/post-checkout"
+printf 'flows .githooks/\n' >> "$B/base.manifest"; printf '1.6.0\n' > "$B/VERSION"
+git -C "$B" add -A; git -C "$B" commit -q -m "release 1.6.0"; git -C "$B" tag -a v1.6.0 -m v1.6.0
+H="$T/hostile"; mkhome "$H" v1.0.0; git -C "$H" config core.hooksPath .githooks
+run bash "$H/scripts/base-update" --dry-run
+[ "$RC" = 0 ] && has ".githooks/post-checkout" && [ ! -e "$T/pwned" ] && ok || bad "unseen: a dry run runs no hook of the release"
+rm "$B/CLAUDE.md"; ln -s "$T/victim" "$B/CLAUDE.md"; sed -i.bak 's/^shared CLAUDE.md/flows CLAUDE.md/' "$B/base.manifest"; rm "$B/base.manifest.bak"; printf '1.7.0\n' > "$B/VERSION"
+git -C "$B" add -A; git -C "$B" commit -q -m "release 1.7.0"; git -C "$B" tag -a v1.7.0 -m v1.7.0
+run bash "$H/scripts/base-update" --dry-run
+[ "$(cat "$T/victim")" = keep ] && [ "$(git -C "$H" worktree list | wc -l | tr -d ' ')" = 1 ] && ok || bad "unseen: a dry run writes through no link of the release"
+git -C "$B" tag -d v1.6.0 v1.7.0 >/dev/null; git -C "$B" reset -q --hard HEAD~2
+H="$T/unseen"
 answer() { # answer <word>: runs the update at a terminal and types <word> at its question
   run python3 -c '
 import os, pty, sys

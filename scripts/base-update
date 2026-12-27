@@ -28,6 +28,10 @@
 # Exit: 0 done or nothing to do, 1 refused (nothing changed), 2 usage, 3 the base cannot be reached,
 # 4 committed, but conflicts or held guard edits wait in the working tree (listed).
 set -u
+# No git hook runs in any git command below (the environment reaches all of them): a dry run checks the release's
+# files out into a worktree, and its .githooks/ must not run there before the owner said yes.
+_n=${GIT_CONFIG_COUNT:-0}
+export "GIT_CONFIG_KEY_$_n=core.hooksPath" "GIT_CONFIG_VALUE_$_n=/dev/null" GIT_CONFIG_COUNT=$((_n + 1))
 if [ "${BASE_UPDATE_COPY:-}" != 1 ]; then # run from a copy: an update replaces this very file
   c=$(mktemp "${TMPDIR:-/tmp}/base-update.XXXXXX") || exit 1
   cp "$0" "$c" && BASE_UPDATE_COPY=1 BASE_UPDATE_SELF="$0" exec bash "$c" "$@"
@@ -157,7 +161,7 @@ xg() { # xg <list file> <git args...>: git args -- <paths of the list>
 #   old: the base content this home is on; new: the base content it moves to. Runs in $W.
 apply() {
   local old=$1 new=$2 from=$3 to=$4 subject=$5 trailer=$6 pre f p o n path
-  pre=$(G rev-parse HEAD); LOSTREF=$old; NEWC=$new
+  pre=$(G rev-parse HEAD); LOSTREF=$old
   manifest_of "$new" > "$T/m.new"; manifest_of "$old" > "$T/m.old"
   [ -s "$T/m.new" ] || die 1 "$to has no base.manifest"
   [ -s "$T/m.old" ] || cp "$T/m.new" "$T/m.old"
@@ -244,6 +248,7 @@ apply() {
   xg "$T/gone" rm -q -f
   xg "$T/checkout" checkout "$new"
   BLOCK=$T/b.new; grep -qxF "CLAUDE.md (base block)" "$T/kept" && BLOCK=$T/b.merged
+  rm -f "$W/CLAUDE.md"   # never write through a link the release may have put there
   { cat "$BLOCK"; R show "$pre:CLAUDE.md" | home_of; } > "$W/CLAUDE.md"
   G add CLAUDE.md
   grep -vxF "CLAUDE.md (base block)" "$T/kept" > "$T/kept.files"
@@ -303,7 +308,7 @@ report() { # report <from> <to> <patch name>
   sed 's/^/  /' "$T/stat"
   [ -s "$T/runs" ] && { say "of these, files that can run code on your computer or in your CI:"; sed 's/^/  /' "$T/runs"; }
   [ -s "$T/rules" ] && { say "of these, files the assistant reads as instructions:"; sed 's/^/  /' "$T/rules"; }
-  [ "$DRY" = 1 ] && say "read any of them line by line: git diff $(R rev-parse --short=12 "$LOSTREF") $(R rev-parse --short=12 "$NEWC") -- <file>"
+  [ "$DRY" = 1 ] && say "read any of them line by line: git diff --text $(R rev-parse --short=12 "$PRE") $(G rev-parse --short=12 HEAD) -- <file> (this home now, and after the update)"
   if [ -s "$T/lost" ]; then
     dest="$ROOT/.local/base-update/$name.patch"
     if [ "$DRY" = 1 ]; then say "a copy of your edits to base-owned files would be saved to $dest"

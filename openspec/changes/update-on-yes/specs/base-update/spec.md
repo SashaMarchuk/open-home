@@ -12,11 +12,15 @@ A newer release SHALL be a notice only: the session-start report names it and th
 - **THEN** nothing changes and that release is not asked about again
 
 ### Requirement: HOME-591 The command takes only what was shown
-`scripts/base-update` SHALL, at a terminal, run the dry run, ask, and update only when `yes` is typed. Without a terminal it SHALL refuse (exit 1, nothing changed) unless `--reviewed <commit>` equals the full commit of the target release. A dry run SHALL list the changed files that can run code and those the assistant reads as instructions, and print the exact command with `--reviewed` as its last line.
+`scripts/base-update` SHALL, at a terminal, run the dry run, ask, and update only when `yes` is typed. Without a terminal it SHALL refuse (exit 1, nothing changed) unless `--reviewed <commit>` equals the full commit of the target release. A dry run SHALL list the changed files that can run code and those the assistant reads as instructions, print the `git diff` command that compares the home now with the home after the update, and print the exact command with `--reviewed` as its last line. Before the yes nothing of the release SHALL run and nothing SHALL be written outside the temporary worktree: every git command runs with hooks off, and no file is written through a link of the release.
 
 #### Scenario: An agent without a review
 - **WHEN** `scripts/base-update` runs without a terminal and without `--reviewed`
 - **THEN** it exits 1, names the dry run, and nothing changes
+
+#### Scenario: A release with a git hook
+- **WHEN** the release holds an executable `.githooks/post-checkout` and the home uses `.githooks`
+- **THEN** a dry run does not run it
 
 #### Scenario: Another commit
 - **WHEN** `--reviewed` names a commit other than the release's

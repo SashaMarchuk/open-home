@@ -73,10 +73,10 @@ issues_of() { # issues_of <repo> <owner label>: one line per open issue, or "iss
         elif ($l | index("status:parked")) then "parked"
         elif ($l | index("status:review")) or ($l | index("needs-summary")) then "review"
         elif ($l | index("status:delegated")) then "delegated"
-        elif ($l | index("status:ready")) then "ready"
+        elif ($l | index("status:ready")) then (if (.issue_dependencies_summary.blocked_by // 0) > 0 then "waiting" else "ready" end)
         elif ($l | index("status:inbox")) then "inbox"
         else "open" end;
-    def rank: {"question":0,"blocked":1,"claimed":2,"frozen":3,"parked":4,"review":5,"delegated":6,"ready":7,"inbox":8,"open":9}[.];
+    def rank: {"question":0,"blocked":1,"claimed":2,"frozen":3,"parked":4,"review":5,"delegated":6,"ready":7,"waiting":8,"inbox":9,"open":10}[.];
     [.[] | select(has("pull_request") | not) | select([.labels[].name] | index("dreams") | not)
       | {k: kind, n: .number, t: (.title | gsub("[\r\n\t]"; " ")),
          c: (.state == "closed"),

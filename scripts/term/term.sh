@@ -2476,7 +2476,7 @@ cmd_resume() {
     'map(if .session_id == $s then . + {closed: null, parked: false, opened: $o, pid: null, tty: null, tab: null, match: $s} else . end)' ||
     { reg_unlock; die 3 "registry write failed"; }
   reg_unlock
-  if [ "$T_KIND" = codex ]; then launch_tab "$sid" "$line" "$sid" current codex "$prompt"; else launch_tab "$sid" "$line" "$sid" "$rwin" "" "$prompt"; fi
+  if [ "$T_KIND" = codex ]; then launch_tab "$sid" "$line" "$sid" "$rwin" codex "$prompt"; else launch_tab "$sid" "$line" "$sid" "$rwin" "" "$prompt"; fi
 }
 
 cmd_survey() {

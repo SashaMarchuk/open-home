@@ -51,6 +51,20 @@ check "tmux: a window named in other letters gives a session named by the place'
 cp "$T/config.keep" "$HOME_ROOT/.local/config"
 check "tmux: --tmux still opens a detached session of its own" [ "$(win_of "$(opened "$W1" --issue 4 --tmux)")" != "tmux:Group-One" ]
 
+# a parked session comes back in its place's tmux session, a Codex one too (it has no grid, so it takes a path of its own)
+C1=00000000-0000-4000-8000-0000000000c1
+parked_codex() { # parked_codex: a closed Codex entry of group g1, as park leaves it
+  jq -n --arg s "$C1" --arg d "$W1" '[{session_id: $s, kind: "codex", tty: "ttyold", tab: "old", pid: 1, cwd: $d, issue: null,
+    resume: ("cd " + $d + " && codex resume " + $s), opened: "2026-01-01T00:00:00Z", closed: "2026-01-01T01:00:00Z", parked: true,
+    role: "worker", match: $s, group: "g1", group_from: "cwd", window: "w1"}]' > "$HOME_ROOT/.local/registry.json"
+}
+reset term.backend=tmux; parked_codex
+check "tmux: a parked Codex session resumes in its place's tmux session" [ "$(win_of "$(ts resume "$C1" --silent 2>>"$T/open.err" | awk '{ print $2 }')")" = "tmux:Group-One" ]
+reset term.backend=iterm2; parked_codex
+rt=$(ts resume "$C1" --silent 2>>"$T/open.err" | awk '{ print $2 }')
+check "iTerm2: a parked Codex session still resumes in a terminal window" [ -n "$rt" ]
+check "iTerm2: a parked Codex session still resumes in a terminal window (2)" sh -c "case '$(win_of "$rt")' in tmux:*) exit 1 ;; esac"
+
 # ---------------------------------------------------------------- term.backend=none: one clear line, nothing opened
 reset term.backend=none
 check "none: open refuses with exit 3" [ "$(rc_of ts open "$W1" --issue 5)" = 3 ]

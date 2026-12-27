@@ -325,7 +325,7 @@ cmd_freeze() {
     for t in $(printf '%s' "$vals" | jq -r '.[]'); do group_known "$t" && names=$(printf '%s' "$names" | jq -c --arg g "$t" '. + [$g]'); done
     for t in $(printf '%s' "$vals" | jq -r '.[]'); do
       if group_known "$t"; then
-        vals=$(printf '%s' "$vals" | jq -c --arg g "$t" --arg w "$(window_for_group "$t" "$(printf '%s' "$all" | jq -c '.[]')")" 'map(if . == $g then $w else . end)')
+        vals=$(printf '%s' "$vals" | jq -c --arg g "$t" --arg w "$(window_for_group "$t" "$(printf '%s' "$all" | jq -c '.[]')" win)" 'map(if . == $g then $w else . end)')
         continue
       fi
       printf '%s' "$all" | jq -e --arg w "$t" 'any(.[]; .window == $w)' >/dev/null || die 2 "unknown window '$t'"

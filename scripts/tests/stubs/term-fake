@@ -208,6 +208,10 @@ be_open() { # mirrors the real launch: the tab starts with "<shell> -lic '<wrapp
   case "$w" in tmux:*) front=SKIP ;; esac
   [ "$front" = SKIP ] || { printf '%s' "$tty" > "$TERM_FAKE_DIR/front-tab"; printf '%s -> %s' "${front:-none}" "$tty" >> "$TERM_FAKE_DIR/focus"; }   # the new tab takes the focus
   [ "$front" = SKIP ] || { printf '%s' "$front" > "$TERM_FAKE_DIR/front-tab"; printf ' -> %s\n' "${front:-none}" >> "$TERM_FAKE_DIR/focus"; }       # and it is given back
+  # The hook for a compaction, alone in --settings (a tab outside a home, close on read off), is kept in launches.raw
+  # only: every other line of the tests is compared whole and is not about it.
+  printf '%s\n' "$line" >> "$TERM_FAKE_DIR/launches.raw"
+  line=$(printf '%s' "$line" | sed "s/ --settings '{\"hooks\":{\"SessionStart\":\[{\"matcher\":\"compact\".*}\]}\]}}'//")
   printf '%s\n' "$1" >> "$TERM_FAKE_DIR/commands"
   printf '%s\n' "$line" >> "$TERM_FAKE_DIR/launches"
   printf '%s %s\n' "$tty" "$w" >> "$TERM_FAKE_DIR/placed"

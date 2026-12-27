@@ -1,5 +1,5 @@
 ## Why
-The owner's words (02.12): «Я очікую що він розробляється та оновлюється так, що він зливається у мої і без конфліктів. А якщо і є конфлікти, то вони резолвляться. Таким чином хтос паралельно може використовувати home-base та так само оновлюватись тощо. І це максимально агностична річ. А будь які захцянки йдуть як рекомендація, щоб не ламати людям флов.» (Gloss: the base must merge into his homes without conflicts, and conflicts that do occur get resolved; anyone can use and update the base in parallel; it is as agnostic as possible; every personal preference is a recommendation, so people's flow does not break.)
+The owner said (02.12): the base must merge into his homes without conflicts, and conflicts that do occur get resolved; anyone can use and update the base in parallel; it is as agnostic as possible; every personal preference is a recommendation, so people's flow does not break.
 
 The audit of 02.12 (home#130) found: `scripts/base-update` overwrote every base-owned file, so a second user's edits were removed even when they would have applied cleanly; twelve habits of one owner's way of working were written as hard rules for every home; and every two parallel base changes conflicted on `VERSION` and `CHANGELOG.md`. Decisions 1A, 2A, 3A and 4A of home#132 settle each.
 

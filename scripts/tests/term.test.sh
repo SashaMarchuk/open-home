@@ -50,18 +50,34 @@ config() { # config <lines...>: write .local/config
   printf '%s\n' terminal_helpers=on term.max_workers=4 "term.sessions_dirs=$TERM_FAKE_DIR/profiles/*/sessions" term.close_on_read=off "$@" > "$HOME_ROOT/.local/config"
 }
 reset() { rm -rf "$TERM_FAKE_DIR" "$REG" "$HOME_ROOT/.local/box-log.jsonl" "$HOME_ROOT/.local/drafts" "$HOME_ROOT/.local/finished" "$HOME_ROOT/.local/close" "$T/home-log.calls" "$T/home-log.fail" "$GH_STUB_DIR"; mkdir -p "$TERM_FAKE_DIR" "$GH_STUB_DIR"; config "$@"; }
+session_file() { # session_file <pid> <session id>: the session file Claude Code keeps for a live session
+  mkdir -p "$TERM_FAKE_DIR/profiles/p/sessions"
+  jq -n --argjson p "$1" --arg s "$2" --argjson t "$(($(date +%s) * 1000 - 120000))" '{pid: $p, sessionId: $s, cwd: "/x", status: "idle", statusUpdatedAt: $t}' > "$TERM_FAKE_DIR/profiles/p/sessions/$1.json"
+}
+transcript() { # transcript <session id> [jsonl lines...]: the session's transcript, beside its session file
+  local f="$TERM_FAKE_DIR/profiles/p/projects/x/$1.jsonl"; shift
+  mkdir -p "${f%/*}"; : > "$f"
+  [ $# -eq 0 ] || printf '%s\n' "$@" >> "$f"
+}
+FINAL_AT=2001-01-01T00:00:00Z   # the final comment's time; work after it keeps a tab (home#58)
 issue() { # issue <n> <last marker state|-> [label...] [--repo O/R]: write one issue into the gh stub
+  # A final record comes with what close reads after it: the comment's time, an idle session file and a transcript
+  # with nothing after the final (the tab of the last new_tab).
+  # OLD_Q puts an old one-line question into that comment.
   # The comment is of the run ISSUE_RUN, else of the session new_tab opened last (a worker's run id is its session id).
   local n=$1 st=$2 repo=test/home labels="[]" body; shift 2
   if [ "${1:-}" = --repo ]; then repo=$2; shift 2; fi
   [ $# -gt 0 ] && labels=$(printf '%s\n' "$@" | jq -R . | jq -sc .)
-  body="<!-- home-log run=${ISSUE_RUN:-${SID:-run-$n}} state=$st -->"
+  body="<!-- home-log run=${ISSUE_RUN:-${SID:-run-$n}} state=$st -->${OLD_Q:+
+- Open question for the owner: $OLD_Q}"
   mkdir -p "$GH_STUB_DIR/${repo%%/*}__${repo#*/}/issues"
-  jq -n --argjson n "$n" --arg st "$st" --arg body "$body" --argjson labels "$labels" \
+  jq -n --argjson n "$n" --arg st "$st" --arg body "$body" --argjson labels "$labels" --arg at "$FINAL_AT" \
     '{number: $n, title: "t", body: "", state: "open", state_reason: null, labels: $labels, created_at: "x", updated_at: "x",
       closed_at: null, author: "owner",
-      comments: ([{id: 1, body: "a note from a person", author: "owner"}] + (if $st == "-" then [] else [{id: 2, body: $body}] end))}' \
+      comments: ([{id: 1, body: "a note from a person", author: "owner"}] + (if $st == "-" then [] else [{id: 2, body: $body, created_at: "2000-01-01T00:00:00Z", updated_at: $at}] end))}' \
     > "$GH_STUB_DIR/${repo%%/*}__${repo#*/}/issues/$n.json"
+  if [ "$st" = final ] && [ -n "${PID:-}" ] && [ -n "${SID:-}" ]; then session_file "$PID" "$SID"; transcript "$SID"; fi
+  return 0
 }
 tabdir() { echo "$TERM_FAKE_DIR/tabs/$1"; }
 new_tab() { # new_tab [open args] -> sets SID TTY PID
@@ -344,9 +360,11 @@ check "r8 nothing typed without a final comment" [ -z "$(keys)" ]
 check "r8 session left running" alive "$PID"
 reset; new_tab --issue 12; issue 12 -
 check "r8 issue with no home-log comment -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
+reset; new_tab --issue 12; OLD_Q="Red?" issue 12 final needs-test
+check "r8 an old one-line question of this run -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
+check "r8 nothing typed while that question is open" [ -z "$(keys)" ]
 reset; new_tab --issue 12; issue 12 final needs-test
-check "r8 owner label on the issue -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
-check "r8 nothing typed while the owner label is on" [ -z "$(keys)" ]
+check "r8 a question comment waits without the tab -> closed" ts close "$TTY"
 reset; new_tab --issue 12
 check "r8 issue unreadable on GitHub -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
 reset; new_tab --issue 12; issue 12 final --repo other/place
@@ -466,17 +484,13 @@ reset; new_tab --issue 12; issue 12 -
 check "finished: no home-log comment -> keep:no-final" untouched_by_finished keep:no-final
 reset; new_tab --issue 12; ISSUE_RUN=run-of-an-earlier-worker issue 12 final
 check "finished: only another run's final comment -> keep:other-run" untouched_by_finished keep:other-run
-jq --arg b "<!-- home-log run=$SID state=final -->" '.comments += [{id: 3, body: $b}]' "$GH_STUB_DIR/test__home/issues/12.json" > "$T/i.json" && mv "$T/i.json" "$GH_STUB_DIR/test__home/issues/12.json"
+jq --arg b "<!-- home-log run=$SID state=final -->" --arg at "$FINAL_AT" '.comments += [{id: 3, body: $b, created_at: $at}]' "$GH_STUB_DIR/test__home/issues/12.json" > "$T/i.json" && mv "$T/i.json" "$GH_STUB_DIR/test__home/issues/12.json"
 check "finished: this run's final beside another run's -> closable" untouched_by_finished closable
 reset; new_tab --issue 12; issue 12 final; jq 'map(.adopted = true)' "$REG" > "$T/r.json" && mv "$T/r.json" "$REG"
 check "finished: the owner's own tab (adopted) -> keep:owner-tab" untouched_by_finished keep:owner-tab
 check "r15 close of a recorded adopted tab without --adopt -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
 check "r15 nothing typed into it" [ -z "$(keys)" ]
 check "r15 the same tab closes with --adopt" ts close "$TTY" --adopt
-session_file() { # session_file <pid> <session id>: the session file Claude Code keeps for a live session
-  mkdir -p "$TERM_FAKE_DIR/profiles/p/sessions"
-  jq -n --argjson p "$1" --arg s "$2" --argjson t "$(($(date +%s) * 1000 - 120000))" '{pid: $p, sessionId: $s, cwd: "/x", status: "idle", statusUpdatedAt: $t}' > "$TERM_FAKE_DIR/profiles/p/sessions/$1.json"
-}
 reset; new_tab --issue 12; issue 12 final; session_file "$PID" "$SID"
 check "finished: the session file names the recorded id -> closable" untouched_by_finished closable
 session_file "$PID" abcdefab-cdef-4abc-8def-abcdefabcd09
@@ -484,8 +498,10 @@ check "finished: the session moved to another id (as after /clear) -> keep:moved
 reset; new_tab --issue 12; issue 12 final
 jq --arg n abcdefab-cdef-4abc-8def-abcdefabcd09 'map(. + {moved_from: .session_id, session_id: $n})' "$REG" > "$T/r.json" && mv "$T/r.json" "$REG"
 check "finished: an entry that already followed a move -> keep:moved" [ "$(ts finished | awk '{ print $4 }')" = keep:moved ]
+reset; new_tab --issue 12; OLD_Q="Red?" issue 12 final needs-test
+check "finished: an old one-line question -> keep:owner-question" untouched_by_finished keep:owner-question
 reset; new_tab --issue 12; issue 12 final needs-test
-check "finished: owner label -> keep:owner-question" untouched_by_finished keep:owner-question
+check "finished: the owner label alone (a question comment) -> closable" untouched_by_finished closable
 reset; new_tab --issue 12
 check "finished: issue unreadable -> unsure:issue-unreadable" untouched_by_finished unsure:issue-unreadable
 reset; new_tab
@@ -497,6 +513,103 @@ reset; new_tab --issue 12; issue 12 final; : > "$(tabdir "$TTY")/busy"
 check "finished: running turn -> keep:busy" untouched_by_finished keep:busy
 reset; new_tab --issue 12; issue 12 final; put status "2 shells"
 check "finished: background work -> keep:background" untouched_by_finished keep:background
+# background agents (home#58): the screens Claude Code draws, as read from a real tab
+AGENTS_ONLY="⏵⏵ bypass permissions on · ← 2 agents · ↓ to manage"
+AGENT_LIST=$'\n  ⏺ main\n  ◯ general-purpose  one  53s · ↓ 45.6k tokens\n  ◯ general-purpose  two  50s\n  ◯ general-purpose  three  41s\n  ◯ general-purpose  four  33s\n  ◯ general-purpose  five  12s'
+reset; new_tab --issue 12; issue 12 final; put status "$AGENTS_ONLY"$'\n\n  ⏺ main\n  ◯ general-purpose  done one  2m 3s · ↓ 45.6k tokens'
+check "finished: the '← N agents' marker alone is no work -> closable" untouched_by_finished closable
+reset; new_tab --issue 12; issue 12 final; put body "✻ Waiting for 1 background agent to finish"; put status "$AGENTS_ONLY$AGENT_LIST"
+check "finished: waiting for a background agent -> keep:background" untouched_by_finished keep:background
+check "close: waiting for a background agent -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
+check "close: nothing typed into that tab" [ -z "$(keys)" ]
+check "close: the refusal names the agents" grep -q "background agents still run" "$T/err"
+reset; new_tab --issue 12; issue 12 final; put status "⏵⏵ bypass permissions on · 2 background tasks · ← 2 agents · ↓ to manage$AGENT_LIST"
+check "finished: background tasks above a long agent list -> keep:background" untouched_by_finished keep:background
+reset; new_tab --issue 12; put body "✻ Waiting for 3 background agents to finish"
+check "park: waiting for background agents -> refused" [ "$(rc_of ts park "$TTY" --issue 12)" = 3 ]
+check "park: nothing typed into that tab" [ -z "$(keys)" ]
+# work after the final record (home#58, D111): the final record holds only while nothing came after it
+prompt_at() { printf '{"type":"user","timestamp":"%s","message":{"role":"user","content":%s}}' "$1" "$(jq -n --arg t "$2" '$t')"; }
+LATE=2026-01-01T10:00:00.250Z; EARLY=2000-06-01T00:00:00.500Z
+reset; new_tab --issue 12; issue 12 final; transcript "$SID" "$(prompt_at "$LATE" "now research the design system")"
+check "finished: a new prompt after the final record -> keep:post-final" untouched_by_finished keep:post-final
+check "close: a new prompt after the final record -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
+check "close: nothing typed, the session runs on" [ -z "$(keys)" ]
+check "close: nothing typed, the session runs on (second half)" alive "$PID"
+check "close: the refusal says why" grep -q "a new prompt after the final record" "$T/err"
+reset; new_tab --issue 12; issue 12 final; transcript "$SID" "$(prompt_at "$EARLY" "the task itself")"
+check "finished: a prompt before the final record -> closable" untouched_by_finished closable
+reset; new_tab --issue 12; issue 12 final; transcript "$SID" "$(prompt_at "$LATE" "  Read it ")"
+check "finished: the read word typed as a prompt -> closable" untouched_by_finished closable
+reset lang.owner=uk; new_tab --issue 12; issue 12 final; transcript "$SID" "$(prompt_at "$LATE" "Read it")"
+check "finished: no term.read_word in a uk home -> the default Read it, as close-signal reads it, is closable" untouched_by_finished closable
+reset term.read_word=Прочитав; new_tab --issue 12; issue 12 final; transcript "$SID" "$(prompt_at "$LATE" "Прочитав")"
+check "finished: the home's own term.read_word as a prompt -> closable" untouched_by_finished closable
+reset; new_tab --issue 12; issue 12 final; transcript "$SID" '{"type":"user","timestamp":"'"$LATE"'","message":{"content":[{"type":"tool_result","content":"Read it"}]}}'
+check "finished: the answer to the session's own question -> closable" untouched_by_finished closable
+reset; new_tab --issue 12; issue 12 final; transcript "$SID" '{"type":"user","isMeta":true,"timestamp":"'"$LATE"'","message":{"content":"caveat"}}'
+check "finished: a meta line -> closable" untouched_by_finished closable
+reset; new_tab --issue 12; issue 12 final; transcript "$SID" '{"type":"assistant","timestamp":"'"$LATE"'","message":{"content":[{"type":"tool_use","name":"Agent","input":{}}]}}'
+check "finished: an agent started after the final record -> keep:post-final" untouched_by_finished keep:post-final
+reset; new_tab --issue 12; issue 12 final; transcript "$SID" '{"type":"assistant","timestamp":"2000-06-01T00:00:00Z","message":{"content":[{"type":"tool_use","name":"Agent","input":{}}]}}'
+check "finished: an agent during the task (the claim comment edited into the final later) -> closable" untouched_by_finished closable
+reset; new_tab --issue 12; FINAL_AT=2026-01-01T10:00:00Z issue 12 final; transcript "$SID" "$(prompt_at 2026-01-01T10:00:00.900Z "one more thing")"
+check "finished: a prompt in the final record's own second -> keep:post-final" untouched_by_finished keep:post-final
+reset; new_tab --issue 12; issue 12 final; mkdir -p "$TERM_FAKE_DIR/profiles/p/projects/x/$SID/subagents"; : > "$TERM_FAKE_DIR/profiles/p/projects/x/$SID/subagents/agent-a1.jsonl"
+check "finished: an agent transcript written after the final record -> keep:post-final" untouched_by_finished keep:post-final
+reset; new_tab --issue 12; issue 12 final; jq '.status = "busy"' "$TERM_FAKE_DIR/profiles/p/sessions/$PID.json" > "$T/s.json" && mv "$T/s.json" "$TERM_FAKE_DIR/profiles/p/sessions/$PID.json"
+check "finished: the session file says busy -> keep:post-final" untouched_by_finished keep:post-final
+check "close: the session file says busy -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
+reset; new_tab --issue 12; issue 12 final; jq '.status = "shell"' "$TERM_FAKE_DIR/profiles/p/sessions/$PID.json" > "$T/s.json" && mv "$T/s.json" "$TERM_FAKE_DIR/profiles/p/sessions/$PID.json"
+check "finished: the session file says shell, the screen shows nothing running -> closable" untouched_by_finished closable
+reset; new_tab --issue 12; issue 12 final; transcript "$SID" "$(prompt_at "$LATE" $'<command-name>/login</command-name>\n  <command-message>login</command-message>')" "$(prompt_at "$LATE" "<local-command-stdout>Login successful</local-command-stdout>")"
+check "finished: a /login after the final record -> closable" untouched_by_finished closable
+reset; new_tab --issue 12; issue 12 final; transcript "$SID" "$(prompt_at "$LATE" $'<command-name>/task</command-name>\n  <command-message>task</command-message>')"
+check "finished: a skill command after the final record -> keep:post-final" untouched_by_finished keep:post-final
+ask_then() { # ask_then <answer text>: the read question asked after the final record, and its answer
+  transcript "$SID" '{"type":"assistant","timestamp":"'"$LATE"'","message":{"content":[{"type":"tool_use","id":"toolu_q1","name":"AskUserQuestion","input":{}}]}}' \
+    "$(jq -nc --arg t "$1" --arg at "$LATE" '{type: "user", timestamp: $at, message: {content: [{type: "tool_result", tool_use_id: "toolu_q1", content: $t}]}}')"
+}
+reset; new_tab --issue 12; issue 12 final; ask_then 'User has answered your questions: "Done, read it?"="Read it". You can now continue.'
+check "finished: the read word as the answer to the read question -> closable" untouched_by_finished closable
+reset; new_tab --issue 12; issue 12 final; ask_then 'User has answered your questions: "Done, read it?"="Now also research the design system". You can now continue.'
+check "finished: new work as the answer to the read question -> keep:post-final" untouched_by_finished keep:post-final
+reset; new_tab --issue 12; issue 12 final; ask_then 'User has answered your questions: "Done, read it?"="Read it" notes: also update the wiki. You can now continue.'
+check "finished: the read word with a note (new work) -> keep:post-final" untouched_by_finished keep:post-final
+reset; new_tab --issue 12; issue 12 final; transcript "$SID" "$(prompt_at "$LATE" $'<task-notification>\n<summary>Monitor event: live updates for artifact</summary>\n</task-notification>')"
+check "finished: a passive monitor's event after the final record -> closable" untouched_by_finished closable
+reset; new_tab --issue 12; issue 12 final; transcript "$SID" "$(prompt_at "$LATE" $'<task-notification>\n<summary>Monitor event: "harness lane markers"</summary>\n</task-notification>')"
+check "finished: another monitor's event after the final record -> keep:post-final" untouched_by_finished keep:post-final
+reset 'term.close.pass_work=^monitor · harmless heartbeat'; new_tab --issue 12; issue 12 final; transcript "$SID" "$(prompt_at "$LATE" $'<task-notification>\n<summary>Monitor event: "harmless heartbeat"</summary>\n</task-notification>')"
+check "finished: a monitor term.close.pass_work lets pass -> closable" untouched_by_finished closable
+reset 'term.close.pass_work=^monitor · harmless heartbeat'; new_tab --issue 12; issue 12 final; transcript "$SID" "$(prompt_at "$LATE" $'<task-notification>\n<summary>Monitor event: live updates for artifact</summary>\n</task-notification>')"
+check "finished: the artifact monitor when term.close.pass_work names another -> keep:post-final" untouched_by_finished keep:post-final
+reset; new_tab --issue 12; issue 12 final; transcript "$SID" "$(prompt_at "$LATE" $'<task-notification>\n<summary>Agent "x" finished</summary>\n</task-notification>')"
+check "finished: an agent's notice after the final record -> keep:post-final" untouched_by_finished keep:post-final
+reset; new_tab --issue 12; issue 12 final; mkdir -p "$TERM_FAKE_DIR/profiles/p/projects/x/$SID/subagents/workflows/wf_1"; : > "$TERM_FAKE_DIR/profiles/p/projects/x/$SID/subagents/workflows/wf_1/agent-a2.jsonl"
+check "finished: a workflow agent's transcript written after the final record -> keep:post-final" untouched_by_finished keep:post-final
+reset; new_tab --issue 12; issue 12 final; transcript "$SID" '{"type":"user","isCompactSummary":true,"timestamp":"'"$LATE"'","message":{"content":"This session is being continued"}}'
+check "finished: a /compact summary -> closable" untouched_by_finished closable
+reset; new_tab --issue 12; issue 12 final; put status "⏵⏵ bypass permissions on · 1 shell, 2 monitors · ← 1 agent"
+check "finished: shells counted beside monitors -> keep:background" untouched_by_finished keep:background
+reset; new_tab --issue 12; issue 12 final; put body $'Done. I ran 1 shell command and\n3 background agents checked the result.\n'
+check "finished: background work named in the answer's prose -> closable" untouched_by_finished closable
+reset; new_tab --issue 12; issue 12 final; NEW=abcdefab-cdef-4abc-8def-abcdefabcd09
+jq --arg n "$NEW" 'map(. + {moved_from: .session_id, session_id: $n})' "$REG" > "$T/r.json" && mv "$T/r.json" "$REG"
+session_file "$PID" "$NEW"; transcript "$NEW" "$(prompt_at "$LATE" "new work after /clear")"
+check "close: new work in the transcript of the session's new id (after a move) -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
+check "close: nothing typed into the moved session" [ -z "$(keys)" ]
+reset; new_tab --issue 12; issue 12 final; rm -f "$TERM_FAKE_DIR/profiles/p/projects/x/$SID.jsonl"
+check "finished: no transcript -> unsure:post-final" untouched_by_finished unsure:post-final
+check "close: no transcript -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
+check "close: nothing typed" [ -z "$(keys)" ]
+reset; new_tab --issue 12; issue 12 final; rm -f "$TERM_FAKE_DIR/profiles/p/sessions/$PID.json"
+check "finished: no session file -> unsure:post-final" untouched_by_finished unsure:post-final
+reset; new_tab --issue 12; FINAL_AT=no-time issue 12 final
+check "finished: the final comment's time unreadable -> unsure:post-final" untouched_by_finished unsure:post-final
+check "close: the final comment's time unreadable -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
+reset; new_tab --issue 12; issue 12 final; printf 'not json\n' > "$TERM_FAKE_DIR/profiles/p/projects/x/$SID.jsonl"
+check "finished: an unreadable transcript -> unsure:post-final" untouched_by_finished unsure:post-final
 reset; new_tab --issue 12; issue 12 final; put box "unsent note"
 check "finished: text in the box -> unsure:box, no probe" untouched_by_finished unsure:box
 check "finished: that text is intact" [ "$(cat "$(tabdir "$TTY")/box")" = "unsent note" ]
@@ -595,7 +708,7 @@ reset; child_tab; issue 5 final; issue 5 active --repo test/child
 check "finished: never judged against this home's issue of the same number" untouched_by_finished keep:no-final
 reset; child_tab; issue 5 final
 check "finished: the child's issue unreadable -> unsure" untouched_by_finished unsure:issue-unreadable
-reset; out=$(ts open "$WORK" --role orchestrator --issue 5); TTY=$(echo "$out" | awk '{ print $2 }'); issue 5 final
+reset; out=$(ts open "$WORK" --role orchestrator --issue 5); read -r SID TTY PID <<< "$out"; issue 5 final
 check "finished: an orchestrator tab whose folder names no repo -> unsure:issue-repo" untouched_by_finished unsure:issue-repo
 reset; new_tab --issue 12; issue 12 final; A=$TTY; new_tab --issue 13; issue 13 active; new_tab
 check "finished: one line per open tab of the registry" [ "$(ts finished | awk '{ print $3 ":" $4 }' | tr '\n' ' ')" = "12:closable 13:keep:no-final -:keep:no-issue " ]
@@ -618,6 +731,10 @@ check "r9 home-log checkpoint called" grep -q "^checkpoint 21 --run-id $SID --pa
 check "r9 dialog cancelled, not answered" [ ! -f "$(tabdir "$TTY")/answered" ]
 check "r9 session exited" not alive "$PID"
 check "r9 registry closed and parked" [ "$(jq -r --arg s "$SID" '.[] | select(.session_id == $s) | (.closed != null and .parked)' "$REG")" = true ]
+reset; new_tab --issue 21; dialog 1 "Done, read it?"; sed -i.bak 's/1\. Yes/1. Read it/' "$(tabdir "$TTY")/dialog"; issue 21 final
+check "r9 a finished run at its read question is parked" ts park "$TTY"
+check "r9 and the read question is not stored" [ ! -f "$T/home-log.calls" ]
+check "r9 that session exited" not alive "$PID"
 reset; new_tab --issue 21; put box "my own unsent words"
 check "r9 real draft -> refused" [ "$(rc_of ts park "$TTY")" = 3 ]
 check "r9 home-log not called" [ ! -f "$T/home-log.calls" ]
@@ -692,6 +809,11 @@ parked() { # parked: a fresh session on issue 21, parked; sets SID
 parked; run_comment 21 "$SID" "- Open question for the owner: Which branch?"
 check "r10 open question -> resume works" ts resume "$SID"
 check "r10 open question -> re-ask prompt" grep -q -- "--resume $SID --name 'home #21' 'You were parked.*Re-ask your open question" "$TERM_FAKE_DIR/launches"
+parked; run_comment 21 "$SID" ""
+jq --arg q "$(printf '<!-- home-log question run=%s parked=yes -->\nQuestion: Which branch?' "$SID")" --arg a "$(printf '<!-- home-log answer=70 kind=answered said=2026-01-01T00:00:00Z source=ask-tool -->\nMain.')" \
+  '.comments += [{id: 70, body: $q, created_at: "2026-01-01T00:00:00Z"}, {id: 71, body: $a, created_at: "2026-01-02T00:00:00Z"}]' "$GH_STUB_DIR/test__home/issues/21.json" > "$T/i.json" && mv "$T/i.json" "$GH_STUB_DIR/test__home/issues/21.json"
+check "r10 an answered question -> resume works" ts resume "$SID"
+check "r10 an answered question -> it is told to read the answer" grep -q "Your question was answered on issue #21. Read it, then continue." "$TERM_FAKE_DIR/launches"
 parked; run_comment 21 "$SID" ""; run_comment 21 other-run "- Open question for the owner: Not this run's"
 jq --arg b "<!-- home-log run=$SID state=parked -->" '.comments += [{id: 4, body: $b}]' "$GH_STUB_DIR/test__home/issues/21.json" > "$T/i.json" && mv "$T/i.json" "$GH_STUB_DIR/test__home/issues/21.json"
 check "r10 another run's question -> resume works" ts resume "$SID"
@@ -852,6 +974,32 @@ check "held lock -> refused" [ "$(rc_of ts open "$WORK")" = 3 ]
 check "held lock is not stolen" [ -d "$HOME_ROOT/.local/registry.lock" ]
 check "registry unchanged under a held lock" cmp -s "$REG" "$T/reg.before"
 rm -rf "$HOME_ROOT/.local/registry.lock"
+# home#153: uutils mkdir (Ubuntu 26.04) can exit 0 for a folder another process just made. This mkdir always
+# does that for a lock folder that exists, so a lock that trusts mkdir's exit status alone is taken twice.
+mkdir -p "$T/racy-bin"
+printf '#!/bin/bash\nfor a in "$@"; do last=$a; done\ncase "$1$last" in -*) ;; *.lock) [ -d "$last" ] && exit 0 ;; esac\nexec %s "$@"\n' \
+  "$(command -v mkdir)" > "$T/racy-bin/mkdir"; chmod +x "$T/racy-bin/mkdir"
+reset
+new_tab --issue 1
+cp "$REG" "$T/reg.before"
+sleep 300 & holder=$!
+mkdir "$HOME_ROOT/.local/registry.lock"; echo "$holder" > "$HOME_ROOT/.local/registry.lock/pid"
+check "racy mkdir: held lock -> refused" [ "$(PATH="$T/racy-bin:$PATH" rc_of ts open "$WORK" --issue 2)" = 3 ]
+check "racy mkdir: the holder keeps the lock" [ "$(cat "$HOME_ROOT/.local/registry.lock/pid" 2>/dev/null)" = "$holder" ]
+check "racy mkdir: registry unchanged under a held lock" cmp -s "$REG" "$T/reg.before"
+rm -rf "$HOME_ROOT/.local/registry.lock"
+mkdir -p "$HOME_ROOT/.local/freeze.lock"; echo "$holder" > "$HOME_ROOT/.local/freeze.lock/pid"
+check "racy mkdir: held freeze lock -> refused" [ "$(PATH="$T/racy-bin:$PATH" rc_of ts freeze --all)" = 3 ]
+check "racy mkdir: the freeze holder keeps its lock" [ "$(cat "$HOME_ROOT/.local/freeze.lock/pid" 2>/dev/null)" = "$holder" ]
+rm -rf "$HOME_ROOT/.local/freeze.lock"
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+reset term.max_workers=100
+N=12; i=0; export TERM_SH_LOCK_TIMEOUT=30 TERM_SH_OPEN_WAIT=30
+while [ $i -lt $N ]; do PATH="$T/racy-bin:$PATH" ts open "$WORK" --issue $((i + 1)) >"$T/par.$i" 2>&1 & i=$((i + 1)); done
+wait
+check "racy mkdir: every entry of $N parallel writers lands, with tty and pid" [ "$(jq '[.[] | select(.tty != null and .pid != null)] | length' "$REG")" = $N ]
+check "racy mkdir: no lock left" [ ! -e "$HOME_ROOT/.local/registry.lock" ]
+export TERM_SH_LOCK_TIMEOUT=1
 
 # ---------------------------------------------------------------- survey: live tabs, not the registry
 reset
@@ -1161,6 +1309,19 @@ check "r19 probe refuses a tab this home did not open" [ "$(rc_of ts probe ttyz9
 reset; hand_tab_plain; printf 'some text' > "$TERM_FAKE_DIR/tabs/ttyh9/box"
 check "r19 probe on a live tab outside the registry -> exit 3, box=unsure" [ "$(rc_of ts probe ttyh9) $(cat "$T/out")" = "3 box=unsure" ]
 check "r19 outside the registry: nothing typed" [ ! -s "$TERM_FAKE_DIR/tabs/ttyh9/keys" ]
+
+# ---------------------------------------------------------------- options: a two-word option needs its value
+# A bare option at the end of the line ("close <tty> --issue") made `shift 2` fail and the loop spin forever.
+# Each call runs under a 10 s alarm: a spin is killed (exit 142) instead of hanging the suite.
+bounded() { perl -e 'alarm shift; exec @ARGV' 10 /bin/bash "$TERM_SH" "$@"; }
+reset
+for args in "open|$WORK|--issue" "open|$WORK|--brief-file" "send|ttys001|hi|--after" "send|ttys001|hi|--timeout" \
+            "close|ttys001|--issue" "close|ttys001|--repo" "park|ttys001|--issue" "park|ttys001|--timeout" \
+            "autoclose|11111111-1111-1111-1111-111111111111|--tty" "resume|11111111-1111-1111-1111-111111111111|--timeout"; do
+  IFS='|' read -r -a av <<<"$args"
+  check "options: trailing ${av[*]: -1} on ${av[0]} -> usage, no spin" [ "$(rc_of bounded "${av[@]}")" = 2 ]
+  check "options: ${av[0]} ${av[*]: -1} names the option" grep -q -- "${av[*]: -1} needs a value" "$T/err"
+done
 
 echo "term.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

@@ -1,0 +1,19 @@
+#!/usr/bin/env perl
+# limited <seconds> <command> [args]: runs the command in its own process group and stops the whole group
+# when the time is over (exit 124), so nothing it started stays behind. Else the command's own exit code.
+use strict;
+use warnings;
+my $secs = shift @ARGV;
+die "usage: limited <seconds> <command> [args]\n" unless @ARGV && $secs =~ /^[1-9][0-9]*$/;
+my $pid = fork;
+die "limited: cannot fork: $!\n" unless defined $pid;
+if (!$pid) {
+    setpgrp(0, 0);
+    exec { $ARGV[0] } @ARGV or do { print STDERR "limited: $ARGV[0]: $!\n"; exit 127 };
+}
+setpgrp($pid, $pid);    # the group exists before anything can stop it
+my $stop = sub { kill 'TERM', -$pid; waitpid $pid, 0; exit 124 };
+$SIG{ALRM} = $SIG{TERM} = $SIG{INT} = $stop;
+alarm $secs;
+waitpid $pid, 0;
+exit($? & 127 ? 128 + ($? & 127) : $? >> 8);

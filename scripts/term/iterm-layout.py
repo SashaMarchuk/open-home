@@ -194,9 +194,15 @@ async def move(app):
     if dest.session_id == s.session_id:
         print("SAME %s" % tty)
         return
-    # checked on iTerm2 3.7.9: "before" False puts the pane right of the destination in a vertical split, but above
-    # it in a horizontal one; True puts it under. So the pane lands after the destination with before = (d == "h").
-    await app.async_move_session(s, dest, d == "v", d == "h")
+    # iTerm2 3.7.10 with iterm2 module 2.33 or later: name the side; the old call below is deprecated there.
+    beside = getattr(app, "async_move_session_beside", None)
+    can = getattr(getattr(iterm2, "capabilities", None), "supports_move_session_beside", None)
+    if beside is not None and can is not None and can(app.connection):
+        await beside(s, dest, iterm2.NavigationDirection.RIGHT if d == "v" else iterm2.NavigationDirection.BELOW)
+    else:
+        # checked on iTerm2 3.7.9: "before" False puts the pane right of the destination in a vertical split, but
+        # above it in a horizontal one; True puts it under. So the pane lands after the destination with before = (d == "h").
+        await app.async_move_session(s, dest, d == "v", d == "h")
     print("MOVED %s" % tty)
 
 

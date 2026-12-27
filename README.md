@@ -49,6 +49,7 @@ flowchart LR
 ## What a home gives you
 
 - **One task, one issue**, in the home that owns the work. `scripts/home-log` writes the record: one comment per session run, claimed with a label, finished with one final comment. The GitHub app on a phone is enough to see what runs and to answer questions.
+- **One list of questions.** Whatever an agent needs from you is a comment on its task's issue, with its context and a recommendation. Say "questions" to a session when you have a minute: answer there, or paste the text of `scripts/questions prompt --copy` into a voice chat. Answer some, skip some, stop anywhere; the rest stays on the list.
 - **Git holds knowledge, not state:** rules (`CLAUDE.md`; `AGENTS.md` is a symlink to it for Codex), skills, small bash scripts, a markdown wiki and an append-only `DECISIONS.md`. No database, no daemon, no state file.
 - **Homes work together:** a request that belongs to another home gets its one issue there; a parent home shows its children's issues, questions and sessions in one status.
 - **Safe by default:** hooks block killing processes by pattern, force-pushing main, switching CLI accounts and writing personal values (cards, phone numbers, IBANs, document numbers, tokens) into tracked files. The same checks run as a git pre-commit hook and in CI.
@@ -184,6 +185,7 @@ A base update never touches these, so put everything of yours here rather than i
 | Your own scripts | `tools/` |
 | Your own skills, including topic instructions (one kind of work each) | `.claude/skills/<a name the base does not use>/`; Claude Code and Codex both read it. A skill several homes need goes to your agent's own skills folder or a plugin, not into one home. |
 | Knowledge and decisions | `wiki/`, `DECISIONS.md` |
+| The runner of the `home-checks` and `home-sweep` workflows | the repository variable `HOME_RUNNER` in GitHub, a JSON label list such as `["self-hosted", "linux"]`; unset, and for a pull request from a fork, they run on GitHub-hosted `ubuntu-latest` |
 
 If you edited a base-owned file anyway, an update keeps your edit: it merges it into the release (three-way: the release you were on, the new one, your file). A clean merge is committed with the release. On a conflict (the release changed the same lines) the commit holds the release's file, and your working tree holds the merge with conflict markers (`<<<<<<< release vB`, `||||||| base vA`, `>>>>>>> this home`); the command exits 4 and lists the files. Resolve each and commit it, or take the release with `git checkout HEAD -- <file>`; the `base-update` skill does this for you and asks you only when the two changes contradict or the file is a guard or a hard rule. An edit to code (anything under `scripts/`, `.githooks/` or `.github/`, `.codex/hooks.json`, the hook and plugin templates `templates/settings.json` and `templates/codex-config.toml`, any executable file) is never kept on its own: the commit and the working tree keep the release's file, and the merge (clean, or with markers) waits for your review in `.local/base-update/review-<release>/`, not executable, so it cannot run before you look (listed under `HELD`); edits to text (skills, templates, the base block) are kept, and the update commit runs no commit hook. `scripts/checks/run` fails while a marker is left. A copy of every edit is also saved in `.local/base-update/<from>-to-<to>-<time>.patch`. An edit the release cannot take (it removes the file, a binary file or a link) is listed and kept only in that copy. Files you added inside a base folder (for example `scripts/my-tool`) stay where they are and are listed; `tools/` is the better place. A fix the base itself needs goes to the base as an issue or a pull request.
 
@@ -199,6 +201,27 @@ A home can split its work into units: parts of its domain, one folder each. It i
 - `scripts/home-status --by-unit` groups the open issues by unit.
 
 The base reads only `UNIT.md`, and only its sentence. What else a unit holds, and how you keep it, is yours.
+
+## Service sessions (optional)
+
+A service session is a separate, named session with one function, and every other session gives it that work: one that asks you every question, one that sends every message, one that keeps a document current. It is off until `home.config` holds `services.dir=services`; without that line nothing changes.
+
+Declare one with a file, `services/<name>.md`:
+
+```
+function: asks the owner every question; send who asks, the question, the options with the recommended one first, by when
+tools: AskUserQuestion
+
+You collect the questions other sessions send and ask the owner in bundles ...
+```
+
+- `function` is the one sentence every session reads at start. `tools` (optional) is an extended regex on the whole name of the tools only this session may use: `AskUserQuestion`, or MCP tools such as `mcp__chat__(post|reply)`. The text after the empty line is its brief, and it is yours.
+- Open it: `scripts/term/term.sh open <home folder> --role service --name <name>`. The orchestrator opens the ones that are down (`launch.profile.service` in `.local/config` sets their launch profile). A name has one live session: a second open is refused, and a session that was replaced is not resumed. Two service sessions share one tab (`term.role.service.layout`, default `grid:2x1`; without the mover, `term.iterm_python`, each opens in its own tab).
+- Other sessions: `scripts/service send <name> --text T`. The service session reads `scripts/service inbox` and answers with `scripts/service done <id> --text T`; the answer comes back to the sender (without `--text` it only closes a message that needs none, such as a fact). Both sides learn of news when their turn ends (the Stop hook), and an idle one gets one typed line. Messages wait in `.local/services/`, also while the session is down.
+- The guard refuses a reserved tool elsewhere and says how to send the work. The ask tool passes again while its session is not live, so a question always has a way; any other reserved tool stays refused until its session is open.
+- A home made before this release adds one line to `.claude/settings.json` by hand: the `AskUserQuestion|mcp__.*` entry of `templates/settings.json`. Tabs `term.sh` opens, in any folder, have the guard without it.
+
+Limits. The guard covers the ask tool and MCP tools, not a shell command that does the same. A function with no reserved tool rests on the text alone. A finished worker's closing question is refused too while a session that owns the ask tool is live: the worker ends its turn with the report, and `term.sh finished` lists the tab. Services belong to a home, not to a unit. They need the terminal helpers and Claude Code: in a cloud session, on a machine without the helpers and with `launch.command=codex` nothing is refused and the start report says that the normal rules hold. A Codex session can send to a service session and cannot be one; its questions in plain text cannot be refused. A service session wakes on messages only: one that should watch something needs that in its brief (for example a loop over `term.sh finished --json`).
 
 ## TODOs for later
 
@@ -239,8 +262,8 @@ Git holds links and knowledge only. Never commit secrets or tokens, personal val
 | Path | What |
 |---|---|
 | `CLAUDE.md` | base block (rules, where things live), a fixed four-line buffer, then your home section |
-| `.claude/skills/` | `orchestrate`, `task`, `status`, `wiki`, `decide`, `configure`, `dreams`, `base-update` (`.agents/skills` is the same folder, for Codex) |
-| `scripts/` | `home-log`, `home-sweep`, `home-due`, `home-status`, `labels`, `limits`, `configure`, `base-update`, `unit`, `voice-collect`, `checks/run`, `hooks/`, `term/term.sh`, `tests/` |
+| `.claude/skills/` | `orchestrate`, `task`, `status`, `wiki`, `decide`, `repo-hygiene`, `configure`, `dreams`, `questions`, `base-update` (`.agents/skills` is the same folder, for Codex) |
+| `scripts/` | `home-log`, `home-sweep`, `home-due`, `home-status`, `labels`, `limits`, `configure`, `base-update`, `unit`, `service`, `voice-collect`, `questions`, `checks/run`, `hooks/`, `term/term.sh`, `tests/` |
 | `.codex/` | `hooks.json`: the same hooks for Codex (the home's own `config.toml` sits beside it) |
 | `templates/` | the files `configure` writes into a home |
 | `base.manifest` | which paths the base owns and which stay in the base only |

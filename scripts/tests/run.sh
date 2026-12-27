@@ -95,9 +95,17 @@ if sel home-log; then
   expect "finish" 0 "$HL" finish 1 --run-id r1 --text "Done."
   grep -qx 'issue=1' "$H/.local/finished/r1" && grep -qx 'repo=test/hl' "$H/.local/finished/r1" && grep -Eq '^at=[0-9]+$' "$H/.local/finished/r1" \
     && ok || bad "finish must record the run's final time in .local/finished/<run> (close-signal)"
+  q1() { gh api repos/test/hl/issues/1/comments | jq -r -L "$SRC/scripts/lib" 'include "questions"; [questions({number: 1, state: "open"}; []; "needs-test"; "2026-01-01")[] | select(.open)] | length'; }
+  l1() { gh api repos/test/hl/issues/1 --jq '[.labels[].name]|sort|join(",")'; }
+  [ "$(q1)" = 1 ] && [ "$(l1)" = needs-test ] && [ "$(gh api repos/test/hl/issues/1 --jq .state)" = closed ] \
+    && ok || bad "finish must keep the question open and the owner label on the closed issue (q=$(q1) labels=$(l1))"
   expect "finish again: same result" 0 "$HL" finish 1 --run-id r1
+  [ "$(q1)" = 1 ] && [ "$(l1)" = needs-test ] && ok || bad "a second finish must keep the question (q=$(q1) labels=$(l1))"
+  expect "finish --clear-question on the closed issue" 0 "$HL" finish 1 --run-id r1 --clear-question
+  [ "$(q1)" = 0 ] && [ -z "$(l1)" ] && gh api repos/test/hl/issues/1/comments --jq '.[0].body' | grep -qx 'Done.' \
+    && ok || bad "finish --clear-question must drop the question and the owner label and keep the text (q=$(q1) labels=$(l1))"
   expect "finish by another run refused" 5 "$HL" finish 1 --run-id r9
-  c=$(gh api repos/test/hl/issues/1/comments --jq 'length'); s=$(gh api repos/test/hl/issues/1 --jq .state)
+  c=$(gh api repos/test/hl/issues/1/comments --jq '[.[] | select(.body | test("^<!-- home-log run="))] | length'); s=$(gh api repos/test/hl/issues/1 --jq .state)
   [ "$c" = 1 ] && [ "$s" = closed ] && ok || bad "one comment per run and closed (comments=$c state=$s)"
   # claim race: two runs at once, exactly one wins and one comment remains
   "$HL" new --title "Race" --body "r" --ready >/dev/null
@@ -116,7 +124,10 @@ if sel home-log; then
   before=$(gh api repos/test/hl/issues/3/comments --jq length)
   expect "a failed comment read stops finish (exit 6)" 6 env GH_STUB_FAIL_MATCH='issues/3/comments' "$HL" finish 3 --text "x"
   [ "$(gh api repos/test/hl/issues/3/comments --jq length)" = "$before" ] && ok || bad "a failed read must not post a comment"
-  "$HL" finish 3 >/dev/null
+  "$HL" finish 3 --question "Ship it as is?" >/dev/null
+  gh api repos/test/hl/issues/3/comments --jq '.[].body' | grep -qx 'Question: Ship it as is?' \
+    && [ "$(gh api repos/test/hl/issues/3 --jq '[.labels[].name]|join(",")')" = needs-test ] \
+    && ok || bad "finish --question must write the question and add the owner label"
   # delegation and repair path
   "$HL" new --title "Parent" --body "p" --ready >/dev/null
   "$HL" start 4 --run-id p1 >/dev/null
@@ -130,7 +141,7 @@ if sel home-log; then
   echo '{"session_id":"sess-x","cwd":"/x"}' | "$H/scripts/hooks/session-end"
   body5=$(gh api repos/test/hl/issues/5/comments --jq '.[0].body')
   printf '%s\n' "$body5" | grep -qx 'Halfway there.' && printf '%s\n' "$body5" | grep -qx 'Session ended without a final summary.' \
-    && printf '%s\n' "$body5" | grep -qx -- '- Open question for the owner: Which region?' && ok || bad "stub must keep the text and question and add the stub line"
+    && gh api repos/test/hl/issues/5/comments --jq '.[1].body' | grep -qx 'Question: Which region?' && ok || bad "stub must keep the text, leave the question and add the stub line"
   gh api repos/test/hl/issues/5/comments --jq '.[0].body' | head -1 | grep -q 'state=stub' && ok || bad "session-end must write a stub"
   gh api repos/test/hl/issues/5 --jq '[.labels[].name]|index("needs-summary")' | grep -qv null && ok || bad "session-end must add needs-summary"
   w0=$(grep -c '"-X"' "$GH_STUB_DIR/calls.log")
@@ -141,11 +152,11 @@ if sel home-log; then
   "$HL" start 6 --run-id rel1 >/dev/null; "$HL" checkpoint 6 --run-id rel1 --question "Keep it?" >/dev/null
   expect "finish --release" 0 "$HL" finish 6 --run-id rel1 --release "tab gone"
   gh api repos/test/hl/issues/6/comments --jq '.[0].body' | head -1 | grep -qx '<!-- home-log run=rel1 state=released -->' \
-    && [ "$(gh api repos/test/hl/issues/6 --jq '[.labels[].name]|sort|join(",")')" = status:ready ] && [ "$(gh api repos/test/hl/issues/6 --jq .state)" = open ] \
-    && ok || bad "finish --release must mark the comment released, drop the owner label and return the open issue to status:ready"
+    && [ "$(gh api repos/test/hl/issues/6 --jq '[.labels[].name]|sort|join(",")')" = needs-test,status:ready ] && [ "$(gh api repos/test/hl/issues/6 --jq .state)" = open ] \
+    && ok || bad "finish --release must mark the comment released, keep the question with its label and return the open issue to status:ready"
   "$HL" start 6 --run-id rv1 >/dev/null
   expect "finish --review" 0 "$HL" finish 6 --run-id rv1 --review --text "Ready for review."
-  [ "$(gh api repos/test/hl/issues/6 --jq '[.labels[].name]|sort|join(",")')" = status:review ] && [ "$(gh api repos/test/hl/issues/6 --jq .state)" = open ] \
+  [ "$(gh api repos/test/hl/issues/6 --jq '[.labels[].name]|sort|join(",")')" = needs-test,status:review ] && [ "$(gh api repos/test/hl/issues/6 --jq .state)" = open ] \
     && ok || bad "finish --review must leave the issue open with status:review"
   expect "a finished run starting again is refused" 5 "$HL" start 6 --run-id rv1
   # new --start: opens and claims in one call; stdout is only the number
@@ -218,6 +229,29 @@ if sel home-log; then
   "$HL" new --title "Dies in codex" --body b --start --run-id codex-x >/dev/null 2>&1
   echo '{}' | env -u CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID=codex-x "$H/scripts/hooks/session-end"
   gh api repos/test/hl/issues/17/comments --jq '.[0].body' | grep -q 'codex resume codex-x' && ok || bad "session-end with only CODEX_THREAD_ID (no session id, no surface) must write a codex resume command"
+  # An old one-line question: taking the label off was its answer, so a later finish does not bring it back.
+  "$HL" new --title "Answered" --body "a" --ready >/dev/null
+  na=$(gh api 'repos/test/hl/issues?state=all' --jq 'map(select(.title == "Answered"))[0].number')
+  "$HL" start "$na" --run-id ans >/dev/null
+  cid=$(gh api "repos/test/hl/issues/$na/comments" --jq '.[0].id')
+  gh api -X PATCH "repos/test/hl/issues/comments/$cid" -f "body=$(gh api "repos/test/hl/issues/$na/comments" --jq '.[0].body' | sed 's/^- updated:/- Open question for the owner: Red or blue?\n&/')" >/dev/null
+  "$HL" finish "$na" --run-id ans --text "Blue." >/dev/null
+  ! gh api "repos/test/hl/issues/$na/comments" --jq '.[0].body' | grep -q 'Open question for the owner' \
+    && [ -z "$(gh api "repos/test/hl/issues/$na" --jq '[.labels[].name]|join(",")')" ] \
+    && ok || bad "finish must drop an old one-line question whose owner label was removed (answered)"
+fi
+
+# ---------------------------------------------------------------- options
+# A two-word option at the end of the line has no value: `shift 2` then fails, shifts nothing, and a
+# `while [ $# -gt 0 ]` loop spins forever. Every such option must check its value first.
+if sel options; then
+  H="$T/opt"; mkhome "$H" test/opt
+  expect "home-log: trailing --text -> usage" 2 perl -e 'alarm shift; exec @ARGV' 10 "$H/scripts/home-log" checkpoint 1 --text
+  grep -q -- '--text needs a value' "$T/out" && ok || bad "home-log trailing --text: no 'needs a value' message"
+  expect "home-log: trailing --repo -> usage" 2 perl -e 'alarm shift; exec @ARGV' 10 "$H/scripts/home-log" new --title t --repo
+  # Static: each case branch that does `shift 2` guards its value (optval or [ $# -ge 2 ]).
+  unguarded=$(grep -rnE '^[[:space:]]+--[a-z-]+(\|--[a-z-]+)*\).*shift 2' "$SRC/scripts" --exclude-dir=tests | grep -vE 'optval \$# |\[ \$# -ge 2 \]' )
+  [ -z "$unguarded" ] && ok || bad "options without a value check: $unguarded"
 fi
 
 # ---------------------------------------------------------------- close-signal (the read answer closes a finished tab)
@@ -231,38 +265,44 @@ if sel close-signal; then
   prompt() { jq -cn --arg s "$S1" --arg p "$1" '{hook_event_name: "UserPromptSubmit", session_id: $s, prompt: $p}' | "$CS"; }
   stop() { jq -cn --arg s "$S1" --argjson b "${1:-[]}" '{hook_event_name: "Stop", session_id: $s, background_tasks: $b, session_crons: []}' | "$CS"; }
   fin_at() { mkdir -p "$H/.local/finished"; printf 'repo=test/home\nissue=5\nat=%s\n' "$1" > "$H/.local/finished/$S1"; }
-  printf 'lang.owner=uk\n' >> "$H/home.config"
-  HOME_ROOT=$H ask "Прочитав"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a read answer before the run's final record must not mark"
+  # the read word is "Read it" in any owner language until a home or a person sets term.read_word (home#238)
+  printf 'lang.owner=uk\n' >> "$H/home.config"; RW="Read it"
+  HOME_ROOT=$H ask "$RW"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a read answer before the run's final record must not mark"
   fin_at "$(date +%s)"
-  HOME_ROOT=$H ask "Прочитав, сам не переглядаю"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a longer label is not the read word"
-  HOME_ROOT=$H ask "Прочитав" "one more thing"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a read answer with a note must not mark"
-  HOME_ROOT=$H ask "Прочитав"; [ -f "$D/$S1.read" ] && ok || bad "close-signal: the read word after the final record must mark"
+  HOME_ROOT=$H ask "$RW, no need to look again"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a longer label is not the read word"
+  HOME_ROOT=$H ask "$RW" "one more thing"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a read answer with a note must not mark"
+  HOME_ROOT=$H ask "$RW"; [ -f "$D/$S1.read" ] && ok || bad "close-signal: the read word after the final record must mark"
   HOME_ROOT=$H prompt "and one more task"; [ ! -f "$D/$S1.read" ] && [ -f "$D/$S1.prompt" ] && ok || bad "close-signal: a new prompt must drop the mark"
-  fin_at 1; HOME_ROOT=$H prompt "Прочитав"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a final record older than the last prompt must not mark"
-  fin_at "$(date +%s)"; HOME_ROOT=$H prompt "  Прочитав "; [ -f "$D/$S1.read" ] && ok || bad "close-signal: the typed read word (Codex) must mark"
+  fin_at 1; HOME_ROOT=$H prompt "$RW"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: a final record older than the last prompt must not mark"
+  fin_at "$(date +%s)"; HOME_ROOT=$H prompt "  $RW "; [ -f "$D/$S1.read" ] && ok || bad "close-signal: the typed read word (Codex) must mark"
   HOME_ROOT=$H stop '[{"id":"b1"}]'; [ ! -f "$D/$S1.read" ] && [ ! -f "$H/closer.calls" ] && ok || bad "close-signal: a turn with background work must use up the mark and start no closer"
   # a passive artifact monitor does not keep the tab (term.close.pass_work); any other task or a cron does (home#213)
   last_log() { tail -1 "$D/log.jsonl" | jq -r .result; }
   MON='{"type":"monitor","description":"live updates for artifact https://claude.ai/artifact/x"}'
-  HOME_ROOT=$H prompt "Прочитав"; HOME_ROOT=$H stop "[$MON]"
+  HOME_ROOT=$H prompt "$RW"; HOME_ROOT=$H stop "[$MON]"
   case "$(last_log)" in "turn ended with"*) bad "close-signal: a passive artifact monitor must not keep the tab: $(last_log)" ;; *) ok ;; esac
-  HOME_ROOT=$H prompt "Прочитав"; HOME_ROOT=$H stop "[$MON,{\"type\":\"shell\",\"description\":\"npm run dev\"}]"
+  HOME_ROOT=$H prompt "$RW"; HOME_ROOT=$H stop "[$MON,{\"type\":\"shell\",\"description\":\"npm run dev\"}]"
   case "$(last_log)" in "turn ended with 1 background"*"shell · npm run dev"*) ok ;; *) bad "close-signal: a shell beside the monitor must keep the tab: $(last_log)" ;; esac
-  HOME_ROOT=$H prompt "Прочитав"; HOME_ROOT=$H stop '[{"type":"monitor","description":"tail the deploy log"}]'
+  HOME_ROOT=$H prompt "$RW"; HOME_ROOT=$H stop '[{"type":"monitor","description":"tail the deploy log"}]'
   case "$(last_log)" in "turn ended with 1 background"*) ok ;; *) bad "close-signal: another monitor must keep the tab: $(last_log)" ;; esac
-  HOME_ROOT=$H prompt "Прочитав"
+  HOME_ROOT=$H prompt "$RW"
   jq -cn --arg s "$S1" --argjson m "$MON" '{hook_event_name: "Stop", session_id: $s, background_tasks: [$m], session_crons: [{id: "c1", cron: "7 * * * *", prompt: "watch"}]}' | HOME_ROOT=$H "$CS"
   case "$(last_log)" in "turn ended with 1 background"*"scheduled task · 7 * * * * · watch"*) ok ;; *) bad "close-signal: a cron must keep the tab: $(last_log)" ;; esac
-  printf 'term.close.pass_work=[\n' >> "$H/home.config"; HOME_ROOT=$H prompt "Прочитав"; HOME_ROOT=$H stop "[$MON]"
+  printf 'term.close.pass_work=[\n' >> "$H/home.config"; HOME_ROOT=$H prompt "$RW"; HOME_ROOT=$H stop "[$MON]"
   case "$(last_log)" in "turn ended with 1 background"*) ok ;; *) bad "close-signal: an invalid pass_work must let nothing pass: $(last_log)" ;; esac
   sed -i.bak '/^term.close.pass_work=/d' "$H/home.config"; rm -f "$H/home.config.bak"
   sleep 1; rm -f "$H/closer.calls"   # the monitor case may have started a closer (when a session runs above the tests)
-  HOME_ROOT=$H prompt "Прочитав"; HOME_ROOT=$H stop; sleep 1
+  HOME_ROOT=$H prompt "$RW"; HOME_ROOT=$H stop; sleep 1
   [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: Stop must use up the mark"
   grep -c . "$D/log.jsonl" >/dev/null && ok || bad "close-signal: decisions go to the log"
   HOME_ROOT=$H stop; sleep 1; [ "$(grep -c . "$H/closer.calls" 2>/dev/null || echo 0)" -le 1 ] && ok || bad "close-signal: a second Stop without a new mark must start no closer"
+  # one person's own word in .local/config overrides the home; a non-ASCII word, made from its bytes at run time
+  W2=$(printf '\320\223\320\276\321\202\320\276\320\262\320\276'); mkdir -p "$H/.local"; printf 'term.read_word=%s\n' "$W2" >> "$H/.local/config"
+  fin_at "$(date +%s)"; HOME_ROOT=$H prompt "$RW"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: the default word must not mark once term.read_word is set"
+  fin_at "$(date +%s)"; HOME_ROOT=$H prompt "$W2"; [ -f "$D/$S1.read" ] && ok || bad "close-signal: the word set in .local/config must mark"
+  sed -i.bak '/^term.read_word=/d' "$H/.local/config"; rm -f "$H/.local/config.bak" "$D/$S1.read"
   printf 'term.close_on_read=off\n' >> "$H/home.config"; rm -f "$D/$S1.read"
-  HOME_ROOT=$H prompt "Прочитав"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: off must do nothing"
+  HOME_ROOT=$H prompt "$RW"; [ ! -f "$D/$S1.read" ] && ok || bad "close-signal: off must do nothing"
   printf '{"hook_event_name":"Stop","session_id":"../../x"}' | HOME_ROOT=$H "$CS"; [ $? = 0 ] && ok || bad "close-signal: a bad session id must exit 0 and do nothing"
 fi
 
@@ -293,6 +333,27 @@ if sel sweep; then
   gh api -X PATCH repos/test/kid/issues/1 -f state=closed >/dev/null
   out4=$(cd "$H" && scripts/home-sweep)
   printf '%s\n' "$out4" | grep -qx 'SWEEP delegated-child-closed test/sw#3 child test/kid#1' && ok || bad "sweep must report an older hand-off whose issue closed: $out4"
+  # Stale claims: the default age is 24 hours; 0 turns the check off.
+  "$HL" new --title "silent claim" --body "x" --ready >/dev/null
+  "$HL" start 4 --run-id s1 >/dev/null
+  age_claim() { jq --arg t "$1" '.comments |= map(if (.body | test("state=active")) then .updated_at = $t else . end)' "$GH_STUB_DIR/test__sw/issues/4.json" > "$T/i4" && mv "$T/i4" "$GH_STUB_DIR/test__sw/issues/4.json"; }
+  age_claim "$(date -u -d '-23 hours' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-23H +%Y-%m-%dT%H:%M:%SZ)"
+  out5=$(cd "$H" && scripts/home-sweep)
+  printf '%s\n' "$out5" | grep -q 'stale-claim test/sw#4' && bad "sweep must not report a claim silent for 23h by default: $out5" || ok
+  age_claim "$(date -u -d '-25 hours' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-25H +%Y-%m-%dT%H:%M:%SZ)"
+  out5=$(cd "$H" && scripts/home-sweep)
+  printf '%s\n' "$out5" | grep -qx 'SWEEP stale-claim test/sw#4 silent for 25h' && ok || bad "sweep must report a claim silent for 25h by default: $out5"
+  printf 'sweep.stale_hours=0\n' >> "$H/home.config"
+  out5=$(cd "$H" && scripts/home-sweep)
+  printf '%s\n' "$out5" | grep -q 'stale-claim' && bad "sweep.stale_hours=0 must turn the stale check off: $out5" || ok
+  # A question kept at finish: the closed issue keeps the owner label and the sweep names it until it is cleared.
+  "$HL" new --title "kept question" --body "x" --ready >/dev/null
+  "$HL" start 5 --run-id q >/dev/null; "$HL" checkpoint 5 --run-id q --question "Which one?" >/dev/null; "$HL" finish 5 --run-id q --text ok >/dev/null
+  out6=$(cd "$H" && scripts/home-sweep)
+  printf '%s\n' "$out6" | grep -qx 'SWEEP question-closed test/sw#5' && ok || bad "sweep must report a closed issue with a kept question: $out6"
+  "$HL" finish 5 --run-id q --clear-question >/dev/null
+  out6=$(cd "$H" && scripts/home-sweep)
+  printf '%s\n' "$out6" | grep -q 'question-closed' && bad "sweep must not report a cleared question: $out6" || ok
   # session-start: base-ahead and drift always show, then at most 12 other lines; limits line shows the verdict.
   H="$T/ss"; mkhome "$H" test/ss
   { for i in $(seq 1 15); do echo "SWEEP stale-claim test/ss#$i silent for 9h"; done
@@ -303,6 +364,16 @@ if sel sweep; then
   printf '%s\n' "$ss" | grep -qx 'SWEEP drift test/ss scripts/' && ok || bad "session-start must show drift past 12 lines"
   [ "$(printf '%s\n' "$ss" | grep -c '^SWEEP stale-claim')" = 12 ] && ok || bad "session-start must cap other sweep lines at 12"
   printf '%s\n' "$ss" | grep -qx 'limits: none (ok)' && ok || bad "session-start limits line must show the verdict: $ss"
+  # Owner questions: one count line; the sweep's question-closed lines are not repeated.
+  gh api -X POST repos/test/ss/issues -f title="Open ask" -f body=x -f 'labels[]=needs-test' >/dev/null
+  gh api -X POST repos/test/ss/issues -f title="Kept ask" -f body=x -f 'labels[]=needs-test' >/dev/null
+  gh api -X POST repos/test/ss/issues -f title="Done, no ask" -f body=x >/dev/null
+  gh api -X PATCH repos/test/ss/issues/2 -f state=closed >/dev/null; gh api -X PATCH repos/test/ss/issues/3 -f state=closed >/dev/null
+  echo "SWEEP question-closed test/ss#2" >> "$T/sweep-lines"
+  ss=$(echo '{}' | "$H/scripts/hooks/session-start")
+  printf '%s\n' "$ss" | grep -qx 'Questions: 0 open, 2 labelled without a question (#1, #2)' \
+    && ok || bad "session-start must print the count line: $ss"
+  printf '%s\n' "$ss" | grep -q 'Done, no ask\|SWEEP question-closed' && bad "session-start must skip closed issues without the label and the sweep's question lines: $ss" || ok
   mkdir -p "$T/nohome/scripts" && cp -R "$SRC/scripts/." "$T/nohome/scripts/"
   expect "sweep exits 0 without home.config" 0 "$T/nohome/scripts/home-sweep"
   # gh failing is said, never silent (home#33 item 3): a sweep line, and a session-start line.
@@ -311,6 +382,8 @@ if sel sweep; then
   [ "$rc" = 0 ] && printf '%s\n' "$out" | grep -qx 'SWEEP gh-failed test/ghf gh: not logged in' && ok || bad "sweep must say gh failed (rc=$rc): $out"
   ss=$(echo '{}' | GH_STUB_FAIL_MATCH='repos/test/ghf/' "$H/scripts/hooks/session-start")
   printf '%s\n' "$ss" | grep -q '^gh: cannot read the issues of test/ghf' && ok || bad "session-start must say gh failed: $ss"
+  ss=$(echo '{}' | GH_STUB_FAIL_MATCH='graphql' "$H/scripts/hooks/session-start")
+  printf '%s\n' "$ss" | grep -q '^question check not finished' && ! printf '%s\n' "$ss" | grep -q '^Questions: 0' && ok || bad "session-start must not print zero questions when they cannot be read: $ss"
   # A fresh clone has no .local/: session-start makes it and still writes its reports (home#33 item 2).
   rm -rf "$H/.local"; ss=$(echo '{}' | "$H/scripts/hooks/session-start" 2>&1)
   [ -f "$H/.local/sweep.out" ] && ! printf '%s\n' "$ss" | grep -q 'No such file' && ok || bad "session-start must make .local/ on a fresh clone: $ss"
@@ -380,6 +453,8 @@ if sel status; then
   mk test/stkid "Night summary" dreams
   mk test/stkid "Freeze f1" status:parked
   mk test/stmom "Parent work" status:claimed
+  mk test/stkid "Kept question" kid-q; mk test/stkid "Closed plain" status:ready
+  gh api -X PATCH repos/test/stkid/issues/5 -f state=closed >/dev/null; gh api -X PATCH repos/test/stkid/issues/6 -f state=closed >/dev/null
   python3 -c 'import time; time.sleep(60)' status-live-marker & LIVE=$!
   jq -n --arg p "$LIVE" '[
     {session_id: "s-live", tty: "/dev/ttys101", pid: ($p|tonumber), match: "status-live-marker", issue: 2, role: "worker", closed: null},
@@ -395,6 +470,7 @@ ready #1 Plan the week
 sessions: none open
 == kid test/stkid (child)
 question #1 Pick a supplier
+question #5 Kept question (closed)
 claimed #2 Fix the build
 frozen #4 Freeze f1
 session live ttys101 s-live #2 worker
@@ -716,7 +792,7 @@ sleep 300 & own=$!; disown
 n=0; until [ -s "$0.deep" ] || [ $n -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
 deep=$(cat "$0.deep"); rm -f "$0.deep"
 c=${2//@OWN@/$own}; c=${c//@DEEP@/$deep}; c=${c//@SELF@/$$}
-jq -n --arg c "$c" '{tool_name:"Bash",tool_input:{command:$c}}' | "$1"; rc=$?
+jq -n --arg c "$c" '{tool_name:"Bash",tool_input:{command:$c}} + (if (env.GUARD_TP // "") != "" then {transcript_path: env.GUARD_TP} else {} end)' | "$1"; rc=$?
 kill "$own" "$deep" 2>/dev/null
 exit $rc
 EOS
@@ -781,6 +857,41 @@ EOS
     printf '%s\n' "$r" > "$H/.local/registry.json"; kg block claude 'kill @FOR@'; kg allow claude 'kill @OWN@'
   done
   rm -f "$H/.local/registry.json"
+  # A process the session started with "cmd &" whose shell ended hangs under PID 1 (init, launchd): it is the
+  # session's own when the session's transcript holds the Bash call that started it, and the process started
+  # between that call and its result. Without that evidence it is asked about as before.
+  printf '#!/bin/bash\nsleep 300\n' > "$T/srv.sh"; chmod +x "$T/srv.sh"
+  iso() { date -u -r "$1" +%Y-%m-%dT%H:%M:%S.000Z 2>/dev/null || date -u -d "@$1" +%Y-%m-%dT%H:%M:%S.000Z; }
+  tline() { # tline <use time> <result time> <command> <id> <result text>: an assistant Bash call and its result
+    jq -nc --arg t "$(iso "$1")" --arg c "$3" --arg i "$4" '{type:"assistant",timestamp:$t,message:{content:[{type:"tool_use",id:$i,name:"Bash",input:{command:$c}}]}}'
+    jq -nc --arg t "$(iso "$2")" --arg i "$4" --arg r "$5" '{type:"user",timestamp:$t,message:{content:[{type:"tool_result",tool_use_id:$i,content:[{type:"text",text:$r}]}]}}'; }
+  t0=$(date +%s)
+  ORPH=$(bash -c '"$1" guard-orphan-test >/dev/null 2>&1 & echo $!' _ "$T/srv.sh")
+  sleep 1; t1=$(date +%s)
+  n=0; until [ "$(ps -o ppid= -p "$ORPH" 2>/dev/null | tr -d ' ')" != "" ] || [ $n -ge 20 ]; do sleep 0.1; n=$((n + 1)); done
+  OPP=$(ps -o ppid= -p "$ORPH" | tr -d ' '); OPC=$(ps -o command= -p "$OPP" 2>/dev/null | awk '{ n = split($1, a, "/"); print a[n]; exit }')
+  { tline "$t0" "$((t1 + 1))" "\"$T/srv.sh\" guard-orphan-test >/dev/null 2>&1 & echo \$!" t-start "$ORPH"; } > "$T/tr-own.jsonl"
+  { tline "$t0" "$((t1 + 1))" "\"$T/srv.sh\" guard-orphan-test >/dev/null 2>&1 &" t-nopid ""; } > "$T/tr-nopid.jsonl"
+  { tline "$t0" "$((t1 + 1))" "\"$T/srv.sh\" guard-orphan-test >/dev/null 2>&1 & echo \$!" t-otherpid "1${ORPH}"; } > "$T/tr-otherpid.jsonl"
+  { tline "$((t0 - 3600))" "$((t0 - 3590))" "\"$T/srv.sh\" guard-orphan-test & echo \$!" t-old "$ORPH"; } > "$T/tr-old.jsonl"
+  { tline "$t0" "$((t1 + 1))" "\"$T/srv.sh\" another-server & echo \$!" t-other "$ORPH"; } > "$T/tr-other.jsonl"
+  if [ "$OPP" = 1 ] || [ "$OPC" = launchd ] || [ "$OPC" = init ] || [ "$OPC" = systemd ]; then
+    GUARD_TP="$T/tr-own.jsonl" kg allow claude "kill $ORPH"
+    GUARD_TP="$T/tr-own.jsonl" kg allow codex "kill $ORPH"
+  else
+    echo "skip: the orphan hangs under $OPP ($OPC), not PID 1, init or launchd"
+  fi
+  GUARD_TP="$T/tr-old.jsonl" kg ask claude "kill $ORPH"
+  GUARD_TP="$T/tr-nopid.jsonl" kg ask claude "kill $ORPH"
+  GUARD_TP="$T/tr-otherpid.jsonl" kg ask claude "kill $ORPH"
+  GUARD_TP="$T/tr-other.jsonl" kg ask claude "kill $ORPH"
+  GUARD_TP="$T/tr-other.jsonl" kg block codex "kill $ORPH"
+  GUARD_TP="$T/missing.jsonl" kg ask claude "kill $ORPH"
+  kg ask claude "kill $ORPH"
+  GUARD_TP="$T/tr-own.jsonl" kg ask claude 'kill @FOR@'
+  out=$(bash -c 'exec -a claude bash "$@"' _ "$T/agent.sh" "$BG" "kill $FOR" 2>/dev/null)
+  printf '%s' "$out" | jq -e '.hookSpecificOutput.permissionDecisionReason | contains("run_in_background") and contains("TaskStop")' >/dev/null && ok || bad "the ask reason must name run_in_background and TaskStop: $out"
+  kill "$ORPH" 2>/dev/null
   kill "$FOR"
   SG="$H/scripts/hooks/sensitive-guard"
   printf 'secret-literal-value\n' > "$H/.local/pv"; printf 'guard.private_values=%s\n' "$H/.local/pv" > "$H/.local/config"
@@ -913,7 +1024,7 @@ fi
 # ---------------------------------------------------------------- recommendations
 if sel recommendations; then
   ids=$(sed -n 's/^- `\([a-z0-9-]*\)`: .*/\1/p' "$SRC/recommendations.md")
-  [ "$(printf '%s\n' "$ids" | grep -c .)" = 12 ] && ok || bad "recommendations: recommendations.md lists 12 ids"
+  [ "$(printf '%s\n' "$ids" | grep -c .)" = 13 ] && ok || bad "recommendations: recommendations.md lists 13 ids"
   ( cd "$SRC" && grep -rhoE '\[rec: [a-z0-9-]+\]' CLAUDE.md .claude/skills ) | sed 's/^\[rec: //; s/\]$//' | sort -u > "$T/used"
   missing=$(printf '%s\n' "$ids" | sort -u | comm -13 - "$T/used")
   [ -z "$missing" ] && ok || bad "recommendations: marked ids not in recommendations.md: $missing"

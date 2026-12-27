@@ -76,7 +76,7 @@ The `task` skill SHALL search open issues, `DECISIONS.md` and the wiki before cr
 - **THEN** its body is replaced and it moves from `status:inbox` to `status:ready`
 
 ### Requirement: HOME-015 Read-only status
-The `status` skill SHALL read only, covering this home and every child home, and report open issues grouped as needs you, only you can do, running, frozen (issues titled `Freeze <id>`, with how many sessions each holds and how many hold an open question of the owner), parked, can close, and the counts of ready and inbox, skipping issues labelled `dreams`, and list an open pull request labelled `dreams` under needs you.
+The `status` skill SHALL read only, covering this home and every child home, and report open issues, plus closed issues that still carry the owner label (a question kept at finish), grouped as needs you, only you can do, running, frozen (issues titled `Freeze <id>`, with how many sessions each holds and how many hold an open question of the owner), parked, can close, and the counts of ready and inbox, skipping issues labelled `dreams`, and list an open pull request labelled `dreams` under needs you.
 
 #### Scenario: Owner asks for status
 - **WHEN** the owner asks "status"

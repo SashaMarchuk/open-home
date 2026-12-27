@@ -15,9 +15,11 @@ flows .claude/skills/route/
 flows .claude/skills/status/
 flows .claude/skills/wiki/
 flows .claude/skills/decide/
+flows .claude/skills/repo-hygiene/
 flows .claude/skills/configure/
 flows .claude/skills/dreams/
 flows .claude/skills/restart/
+flows .claude/skills/questions/
 flows .claude/skills/base-update/
 flows scripts/
 flows templates/

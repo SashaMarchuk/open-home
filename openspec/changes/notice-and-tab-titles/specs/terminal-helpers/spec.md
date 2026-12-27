@@ -33,8 +33,8 @@ A "Heads up" notice (a line holding "0: Dismiss") above a session's input box SH
 ### Requirement: HOME-491 A shared window is no group's window
 `term.sh regroup --dry-run` SHALL plan a registered tab out of its group's window when that window also holds live sessions of another group or place that stay there (a tab this home did not open counts by its folder's group; a registered tab planned to leave and a plain shell do not count), with the target `new`.
 
-#### Scenario: An orchestrator among S&F tabs
-- **WHEN** a registered tab of the place `Orchestrators` is the only one of its place and shares its window with S&F tabs
+#### Scenario: An orchestrator among another group's tabs
+- **WHEN** a registered tab of the place `Orchestrators` is the only one of its place and shares its window with tabs of another group
 - **THEN** the plan says `MOVE <tty> <id> group Orchestrators: window <w> -> new (window <w> also holds sf)`
 
 ## MODIFIED Requirements

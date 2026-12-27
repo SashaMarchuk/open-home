@@ -3,10 +3,21 @@
 #   {"windows": [{"id": "w1", "tabs": [{"id": "t1", "root": <node>}]}]}
 #   <node>: {"s": "<session id>", "tty": "/dev/ttyN", "place": "<tag>", "layout": "<tag>"}  a pane
 #        |  {"v": true|false, "c": [<node>, ...]}                       a split: v true = side by side
+#   "beside": "new" | "old" at the top: the module has async_move_session_beside (2.33 and later), and the app
+#   supports it (new) or is too old for it (old); without the key the module is older and has only async_move_session.
 # Calls that change the app are appended, one JSON line each, to $ITERM2_FAKE_LOG.
 import asyncio
+import enum
 import json
 import os
+import types
+
+
+class NavigationDirection(enum.Enum):
+    LEFT = "left"
+    RIGHT = "right"
+    ABOVE = "above"
+    BELOW = "below"
 
 
 class Session:
@@ -77,6 +88,9 @@ class Window:
 class App:
     def __init__(self, d):
         self.terminal_windows = [Window(w) for w in d["windows"]]
+        self.connection = d.get("beside")
+        if self.connection:
+            self.async_move_session_beside = self._move_session_beside
 
     def get_session_by_id(self, sid):
         for w in self.terminal_windows:
@@ -89,6 +103,13 @@ class App:
     async def async_move_session(self, session, destination, split_vertically, before):
         log({"call": "move_session", "session": session.session_id, "destination": destination.session_id,
              "vertical": split_vertically, "before": before})
+
+    async def _move_session_beside(self, session, destination, side):
+        log({"call": "move_session_beside", "session": session.session_id, "destination": destination.session_id,
+             "side": side.value})
+
+
+capabilities = types.SimpleNamespace(supports_move_session_beside=lambda conn: conn == "new")
 
 
 def log(d):

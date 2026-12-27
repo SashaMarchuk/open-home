@@ -28,7 +28,7 @@
 #
 # reopen: after a reboot, reopens lost entries (all, or the session ids given), each in its group's window (the
 # window logic of open and thaw), in term.groups order, with its recorded resume line and one message: --message,
-# else a re-ask of the open question when the run's last home-log comment on its issue holds one, else a short
+# else a re-ask of the run's open question on its issue, or a pointer to the answer when it was answered, else a short
 # "reopened after a restart" note. Skipped: a session that runs already (its id is live in survey --json or on a
 # process's command line), a Codex entry, an entry with no resume line and no recorded profile or model to
 # rebuild it from (a line missing or lacking them is rebuilt from those fields only), and an entry whose issue
@@ -130,6 +130,9 @@ adopt_row() { # adopt_row <survey row> <issue> <repo> <group> <named 0|1> [role]
   [ "$5" = 1 ] || ! printf '%s' "$r" | jq -e .caller >/dev/null || { echo "SKIP $tty: this session's own tab (name its tty to adopt it)"; return 3; }
   is_uuid "$sid" || { echo "SKIP $tty: no session id, so it could not be reopened; not adopted"; return 3; }
   old=$(reg_read -c --arg s "$sid" '[.[] | select(.session_id == $s)] | last // empty')
+  if [ -n "$old" ] && printf '%s' "$old" | jq -e --arg r "$role" '.role == "service" and ($r == "orchestrator" or .service == null)' >/dev/null; then
+    echo "SKIP $tty: it was opened as a service session (with no service in its entry, another session replaced it: close this tab)"; return 3
+  fi
   if [ -n "$old" ] && printf '%s' "$old" | jq -e '.closed == null and .lost == null' >/dev/null; then
     # resumed by hand in its own tab after a crash (the entry names this tty and tab and its recorded PID is dead), or
     # a reservation whose tab opened while the registry could not record it (no tty and no PID recorded)
@@ -223,7 +226,7 @@ orch_survey() { # survey_json over a process list read and checked here: a faile
 }
 
 cmd_orchestrator() { # orchestrator [--claim]: this home's live orchestrator; read only without --claim
-  local claim=0 tabs rows here me n sids hits rest
+  local claim=0 tabs rows here me n sids hits rest lsids
   case "$*" in
     "") ;;
     --claim) claim=1 ;;
@@ -234,6 +237,10 @@ cmd_orchestrator() { # orchestrator [--claim]: this home's live orchestrator; re
   tabs=$(be_tabs) || die 3 "the terminal's tabs cannot be read; cannot say whether an orchestrator runs"
   [ -n "$(printf '%s' "$tabs" | tr -d '[:space:]')" ] || die 3 "no live tab could be read; cannot say whether an orchestrator runs"
   here=$(cd "$HOME_ROOT" && pwd -P) || die 3 "cannot read the home folder"
+  if [ "$claim" = 1 ]; then   # as adopt does: an entry left open on a dead tab (after a reboot) is marked lost first
+    lsids=$(reconcile_pass 0) || exit $?
+    [ -z "$lsids" ] || printf '%s\n' "$lsids" >&2   # stdout keeps only the orchestrator lines
+  fi
   rows=$(orch_survey) || exit $?
   if [ "$claim" = 1 ]; then   # record the calling session as this home's orchestrator, typing nothing
     me=$(printf '%s\n' "$rows" | jq -c 'select(.caller)')
@@ -361,10 +368,10 @@ reopen_message() { # reopen_message <entry json> -> the one message for the reop
   run=$(printf '%s' "$1" | jq -r '.moved_from // .session_id')
   repo=$(entry_repo "$1")
   if [ -n "$issue" ] && printf '%s' "$repo" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
-    run_has_question "$repo" "$issue" "$run"
-    case $? in
-      0) echo "You were reopened after a restart; your conversation is intact. Re-ask your open question with the ask tool, then continue."; return 0 ;;
-      2) note "cannot read $repo#$issue; sending the restart note" ;;
+    case "$(run_question "$repo" "$issue" "$run" || echo unread)" in
+      open) echo "You were reopened after a restart; your conversation is intact. Re-ask your open question with the ask tool, then continue."; return 0 ;;
+      answered) echo "You were reopened after a restart; your conversation is intact. Your question was answered on issue #$issue. Read it, then continue."; return 0 ;;
+      *unread) note "cannot read $repo#$issue; sending the restart note" ;;
     esac
   fi
   echo "You were reopened after a restart; your conversation is intact. Continue where you stopped, or re-ask your open question with the ask tool if you had one."

@@ -1,5 +1,5 @@
 ## Why
-On 10.12 an orchestrator asked the owner whether to erase «перелогінь обидва акаунти» from a worker tab's input box. It took the text for his unsent draft. The text was a dim suggestion from Claude Code. `term.sh state` printed `draft` for any text in the box, and the session acted on that word without the box probe (one `x` typed and read back). The owner asked for a reliable fix in every home and on every terminal (home#195).
+On 10.12 an orchestrator asked the owner whether to erase a line about logging in to both accounts again from a worker tab's input box. It took the text for his unsent draft. The text was a dim suggestion from Claude Code. `term.sh state` printed `draft` for any text in the box, and the session acted on that word without the box probe (one `x` typed and read back). The owner asked for a reliable fix in every home and on every terminal (home#195).
 
 ## What Changes
 - HOME-522 changed: `term.sh state` prints `text`, never `draft`, for text in the box. It still exits 3, and it tells on stderr to run `term.sh probe <tty>`. The word `draft` now comes only from the probe.

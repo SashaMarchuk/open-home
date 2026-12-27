@@ -13,25 +13,33 @@ A question to the owner SHALL go through the surface's ask tool with context fir
 - **THEN** at most four are asked in the first round, each with its recommended option first
 
 ### Requirement: HOME-017 A question waits on the issue when the owner is away
-`home-log checkpoint <n> --question <text>` SHALL write the question into the run's comment as `Open question for the owner` and add the owner label, while `--clear-question` removes both.
+`home-log checkpoint <n> --question <text>` SHALL write the question into the run's comment as `Open question for the owner` and add the owner label, while `--clear-question` removes both. A stored question SHALL stay through `home-log finish`, on the final comment and with the owner label on the closed issue, until `--clear-question` or the owner's answer removes it.
 
 #### Scenario: Owner away
 - **WHEN** a worker cannot proceed without the owner and the owner is not present
 - **THEN** the issue carries the owner label and the run's comment shows the open question
 
+#### Scenario: The worker finishes after storing its question
+- **WHEN** a worker runs `checkpoint <n> --question <text>` and then `finish <n>`
+- **THEN** the closed issue keeps the owner label, its final comment shows the question, and the owner views below list it
+
 ### Requirement: HOME-018 Answered questions are relayed
-The orchestrator SHALL treat an issue with the owner label whose newest comment has no home-log marker as answered, relay it to the owning session with the text "look at issue #n" and nothing else, or run the task, and then remove the owner label.
+The orchestrator SHALL treat an issue, open or closed, with the owner label whose newest comment has no home-log marker and was written by the owner (the GitHub account the home uses, or an owner account the home's rules name) as answered, never treat a comment by anyone else as an answer, relay it to the owning session with the text "look at issue #n" and nothing else, or run the task, and then remove the owner label.
 
 #### Scenario: Answer on the phone
 - **WHEN** the owner answers in an issue comment
 - **THEN** the owning session is told to look at the issue and the owner label is removed
 
 ### Requirement: HOME-019 Open questions at session start
-The session-start hook SHALL list the open issues carrying the owner label in this home and, using each child home's own owner label, in every child home.
+The session-start hook SHALL list the open issues carrying the owner label in this home and, using each child home's own owner label, in every child home, followed by the closed issues still carrying it, marked `(closed)`. `scripts/home-status` SHALL list such a closed issue as `question #<n> <title> (closed)`, and `scripts/home-sweep` SHALL print `SWEEP question-closed <repo>#<n>` for a recently closed one; the session-start report does not repeat those sweep lines.
 
 #### Scenario: Child home has a question
 - **WHEN** a child home has an open issue with its owner label
 - **THEN** the session-start report lists it under that child's name
+
+#### Scenario: A question kept at finish
+- **WHEN** a closed issue still carries the owner label
+- **THEN** session-start lists it after the open ones marked `(closed)`, and `home-status` shows it as a `question` line marked `(closed)`
 
 ### Requirement: HOME-020 Never ask what is answered
 Before asking the owner, a session SHALL search `DECISIONS.md`, the issue and earlier answers, and after a resume re-ask an open question once without ever answering it itself.

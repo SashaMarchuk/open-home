@@ -314,7 +314,7 @@ run bash "$H/scripts/base-update" --dry-run
 [ "$(cat "$T/victim")" = keep ] && [ "$(git -C "$H" worktree list | wc -l | tr -d ' ')" = 1 ] && ok || bad "unseen: a dry run writes through no link of the release"
 git -C "$B" tag -d v1.6.0 v1.7.0 >/dev/null; git -C "$B" reset -q --hard HEAD~2
 H="$T/unseen"
-answer() { # answer <word>: runs the update at a terminal and types <word> at its question
+answer() { # answer <word> [command]: runs the update at a terminal; at its question runs the command, then types <word>
   run python3 -c '
 import os, pty, sys
 pid, fd = pty.fork()
@@ -325,12 +325,20 @@ while True:
     except OSError: break
     if not d: break
     out += d
-    if not sent and b"Type yes:" in out: os.write(fd, sys.argv[2].encode() + b"\n"); sent = True
+    if not sent and b"Type yes:" in out:
+        if sys.argv[3]: os.system(sys.argv[3])
+        os.write(fd, sys.argv[2].encode() + b"\n"); sent = True
 sys.stdout.write(out.decode(errors="replace")); sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
-' "$H/scripts/base-update" "$1"
+' "$H/scripts/base-update" "$1" "${2:-}"
 }
 answer no
 [ "$RC" = 1 ] && has "change in 1.3.0" && has "nothing changed" && still && ok || bad "unseen: at a terminal, anything but yes changes nothing"
+answer yes "git -C '$B' tag -d v1.3.0"
+[ "$RC" = 1 ] && has "removed v1.3.0" && still && ok || bad "unseen: a release removed while the owner reads is not taken"
+git -C "$B" tag -a v1.3.0 -m v1.3.0 "$C13"
+answer yes "git -C '$B' tag -f -a v1.3.0 -m bad main"
+[ "$RC" = 1 ] && has "at another commit" && still && ok || bad "unseen: a release moved while the owner reads is not taken"
+git -C "$B" tag -f -a v1.3.0 -m v1.3.0 "$C13" >/dev/null
 answer yes
 [ "$RC" = 0 ] && [ "$(ver "$H")" = 1.3.0 ] && ok || bad "unseen: at a terminal, yes takes what was shown"
 
@@ -341,6 +349,10 @@ run bash "$H/scripts/base-update" --check
 git -C "$B" tag -f -a v1.3.0 -m again v1.3.0^{} >/dev/null 2>&1
 run bash "$H/scripts/base-update" --check
 ! has "moved" && ok || bad "moved: a new tag object on the same commit is no move"
+git -C "$B" tag -a v1.4.0-rc1 -m rc v1.2.0^{}; run bash "$H/scripts/base-update" --check; git -C "$B" tag -f -a v1.4.0-rc1 -m rc main >/dev/null 2>&1
+run bash "$H/scripts/base-update" --dry-run
+[ "$RC" = 0 ] && ! has "at another commit" && ok || bad "moved: a prerelease tag that moves blocks nothing"
+git -C "$B" tag -d v1.4.0-rc1 >/dev/null
 git -C "$B" tag -f -a v1.3.0 -m bad main >/dev/null 2>&1; head=$(git -C "$H" rev-parse HEAD)
 run bash "$H/scripts/base-update" --dry-run
 [ "$RC" = 1 ] && has "v1.3.0 at another commit" && ok || bad "moved: a dry run refuses"

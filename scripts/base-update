@@ -102,6 +102,7 @@ newer() { # newer <a> <b>: a is a later release than b
 tag_diff() { # tag_diff new|moved: the tags the base has now that this home has not recorded / recorded at another commit
   { R for-each-ref --format='old %(refname:lstrip=2) %(objectname) %(*objectname)' refs/base-tags/
     R for-each-ref --format='now %(refname:lstrip=2) %(objectname) %(*objectname)' refs/base-tags-now/; } | awk -v want="$1" '
+    $2 !~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ { next }   # a release only: a prerelease or rolling tag may move
     { c = NF > 3 ? $4 : $3 }
     $1 == "old" { old[$2] = c; next }
     !($2 in old) { if (want == "new") print $2, $3; next }
@@ -432,8 +433,11 @@ fi
 
 # ---------------------------------------------------------------- update
 fetch
-MOVED=$(tag_diff moved | tr '\n' ' '); MOVED=${MOVED% }
-[ -z "$MOVED" ] || die 1 "the base now points $MOVED at another commit than when this home first saw it. A published release never changes, so nothing is taken. Ask the base's maintainer; only when they confirm the change: git update-ref -d refs/base-tags/<version>, then run this again"
+no_moved() { # stop when a release points to another commit than the one this home recorded
+  local m; m=$(tag_diff moved | tr '\n' ' '); m=${m% }
+  [ -z "$m" ] || die 1 "the base now points $m at another commit than when this home first saw it. A published release never changes, so nothing is taken. Ask the base's maintainer; only when they confirm the change: git update-ref -d refs/base-tags/<version>, then run this again"
+}
+no_moved
 PIN=$(cfg base.pin)
 if [ -n "$WANT" ]; then
   TO="v${WANT#v}"; is_release "$TO" || die 2 "a version looks like 1.4.0 or v1.4.0, not '$WANT'"
@@ -465,6 +469,8 @@ if [ "$DRY" = 0 ] && [ -z "$REVIEWED" ]; then
   cp "$0" "$c" && BASE_UPDATE_COPY=1 BASE_UPDATE_ASK=1 bash "$c" "$TO" --dry-run --no-fetch || exit $?
   printf 'base-update: take %s now? Type yes: ' "$TO"; read -r a || a=""
   [ "$a" = yes ] || die 1 "nothing changed"
+  fetch; no_moved   # the base may have moved or removed it while the owner was reading
+  releases | grep -qxF -- "$TO" || die 1 "nothing changed: the base removed $TO while you were reading"
   REVIEWED=$TOC; SHOWN=1
 fi
 [ "$DRY" = 1 ] || [ "$REVIEWED" = "$TOC" ] || die 1 "nothing changed: $TO is commit $TOC, not the reviewed $REVIEWED. Run the dry run again and show the owner what it prints"

@@ -587,7 +587,9 @@ check "thaw: three sessions reopened" [ "$(jq '[.entries[] | select(.thaw_outcom
 check "thaw: same session id with the profile and model" grep -qF -- "&& 'claude' -p 'work' --model 'opus' --resume $S1 'You were resumed. Continue where you stopped.'" <(launch_of "$S1")
 check "thaw: an open question is re-asked" grep -qF -- "Re-ask your open question with the ask tool" <(launch_of "$S2")
 check "thaw: the g1 and g2 sessions open in different windows" [ "$(win_of "$(tty_of "$S1")")" != "$(win_of "$(tty_of "$S2")")" ]
-check "thaw: windows cached per group" [ "$(jq -r '[.[].group] | sort | join(" ")' "$HOME_ROOT/.local/windows.json")" = "g1 g2 general" ]
+# the live codex tab in g1's folder (ttyw4, opened by hand) makes w7 the window of g1, as regroup --all sees it
+check "thaw: the g1 session joins the window where a tab of g1's folder runs" [ "$(win_of "$(tty_of "$S1")")" = w7 ]
+check "thaw: each new window is cached for its group" [ "$(jq -r '[.[].group] | sort | join(" ")' "$HOME_ROOT/.local/windows.json")" = "g2 general" ]
 check "thaw: nothing typed after the launch line" nokeys "$(tty_of "$S1")" "$(tty_of "$S2")"
 check "thaw: every reopened tab started with its command" [ "$(grep -c -- "-lic 'eval " "$TERM_FAKE_DIR/commands")" = 3 ]
 check "thaw: the peer freeze issue is finished" [ "$(cat "$GH_STUB_DIR"/test__peer/issues/*.json | jq -r .state)" = closed ]

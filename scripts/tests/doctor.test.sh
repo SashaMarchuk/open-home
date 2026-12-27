@@ -77,7 +77,8 @@ echo terminal_helpers=on > "$H/.local/config"; echo term.backend=tmux >> "$H/.lo
 run; want "tmux" 0 '^OK terminal: tabs open in tmux'
 sed -i.bak 's/backend=tmux/backend=none/' "$H/.local/config"; run; want "no terminal" 1 '^FAIL terminal: the helpers are on and no terminal'
 printf 'terminal_helpers=on\nterm.backend=tmux\nlaunch.command=no-such-agent\n' > "$H/.local/config"
-run; want "no agent" 1 '^FAIL terminal: launch.command is no-such-agent'; rm -f "$H/.local/config" "$H/.local/config.bak"
+run; want "no agent" 1 '^FAIL terminal: launch.command is no-such-agent'
+sed -i.bak 's/no-such-agent/codex/' "$H/.local/config"; run; want "the helpers cannot open Codex" 1 '^FAIL terminal: launch.command is codex'; rm -f "$H/.local/config" "$H/.local/config.bak"
 
 # related homes
 mkdir -p "$T/club"; conf "homes.club.repo=test/club"; run; want "a home without a folder" 0 '^WARN homes: club has no folder'

@@ -96,7 +96,8 @@ else
     *) fail "terminal: the helpers are on and no terminal is found that they can drive" "install tmux and set term.backend=tmux in .local/config, or set terminal_helpers=off" ;;
   esac
   c=$(cfg launch.command claude)
-  has "$c" && good "terminal: a session starts with $c" || fail "terminal: launch.command is $c, which is not installed" "install it or change launch.command in .local/config"
+  if [ "$c" = codex ]; then fail "terminal: launch.command is codex, and the helpers open Claude Code tabs only" "set terminal_helpers=off, or launch.command=claude, in .local/config"
+  elif has "$c"; then good "terminal: a session starts with $c"; else fail "terminal: launch.command is $c, which is not installed" "install it or change launch.command in .local/config"; fi
   py=$(cfg term.iterm_python)
   [ -z "$py" ] || [ -x "$py" ] || fail "terminal: term.iterm_python names a file that cannot run" "point it at a Python with the iterm2 module, or remove the line"
 fi

@@ -4,6 +4,11 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.26.1] - 2026-12-28
+
+### Fixed
+- Codex tabs: a tab that `term.sh resume` opened can be parked and closed again. After a resume Codex runs the session-start hook in its background server, with no tab, so the tab's thread id was not recorded; `resume` now records it. A tab with no matching record is still refused, and so is a resumed tab after `/new` (HOME-600).
+
 ## [1.26.0] - 2026-12-28
 
 ### Added

@@ -358,13 +358,14 @@ def place_targets($roles; $all):
        | .value = (if ($others[$k] | length) > 0 and $wins[.value.w].owner != $k then "new" else .value.window end)))};
 '
 
-window_for_group() { # window_for_group <group or role window> <survey --json lines> -> a window id, or "new"
+window_for_group() { # window_for_group <group or role window> <survey --json lines> [to|win] -> a window id, or "new"
+  # to (default): where its next tab opens; win: the window it has now, also when that one is shared (freeze --window <group>)
   local g=$1 w cached
   # a tmux pane's "window" (tmux:<session id>) is never a group's window: only iTerm2 windows are picked.
   # The place's live tabs decide by the rule of regroup (place_targets); with none live, a window that holds only
   # finished tabs (shells) of it.
-  w=$(printf '%s\n' "$2" | jq -rs --arg g "$g" --arg roles "$(role_windows | paste -sd, -)" "$JQ_PLACES"'
-    place_targets($roles; 1).to[$g]
+  w=$(printf '%s\n' "$2" | jq -rs --arg g "$g" --arg f "${3:-to}" --arg roles "$(role_windows | paste -sd, -)" "$JQ_PLACES"'
+    place_targets($roles; 1)[$f][$g]
     // ([.[] | select((.sure != false) and ((.window // "") | tostring | startswith("tmux:") | not))] | group_by(.window)
         | map(select(all(.[]; (.place // .group) == $g)) | {w: .[0].window, n: length})
         | sort_by(-.n, ((.w | tostring | tonumber?) // 1e18), (.w | tostring)) | .[0].w)

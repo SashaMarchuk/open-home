@@ -4,7 +4,8 @@
 # exec_command with .tool_input.cmd) to bash-guard, and then to sensitive-guard as
 # a patch (a heredoc "apply_patch <<EOF" writes files too; text without patch
 # headers is ignored there); apply_patch to sensitive-guard. Every other tool
-# passes untouched (exit 0). BASH_GUARD_SURFACE=codex makes bash-guard refuse where it
+# goes to scripts/service hook (a tool only a service session may use; it passes
+# all when the home declares none). BASH_GUARD_SURFACE=codex makes bash-guard refuse where it
 # would answer "ask" to Claude Code: Codex has no such prompt.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
@@ -19,5 +20,5 @@ case "$(printf '%s' "$IN" | jq -r '.tool_name // empty' 2>/dev/null)" in
       | .tool_input = {command: (.tool_input.command // .tool_input.cmd // "" | if type == "array" then join("\n") else . end)}' \
       | "$HERE/sensitive-guard" ;;
   apply_patch) printf '%s' "$IN" | "$HERE/sensitive-guard" ;;
-  *) exit 0 ;;
+  *) printf '%s' "$IN" | "$HERE/../service" hook ;;
 esac

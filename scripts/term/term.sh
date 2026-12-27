@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # term.sh: open, read, type into and close terminal tabs (iTerm2) for this home.
 #
-#   term.sh open <dir> [--issue N] [--role worker|orchestrator] [--group G] [--name TEXT] [--tmux] [--brief TEXT | --brief-file F]
+#   term.sh open <dir> [--issue N] [--role worker|orchestrator|service] [--group G] [--name TEXT] [--tmux] [--brief TEXT | --brief-file F]
 #                                    (placed in its group's window when term.groups is set or --group is given, in
 #                                    the window term.role.<role>.window names when that is set; started with
 #                                    --name: TEXT, else the default name, see "Session names" in sessions.sh;
@@ -25,6 +25,8 @@
 #   term.sh finished [--json] [--probe] -> "<tty> <session_id> <issue|-> <verdict>" per open tab of the registry;
 #                                       verdict: closable | keep:<reason> | unsure:<what could not be read>,
 #                                       from the checks of close; read only (no key, no write, nothing closed);
+#                                       keep:post-final = the session got work after its final record (a prompt,
+#                                       an agent, a busy session file); unsure:post-final = that was unreadable;
 #                                       --probe: a tab whose only doubt is text in its box (unsure:box) gets the box
 #                                       probe (one x, rule 19): empty or suggestion -> closable, a draft -> keep:draft
 #   term.sh autoclose <session_id> --tty T --pid P [--read-at S]
@@ -40,7 +42,7 @@
 #                                       per live session in this folder that no entry names, exit 1; tabs or
 #                                       processes that cannot be read: exit 3, never "none". Read only. Another
 #                                       home's orchestrator: HOME_ROOT=<its folder> with this term.sh. --claim first records the
-#                                       calling session as this home's orchestrator (adopted, typing nothing)
+#                                       calling session as this home's orchestrator (adopted, typing nothing), after marking lost entries as reconcile does (LOST lines on stderr)
 #   term.sh freeze ... --hard         -> see scripts/term/freeze.sh
 #   term.sh thaw [<id>|latest] ...    -> see scripts/term/thaw.sh
 #   term.sh reconcile [--dry-run]    -> "LOST <session_id> <tty>" per open entry whose tab AND process are gone;
@@ -115,18 +117,19 @@
 #    The check must prove the login, e.g. a CLI identity call: an empty check, true, :, exit 0,
 #    echo ... and test 1 are refused
 #  8 close only on a finished session: the issue has a final home-log comment of this session's own run
-#    (the id it started with; any run's for the owner's own tab and for an orchestrator tab) and no owner label
-#    (checked on GitHub), no dialog, no running turn, no background work, a box the probe proves empty;
+#    (the id it started with; any run's for the owner's own tab and for an orchestrator tab) and no old one-line
+#    question of the run that is still open (checked on GitHub; a question comment waits without the tab), no dialog, no running turn, no background work, a box the probe proves empty;
 #    it types /exit (and answers only the background-work dialog that /exit opens, by its labelled row: HOME-545),
 #    verifies the PID is gone, exits the shell, and prints "CLOSED <id> <tty> box=<what it held>". A PID that lingers is reported, never killed.
 #    "exit" is typed only into a lone shell (one zsh, bash, ksh or sh beside login on the tty); when the
 #    session was gone before close ran, also only at an empty prompt, else close refuses. A tab whose
 #    launch is not over (no process recorded) is refused
 #  9 park writes the open question and the resume command to the issue, then exits; it refuses
-#    when a real unsent draft exists or a turn is running (a running turn is never interrupted)
+#    when a real unsent draft exists or a turn is running (a running turn is never interrupted). A finished
+#    run that waits at its read question (term.read_word) is only exited: a result to read is no question
 # 10 resume reopens the recorded session id with one message: --message TEXT replaces the default,
 #    --silent sends none; the default asks it to re-ask its open question only when the run's
-#    home-log comment on the issue holds "Open question for the owner", else to continue
+#    question for the owner is still open, to read the answer when it was answered, else to continue
 # 11 open refuses under memory pressure, when memory cannot be read, or at the worker cap
 # 12 a PID is signalled only by exact number, after its command line was checked
 # 13 no function name starts with an underscore
@@ -171,7 +174,7 @@
 # Launch keys, read from .local/config only (never home.config):
 #   launch.command=claude          the command that starts a session (one word)
 #   launch.profile_flag=           flag put before the profile value; empty = no profile is passed
-#   launch.profile.orchestrator / launch.profile.worker   the profile value per role
+#   launch.profile.orchestrator / launch.profile.worker / launch.profile.service   the profile value per role
 #   launch.model                   passed as "--model <alias>" when set
 #   term.sessions_dirs             where Claude Code writes <pid>.json per live session (see sessions.sh)
 # close reads the issue with gh (repo: --repo, else repo in home.config).
@@ -204,6 +207,8 @@ NBSP=$'\xc2\xa0'
 LOCK_HELD=0
 
 die() { local c=$1; shift; echo "term.sh: $*" >&2; exit "$c"; }
+# optval $# "$1": a two-word option needs its value. Without it `shift 2` fails, shifts nothing, and the option loop spins forever.
+optval() { [ "$1" -ge 2 ] || die 2 "$2 needs a value"; }
 note() { echo "term.sh: $*" >&2; }
 
 # ------------------------------------------------------------------ real backend
@@ -712,15 +717,23 @@ wait_pid_gone() { # wait_pid_gone <pid> <match> <seconds>
 
 # ------------------------------------------------------------------ registry (.local/registry.json)
 
+dir_claim() { # dir_claim <lock folder>: take a lock folder; rc 1 when another process holds it
+  # The lock is ours only when this shell creates the pid file in it: noclobber opens it with O_EXCL. The exit
+  # status of mkdir alone proves nothing: uutils mkdir (Ubuntu 26.04) can exit 0 for two racers making one folder.
+  mkdir "$1" 2>/dev/null || return 1
+  ( set -C; echo $$ > "$1/pid" ) 2>/dev/null
+}
+dir_release() { rm -f "$1/pid"; rmdir "$1" 2>/dev/null; }   # only by the holder
+
 reg_unlock() {
-  if [ "$LOCK_HELD" = 1 ]; then rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null; LOCK_HELD=0; fi
+  if [ "$LOCK_HELD" = 1 ]; then dir_release "$LOCK"; LOCK_HELD=0; fi
 }
 trap 'reg_unlock; freeze_unlock' EXIT
 
 reg_lock() { # never steals: a lock left by a crashed run is reported, not removed
   local end=$((SECONDS + LOCK_TIMEOUT))
   mkdir -p "$LOCAL_DIR"
-  until mkdir "$LOCK" 2>/dev/null; do
+  until dir_claim "$LOCK"; do
     if [ $SECONDS -ge $end ]; then
       note "registry is locked ($LOCK, holder pid $(cat "$LOCK/pid" 2>/dev/null || echo '?')); remove it by hand only if that process is gone"
       return 1
@@ -728,7 +741,6 @@ reg_lock() { # never steals: a lock left by a crashed run is reported, not remov
     sleep 0.05
   done
   LOCK_HELD=1
-  echo $$ > "$LOCK/pid"
 }
 
 reg_write() { # reg_write <jq args...>: apply a jq program to the registry; caller holds the lock
@@ -769,7 +781,14 @@ has_dialog() { # a question or a notice with options; Codex draws its keys in lo
 }
 has_headsup() { screen_tail "$1" 15 | grep -q '0: Dismiss'; }
 is_busy() { screen_tail "$1" 12 | grep -qi 'esc to interrupt'; }
-bg_count() { screen_tail "$1" 6 | grep -oE '[0-9]+ (shells?|background tasks?)' | head -1 | awk '{ print $1 + 0 }'; }
+# Background work: "2 shells", "3 background tasks" in the status line, "Waiting for 1 background agent to finish"
+# above the box. The status line's "← N agents" alone is no work (it counts the main session and the agent list,
+# finished agents too), so it is never matched. 15 lines: an open agent list pushes the status line up.
+# Only the status line's form ("· 2 background tasks ·", or the whole line) and the "Waiting for" line count:
+# prose in the last answer ("launched 3 background agents") does not.
+BG_RE='(^[[:space:]]*|· |, )[0-9]+ (shells?|background (tasks?|agents?))[[:space:]]*(·|,|$)|Waiting for [0-9]+ background agents? to finish'
+bg_count() { screen_tail "$1" 15 | grep -E "$BG_RE" | grep -oE '[0-9]+ (shells?|background (tasks?|agents?))' | head -1 | awk '{ print $1 + 0 }'; }
+bg_agents() { screen_tail "$1" 15 | grep -E "$BG_RE" | grep -qE '[0-9]+ background agents?'; }   # subagents still run: never closed
 bg_listed() { screen_tail "$1" 6 | grep -qE '[0-9]+ background tasks?'; }   # this Claude Code lists them at /exit
 
 box_raw() { # box_raw <screen> -> the input box's lines as drawn, prompt character removed; rc 1 when no box is drawn
@@ -1411,7 +1430,29 @@ EOF
   echo "$n"
 }
 
-reserve() { # reserve <json entry> <role>: add the entry unless the worker cap is reached
+service_holder() { # service_holder <service name> -> why its session counts as live (rc 0), or rc 1; caller holds the lock
+  # Live: its recorded process runs, it was opened a moment ago, or its session id runs in another tab (resumed by hand).
+  local e pid tty cmd sid ids
+  e=$(reg_read -c --arg n "$1" --argjson w "$((OPEN_WAIT + 60))" '[.[] | select(.service == $n and .closed == null)] | last // empty
+    | . + {fresh: (.pid == null and .lost == null and (.opened | fromdateiso8601) > (now - $w))}') || { echo "the registry cannot be read"; return 0; }
+  [ -n "$e" ] || return 1
+  sid=$(printf '%s' "$e" | jq -r .session_id)
+  if pid_alive_as "$(printf '%s' "$e" | jq -r '.pid // ""')" "$(printf '%s' "$e" | jq -r '.match // ""')"; then
+    echo "session $sid on $(printf '%s' "$e" | jq -r '.tty // "no tty"')"; return 0
+  fi
+  printf '%s' "$e" | jq -e .fresh >/dev/null && { echo "session $sid, still starting"; return 0; }
+  ids=$(printf '%s' "$e" | jq -r '.session_id, (.moved_from // empty)')
+  while read -r pid tty cmd; do
+    [ "$(first_base "$cmd")" = "$(launch_name)" ] || continue
+    sid=$(cmdline_sid "$cmd"); [ -n "$sid" ] || continue
+    printf '%s\n' "$ids" | grep -qxF -- "$sid" && { echo "session $sid, resumed by hand on $tty (term.sh adopt $tty records it)"; return 0; }
+  done <<EOF
+$(be_procs)
+EOF
+  return 1
+}
+
+reserve() { # reserve <json entry> <role>: add the entry unless the worker cap is reached or its service has a live session
   local cap n
   cap=$(cfg term.max_workers 4)
   reg_lock || die 3 "could not lock the registry"
@@ -1419,7 +1460,13 @@ reserve() { # reserve <json entry> <role>: add the entry unless the worker cap i
     n=$(count_live_workers)
     if [ "$n" -ge "$cap" ]; then reg_unlock; die 3 "worker cap reached ($n of $cap open); not opening a tab"; fi
   fi
-  reg_write --argjson e "$1" '. + [$e]' || { reg_unlock; die 3 "registry write failed"; }
+  if [ "$2" = service ]; then
+    n=$(service_holder "$(printf '%s' "$1" | jq -r .service)") && { reg_unlock; die 3 "this service has a live session already ($n); not opening a second one"; }
+  fi
+  # One service name sits on one entry: the entry that had it is closed as replaced, and resume, thaw and adopt refuse it.
+  reg_write --argjson e "$1" 'map(if $e.service != null and .service == $e.service
+      then del(.service) + {closed: (.closed // $e.opened), closed_reason: "replaced"} else . end) + [$e]' ||
+    { reg_unlock; die 3 "registry write failed"; }
   reg_unlock
 }
 
@@ -1473,15 +1520,23 @@ tag_entry() { # tag_entry <session id> <tty> <tab id>: tag the tab with its plac
     be_sleep "$POLL"
   done
 }
-close_signal_settings() { # " --settings '<json>'": the close-signal hooks for a Claude Code tab in any folder; empty when off
+close_signal_settings() { # close_signal_settings [<session id>] -> " --settings '<json>'": the close-signal hooks for a Claude Code tab in any folder; empty when off
   # A session started outside the home does not read the home's .claude/settings.json; these hooks reach it anyway.
-  local c
-  [ "$(cfg term.close_on_read on)" = on ] || return 0
+  # With service sessions declared (scripts/service) the tab gets their hook too: the guard everywhere, the start
+  # report only outside the home (there session-start prints it). A tab in another home follows that home's services.
+  local c s="" cwd
   c="$(shq "$TERM_SH_DIR/../hooks/close-signal")"
-  printf ' --settings %s' "$(shq "$(jq -cn --arg c "$c" '{hooks: {
+  if [ -n "$(cfg services.dir)" ]; then
+    cwd=$(reg_read -r --arg s "${1:-}" '[.[] | select(.session_id == $s)] | last | .cwd // ""')
+    if [ "$cwd" = "$(cd "$HOME_ROOT" && pwd -P)" ]; then s=guard; elif [ ! -f "$cwd/home.config" ]; then s=all; fi
+  fi
+  [ "$(cfg term.close_on_read on)" = on ] || [ -n "$s" ] || return 0
+  printf ' --settings %s' "$(shq "$(jq -cn --arg c "$c" --arg s "$s" --arg v "$(shq "$TERM_SH_DIR/../service") hook" '{hooks: ({
     PostToolUse: [{matcher: "AskUserQuestion", hooks: [{type: "command", command: $c}]}],
     UserPromptSubmit: [{hooks: [{type: "command", command: $c}]}],
-    Stop: [{hooks: [{type: "command", command: $c}]}]}}')")"
+    Stop: [{hooks: [{type: "command", command: $c}]}]}
+    + (if $s == "" then {} else {PreToolUse: [{matcher: "AskUserQuestion|mcp__.*", hooks: [{type: "command", command: $v}]}]} end)
+    + (if $s == "all" then {SessionStart: [{hooks: [{type: "command", command: $v}]}]} else {} end))}')")"
 }
 launch_tab() { # launch_tab <sid> <command line> <match> [<window id>|new|current] [process name] [prompt word]: open, record tty/tab/window/pid, print the triple
   # <command line> is the command and its options; [prompt word] is the brief or message as one shell word
@@ -1490,7 +1545,7 @@ launch_tab() { # launch_tab <sid> <command line> <match> [<window id>|new|curren
   [ -n "$name" ] || name=$(launch_name)
   # a Claude Code session starts with its name (see "Session names" in sessions.sh); a Codex one as recorded
   [ "$name" = codex ] || line=$(named_line "$line" "$sid")
-  [ "$name" = codex ] || line="$line$(close_signal_settings)"
+  [ "$name" = codex ] || line="$line$(close_signal_settings "$sid")"
   [ -z "${6:-}" ] || line="$line $6"
   tabcmd=$(launch_command "$line") || { reg_set "$sid" '{closed: $c}' --arg c "$(now_utc)"; die 3 "no tab was opened"; }
   out=$(be_open "$tabcmd" "${4:-current}") || { reg_set "$sid" '{closed: $c}' --arg c "$(now_utc)"; die 4 "could not open a tab"; }
@@ -1539,23 +1594,23 @@ record_profile() { # record_profile <sid> <pid> <role> <dir>: the resume line na
 cmd_open() {
   local dir="" issue="" role=worker brief="" brief_file="" sid prefix line resume match entry group="" gfrom win=current out
   local name="" place="" prompt tmux=0 tty
-  [ $# -ge 1 ] || die 2 "usage: open <dir> [--issue N] [--role worker|orchestrator] [--group G] [--name T] [--tmux] [--brief T|--brief-file F]"
+  [ $# -ge 1 ] || die 2 "usage: open <dir> [--issue N] [--role worker|orchestrator|service] [--group G] [--name T] [--tmux] [--brief T|--brief-file F]"
   dir=$1; shift
   while [ $# -gt 0 ]; do
     case "$1" in
-      --issue) issue=${2:-}; shift 2 ;;
-      --role) role=${2:-}; shift 2 ;;
-      --group) group=${2:-}; [ -n "$group" ] || die 2 "--group needs a group name"; shift 2 ;;
-      --name) name=${2:-}; [ -n "$name" ] || die 2 "--name needs a text"; shift 2 ;;
-      --brief) brief=${2:-}; shift 2 ;;
-      --brief-file) brief_file=${2:-}; shift 2 ;;
+      --issue) optval $# "$1"; issue=${2:-}; shift 2 ;;
+      --role) optval $# "$1"; role=${2:-}; shift 2 ;;
+      --group) optval $# "$1"; group=${2:-}; [ -n "$group" ] || die 2 "--group needs a group name"; shift 2 ;;
+      --name) optval $# "$1"; name=${2:-}; [ -n "$name" ] || die 2 "--name needs a text"; shift 2 ;;
+      --brief) optval $# "$1"; brief=${2:-}; shift 2 ;;
+      --brief-file) optval $# "$1"; brief_file=${2:-}; shift 2 ;;
       --tmux) tmux=1; shift ;;
       *) die 2 "open: unknown option '$1'" ;;
     esac
   done
   need_helpers claude
   shadow_note
-  case "$role" in worker|orchestrator) ;; *) die 2 "role must be worker or orchestrator" ;; esac
+  case "$role" in worker|orchestrator|service) ;; *) die 2 "role must be worker, orchestrator or service" ;; esac
   case "$issue" in *[!0-9]*) die 2 "issue must be a number" ;; esac
   case "$brief" in *"
 "*) die 2 "the brief must be one line; use --brief-file for more" ;; esac
@@ -1563,6 +1618,12 @@ cmd_open() {
 "*) die 2 "the name must be one line" ;; esac
   [ -z "$brief_file" ] || [ -f "$brief_file" ] || die 2 "no brief file '$brief_file'"
   dir=$(cd "$dir" 2>/dev/null && pwd -P) || die 2 "no such directory"
+  if [ "$role" = service ]; then   # a service session this home declares (scripts/service): it runs in the home, with no issue
+    out=$("$TERM_SH_DIR/../service" file "$name") || exit 2
+    [ -z "$issue" ] || die 2 "a service session has no issue"
+    [ "$dir" = "$(cd "$HOME_ROOT" && pwd -P)" ] || die 2 "a service session runs in the home that declares it ($HOME_ROOT)"
+    [ -n "$brief$brief_file" ] || brief="You are the service session $name. Read $out and follow it. Then run scripts/service inbox and handle what waits."
+  fi
   if [ -n "$group" ]; then
     group_known "$group" || die 2 "unknown group '$group' (term.groups in .local/config: $(groups_list | tr '\n' ' '))"
   fi
@@ -1600,7 +1661,7 @@ EOF
     '{session_id: $sid, tty: null, pid: null, cwd: $cwd, issue: (if $issue == "" then null else ($issue | tonumber) end),
       resume: $resume, opened: $opened, closed: null, role: $role, tab: null, match: $match,
       group: (if $group == "" then null else $group end), group_from: (if $gfrom == "" then null else $gfrom end)}
-      + (if $name == "" then {} else {name: $name} end)')
+      + (if $name == "" then {} else {name: $name} end) + (if $role == "service" then {service: $name} else {} end)')
   reserve "$entry" "$role"
   out=$(launch_tab "$sid" "$line" "$match" "$win" "" "$prompt") || exit $?
   record_profile "$sid" "${out##* }" "$role" "$dir"
@@ -1710,8 +1771,8 @@ cmd_send() {
   text=$1; shift
   while [ $# -gt 0 ]; do
     case "$1" in
-      --after) after=${2:-}; after_set=1; shift 2 ;;
-      --timeout) timeout=${2:-}; whole_number "$timeout" --timeout; shift 2 ;;
+      --after) optval $# "$1"; after=${2:-}; after_set=1; shift 2 ;;
+      --timeout) optval $# "$1"; timeout=${2:-}; whole_number "$timeout" --timeout; shift 2 ;;
       *) die 2 "send: unknown option '$1'" ;;
     esac
   done
@@ -1790,18 +1851,107 @@ issue_state() { # issue_state <repo> <n> [run id] -> final | no-final | other-fi
     echo no-final; return 0
   fi
   labels=$(gh api "repos/$1/issues/$2" --jq '.labels[].name' 2>/dev/null) || { echo unreadable-labels; return 0; }
-  printf '%s\n' "$labels" | grep -qxF -- "$(cfg labels.needs_owner needs-owner)" && { echo owner-label; return 0; }
+  # a question comment stays on the issue without this tab; only an old one-line question of the run keeps it
+  printf '%s\n' "$labels" | grep -qxF -- "$(cfg labels.needs_owner needs-owner)" &&
+    printf '%s' "$comments" | jq -e --arg r "${3:-}" -L "$TERM_SH_DIR/../lib" 'include "questions"; answers as $a | any(runs[]; ($r == "" or .run == $r)
+      and .old != null and (.id as $i | any($a[]; .q == $i and .kind != "later") | not))' >/dev/null && { echo owner-label; return 0; }
   echo final
 }
 
-issue_finished() { # issue_finished <repo> <n> [run id]: a final home-log comment (of that run) exists and no owner label (rule 8)
+final_at() { # final_at <repo> <n> [run id] -> when the newest final home-log comment (of that run) became final, epoch seconds; rc 1 unreadable
+  # home-log edits its claim comment into the final one, so the comment's last edit is the final record's time
+  local raw
+  raw=$(gh api --paginate "repos/$1/issues/$2/comments?per_page=100" 2>/dev/null) || return 1
+  printf '%s' "$raw" | jq -s -r --arg r "${3:-}" '[(add // [])[] | select(.body | if $r == "" then test("^<!-- home-log run=[^ ]+ state=final -->")
+      else startswith("<!-- home-log run=" + $r + " state=final -->") end) | (.updated_at // .created_at) | fromdateiso8601] | max // empty' 2>/dev/null |
+    grep -E '^[0-9]+$'
+}
+
+read_word() { # the owner's read answer: term.read_word, else "Read it", the same default as scripts/hooks/close-signal
+  local w
+  w=$(cfg term.read_word)
+  printf '%s' "${w:-Read it}"
+}
+
+file_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }   # GNU first: BSD stat has no -c
+
+PF_WHY=""
+post_final() { # post_final <pid> <session id> <since, epoch seconds>: did the session get work after its final record?
+  # rc 0 no sign of work, 1 work (PF_WHY says which), 2 cannot tell (PF_WHY says what could not be read).
+  # The final record is the worker's own word that its task is done; it holds only while nothing came after it:
+  # a new prompt (the owner's, a peer's, a task notice), an answer other than the read word to a question asked
+  # since, an agent started, an agent transcript written since, or a session file that says busy. The read word as
+  # a prompt, the answers to the session's other tools and commands that start no work (/exit, /login) are none.
+  local sf st pdir f tr out t pw
+  PF_WHY=""
+  sf=$(session_of_pid "$1") || { PF_WHY="no session file"; return 2; }
+  IFS=$US read -r f st f f f pdir <<EOF
+$sf
+EOF
+  # busy with an idle screen is a turn or background agents still running; the other states (idle, waiting for a
+  # dialog, shell for background tasks) are what the screen checks before this one already judged
+  case "$st" in
+    busy) PF_WHY="the session file says busy"; return 1 ;;
+    '') PF_WHY="no status in the session file"; return 2 ;;
+  esac
+  tr=""
+  for f in "$pdir"/projects/*/"$2".jsonl; do [ -f "$f" ] && { tr=$f; break; }; done
+  [ -n "$tr" ] || { PF_WHY="no transcript"; return 2; }
+  # a monitor event passes as close-signal and exit_work judge a task: "monitor · <description>" against
+  # term.close.pass_work (empty or an invalid regex: nothing passes)
+  pw=$(cfg term.close.pass_work '^monitor · live updates for artifact')
+  [ -n "$pw" ] || pw='^$'
+  printf 'x\n' | grep -qE -- "$pw" 2>/dev/null; [ $? = 2 ] && pw='^$'
+  # the comment's time has whole seconds: an event in that same second counts as after it
+  out=$(jq -rs --argjson s "$3" --arg rw "$(read_word)" --arg pw "$pw" '
+      def txt: if type == "string" then . elif type == "array" then [.[]? | select(.type == "text") | .text] | join("") else "" end;
+      # commands that start no work: a session ended and resumed, a login, a model switch
+      def nowork: test("^<local-command-") or test("^<command-name>/(exit|quit|login|logout|model|remote-control|status|context|cost|usage|help|config|mcp|rename|resume|compact|autocompact)</command-name>");
+      def passive: test("^<task-notification>") and (([try capture("Monitor event: \\\\?\"?(?<d>[^\"<\\\\\\n]+)")] | .[0]) as $c
+        | $c != null and (("monitor · " + ($c.d | gsub("\\s+$"; ""))) | test($pw)));
+      [.[] | select((.timestamp // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $s)] as $late
+      | [$late[] | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use" and .name == "AskUserQuestion") | .id] as $asks
+      | $late[]
+      | if .type == "user" and (.isMeta | not) and (.isCompactSummary | not) then
+          if (.message.content | type) == "array" and any(.message.content[]?; .type == "tool_result") then
+            # the answer to a question asked after the final record: only the read word alone is no new work
+            .message.content[]? | select(.type == "tool_result" and (.tool_use_id as $i | $asks | index($i)))
+            | (.content | txt) as $r
+            | if ($r | contains("\"=\"" + $rw + "\"")) and (($r | split("\"=\"") | length) == 2)
+                and ($r | contains("\"=\"" + $rw + "\" notes:") | not) then empty
+              else "an answer other than the read word" end
+          elif (.message.content | type) == "array" and any(.message.content[]?; .type == "image") then "a new prompt"
+          else (.message.content | txt | gsub("^\\s+|\\s+$"; "")) as $t
+            # an event of a monitor that term.close.pass_work lets pass is no prompt; any other notice is
+            | if $t == "" or $t == $rw or ($t | nowork) or ($t | passive) then empty
+              else "a new prompt" end
+          end
+        elif .type == "assistant" then (.message.content[]? | select(.type == "tool_use" and (.name == "Agent" or .name == "Task" or .name == "Workflow")) | "an agent started")
+        else empty end' "$tr" 2>/dev/null) || { PF_WHY="transcript unreadable"; return 2; }
+  [ -z "$out" ] || { PF_WHY="${out%%$'\n'*} after the final record"; return 1; }
+  for f in "$pdir"/projects/*/"$2"/subagents; do   # agents, and a workflow's agents in folders below
+    [ -d "$f" ] || continue
+    t=$(find "$f" -type f -name '*.jsonl' 2>/dev/null) || { PF_WHY="agent transcripts unreadable"; return 2; }
+    out="$out$t"$'\n'
+  done
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    t=$(file_mtime "$f") || { PF_WHY="agent transcript unreadable"; return 2; }
+    [ "$t" -ge "$3" ] && { PF_WHY="an agent wrote after the final record"; return 1; }
+  done <<EOF
+$out
+EOF
+  return 0
+}
+
+issue_finished() { # issue_finished <repo> <n> [run id]: a final home-log comment (of that run) exists and no old one-line question (rule 8)
   local repo=$1 n=$2
   case "$(issue_state "$repo" "$n" "${3:-}")" in
     final) return 0 ;;
     unreadable-comments) die 3 "cannot read the comments of $repo#$n; not closing" ;;
     no-final) die 3 "issue $repo#$n has no final home-log comment; not closing" ;;
     other-final) die 3 "the final home-log comment on $repo#$n is of another run, not of this session ($3); not closing" ;;
-    owner-label) die 3 "issue $repo#$n carries '$(cfg labels.needs_owner needs-owner)' (a question waits on the owner); not closing" ;;
+    owner-label) die 3 "an old one-line question of this run on $repo#$n is still open (the issue carries '$(cfg labels.needs_owner needs-owner)'); not closing" ;;
     *) die 3 "cannot read the labels of $repo#$n; not closing" ;;
   esac
 }
@@ -1842,15 +1992,15 @@ not_caller() { # after resolve: refuse the session that runs this call (an orche
 }
 
 cmd_close() {
-  local target issue="" repo=$HOME_REPO timeout=$EXIT_WAIT scr n adopt=0 word box=none stop=0
+  local target issue="" repo=$HOME_REPO timeout=$EXIT_WAIT scr n adopt=0 word box=none stop=0 since
   [ $# -ge 1 ] || die 2 "usage: close <target> [--issue N] [--adopt] [--repo OWNER/REPO] [--timeout S] [--stop-tasks]"
   target=$1; shift
   while [ $# -gt 0 ]; do
     case "$1" in
-      --issue) issue=${2:-}; shift 2 ;;
+      --issue) optval $# "$1"; issue=${2:-}; shift 2 ;;
       --adopt) adopt=1; shift ;;
-      --repo) repo=${2:-}; shift 2 ;;
-      --timeout) timeout=${2:-}; whole_number "$timeout" --timeout; shift 2 ;;
+      --repo) optval $# "$1"; repo=${2:-}; shift 2 ;;
+      --timeout) optval $# "$1"; timeout=${2:-}; whole_number "$timeout" --timeout; shift 2 ;;
       --stop-tasks) stop=1; shift ;;
       *) die 2 "close: unknown option '$1'" ;;
     esac
@@ -1872,7 +2022,7 @@ cmd_close() {
     # a worker tab this home opened: only the final comment of its own run counts. The owner's own tab and an
     # orchestrator tab (it hands its issue to workers, so another run writes the final): a final of any run
     if [ "$T_ADOPTED" = 1 ] || [ "$T_ROLE" = orchestrator ]; then issue_finished "$repo" "$issue"; else issue_finished "$repo" "$issue" "$(run_id)"; fi
-  elif [ "$adopt" = 0 ] || [ "$T_ADOPTED" = 0 ]; then
+  elif [ "$T_ROLE" != service ] && { [ "$adopt" = 0 ] || [ "$T_ADOPTED" = 0 ]; }; then   # a service session has no issue
     die 2 "close needs the issue number (--issue N, or one recorded at open)"
   fi
   if [ "$T_ALIVE" = 1 ]; then
@@ -1882,9 +2032,20 @@ cmd_close() {
     has_dialog "$scr" && die 3 "a question is open on $T_TTY; not closing"
     is_busy "$scr" && die 3 "a turn is running on $T_TTY; not closing"
     n=$(bg_count "$scr")
+    bg_agents "$scr" && die 3 "background agents still run on $T_TTY; not closing"
     # a Claude Code that counts "background tasks" lists them in a dialog at /exit, and exit_work decides there
     if [ -n "$n" ] && [ "$n" -gt 0 ] && { [ "$word" != /exit ] || ! bg_listed "$scr"; }; then
       die 3 "$n background job(s) on $T_TTY; not closing"
+    fi
+    if [ "$T_KIND" = claude ] && [ "$word" = /exit ] && [ -n "$issue" ]; then   # work given after the final record (home#58)
+      if [ "$T_ADOPTED" = 1 ] || [ "$T_ROLE" = orchestrator ]; then since=$(final_at "$repo" "$issue"); else since=$(final_at "$repo" "$issue" "$(run_id)"); fi ||
+        die 3 "cannot read the time of the final comment on $repo#$issue; not closing"
+      post_final "$T_PID" "$T_SID" "$since"   # the live id: after a move its transcript holds the new work
+      case $? in
+        0) ;;
+        1) die 3 "the session on $T_TTY got work after its final record ($PF_WHY); not closing" ;;
+        *) die 3 "cannot tell whether the session on $T_TTY got work after its final record ($PF_WHY); not closing" ;;
+      esac
     fi
     if [ "$word" != exit ]; then
       box_text "$scr" >/dev/null || die 3 "no input box on $T_TTY; not closing"
@@ -1911,9 +2072,9 @@ cmd_park() {
   target=$1; shift
   while [ $# -gt 0 ]; do
     case "$1" in
-      --issue) issue=${2:-}; shift 2 ;;
+      --issue) optval $# "$1"; issue=${2:-}; shift 2 ;;
       --adopt) adopt=1; shift ;;
-      --timeout) timeout=${2:-}; whole_number "$timeout" --timeout; shift 2 ;;
+      --timeout) optval $# "$1"; timeout=${2:-}; whole_number "$timeout" --timeout; shift 2 ;;
       *) die 2 "park: unknown option '$1'" ;;
     esac
   done
@@ -1946,6 +2107,7 @@ cmd_park() {
     q=$(dialog_question "$scr") || q="(open question on screen; see the session)"
   else
     is_busy "$scr" && die 3 "session is busy; park it when idle"
+    bg_agents "$scr" && die 3 "background agents still run on $T_TTY; park it when they are done"
     box_text "$scr" >/dev/null || die 3 "no input box on $T_TTY; not parking"
     close_with_draft >/dev/null
     adopt_record   # recorded before the first key (rule 15)
@@ -1955,8 +2117,13 @@ cmd_park() {
   adopt_record
   text="Parked by term.sh. Input box: $box. Resume: $(reg_read -r --arg s "$T_SID" '.[] | select(.session_id == $s) | .resume')"
   qa=(); [ -n "$q" ] && qa=(--question "$q")
-  "$HOME_LOG" checkpoint "$issue" --run-id "$(run_id)" --park ${qa[@]+"${qa[@]}"} --text "$text" >/dev/null ||
-    die 3 "home-log failed; the session is left running"
+  # a finished run that waits at its read question has nothing to ask: its result is in the final record
+  if [ "$dialog" = 1 ] && printf '%s\n' "$scr" | grep -qF -- "1. $(read_word)" && [ "$(issue_state "$HOME_REPO" "$issue" "$(run_id)")" = final ]; then
+    note "issue #$issue is finished; its read question is not stored"
+  else
+    "$HOME_LOG" checkpoint "$issue" --run-id "$(run_id)" --park ${qa[@]+"${qa[@]}"} --text "$text" >/dev/null ||
+      die 3 "home-log failed; the session is left running"
+  fi
   bind_issue "$issue"
   if [ "$dialog" = 1 ]; then
     be_key "$T_TTY" "$T_TAB" esc; settle   # Esc cancels the dialog; it never answers it
@@ -1978,7 +2145,7 @@ F_VERDICT=""; F_REPO=""
 finished_verdict() { # finished_verdict <registry entry json> <live tabs>: sets F_VERDICT and F_REPO; reads only
   # The checks of close, in its order: the tab and the process, the issue, the screen. keep:<reason> = close
   # would refuse and the reason is known; unsure:<what> = it could not be read here (close decides itself).
-  local e=$1 tty tab sid pid match issue role kind cwd run adopted live alive=0 scr n b ct sf
+  local e=$1 tty tab sid pid match issue role kind cwd run adopted live alive=0 scr n b ct sf since
   F_VERDICT=""; F_REPO=""
   IFS=$US read -r tty tab sid pid match issue role kind cwd run adopted <<EOF
 $(printf '%s' "$e" | jq -r '[.tty, (.tab // ""), .session_id, (.pid // "" | tostring), (.match // ""), (.issue // "" | tostring),
@@ -2023,6 +2190,11 @@ EOF
   is_busy "$scr" && { F_VERDICT=keep:busy; return 0; }
   n=$(bg_count "$scr")
   [ -n "$n" ] && [ "$n" -gt 0 ] && { F_VERDICT=keep:background; return 0; }
+  if [ "$kind" = claude ]; then   # work given after the final record (home#58): the final alone is not enough
+    since=$(final_at "$F_REPO" "$issue" "$run") || { F_VERDICT=unsure:post-final; return 0; }
+    post_final "$pid" "$sid" "$since"
+    case $? in 0) ;; 1) F_VERDICT=keep:post-final; return 0 ;; *) F_VERDICT=unsure:post-final; return 0 ;; esac
+  fi
   b=$(box_text "$scr") || { F_VERDICT=unsure:no-box; return 0; }
   [ -z "$b" ] || { F_VERDICT=unsure:box; return 0; }   # a suggestion or a draft: only the probe of close can tell
   F_VERDICT=closable
@@ -2038,11 +2210,11 @@ cmd_autoclose() { # autoclose <session id> --tty T --pid P [--read-at S]: the on
   sid=$1; shift
   while [ $# -gt 0 ]; do
     case "$1" in
-      --tty) tty=${2:-}; shift 2 ;;
-      --pid) pid=${2:-}; shift 2 ;;
-      --read-at) ra=${2:-}; shift 2 ;;
-      --codex-cwd) ccwd=${2:-}; shift 2 ;;
-      --codex-last) clast=${2:-}; shift 2 ;;
+      --tty) optval $# "$1"; tty=${2:-}; shift 2 ;;
+      --pid) optval $# "$1"; pid=${2:-}; shift 2 ;;
+      --read-at) optval $# "$1"; ra=${2:-}; shift 2 ;;
+      --codex-cwd) optval $# "$1"; ccwd=${2:-}; shift 2 ;;
+      --codex-last) optval $# "$1"; clast=${2:-}; shift 2 ;;
       *) die 2 "autoclose: unknown option '$1'" ;;
     esac
   done
@@ -2063,11 +2235,11 @@ cmd_autoclose() { # autoclose <session id> --tty T --pid P [--read-at S]: the on
   printf '%s' "$repo" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' && case "$issue" in ''|*[!0-9]*) false ;; esac ||
     die 3 "the final record of run $sid cannot be read"
   mkdir -p "$LOCAL_DIR/close"; lockd="$LOCAL_DIR/close/$sid.lock"
-  mkdir "$lockd" 2>/dev/null || die 3 "another closer runs for $sid"
+  dir_claim "$lockd" || die 3 "another closer runs for $sid"
   ac_end() { # ac_end <result>: one log line (the seconds since the read answer), the lock dropped
     jq -cn --arg s "$sid" --arg t "$tty" --arg r "$1" --argjson at "$(date +%s)" --argjson ra "$ra" \
       '{time: $at, session: $s, event: "autoclose", tty: $t, result: $r, seconds: ($at - $ra)}' >> "$LOCAL_DIR/close/log.jsonl" 2>/dev/null
-    rmdir "$lockd" 2>/dev/null; echo "$1"
+    dir_release "$lockd"; echo "$1"
   }
   newer_prompt() { # a prompt after the read answer (a new task, a message, a cron) cancels this closer
     local p
@@ -2176,12 +2348,11 @@ $(reg_read -c '.[] | select(.closed == null and .tty != null)')
 EOF
 }
 
-run_has_question() { # run_has_question <repo> <n> <run id>: 0 when the run's last home-log comment holds an open owner question
+run_question() { # run_question <repo> <n> <run id>: open (the run stopped at an owner question) | answered (since the
+  # run last wrote) | none; rc 2 when the comments cannot be read
   local raw
   raw=$(gh api --paginate "repos/$1/issues/$2/comments?per_page=100" 2>/dev/null) || return 2
-  printf '%s' "$raw" | jq -s -e --arg r "$3" '
-    [(add // [])[] | .body | select(startswith("<!-- home-log run=" + $r + " "))] | last // "" |
-    test("(^|\n)- Open question for the owner: ")' >/dev/null
+  printf '%s' "$raw" | jq -s -r --arg r "$3" -L "$TERM_SH_DIR/../lib" 'include "questions"; (add // []) | run_question($r)' || return 2
 }
 
 cmd_resume() {
@@ -2192,7 +2363,7 @@ cmd_resume() {
     case "$1" in
       --message) [ $# -ge 2 ] && [ -n "$2" ] || die 2 "resume: --message needs a text"; msg=$2; nopt=$((nopt + 1)); shift 2 ;;
       --silent) silent=1; nopt=$((nopt + 1)); shift ;;
-      --timeout) shift 2 ;;   # resume does not wait
+      --timeout) optval $# "$1"; shift 2 ;;   # resume does not wait
       *) die 2 "resume: unknown option '$1'" ;;
     esac
   done
@@ -2210,10 +2381,10 @@ cmd_resume() {
   if [ "$silent" = 0 ] && [ -z "$msg" ]; then
     issue=$T_ISSUE; msg="You were resumed. Continue where you stopped."
     if [ -n "$issue" ] && [ -n "$HOME_REPO" ]; then
-      run_has_question "$HOME_REPO" "$issue" "$(run_id)"
-      case $? in
-        0) msg="You were parked and are resumed now. Re-ask your open question with the ask tool, then continue." ;;
-        2) note "cannot read issue #$issue; sending the continue message" ;;
+      case "$(run_question "$HOME_REPO" "$issue" "$(run_id)" || echo unread)" in
+        open) msg="You were parked and are resumed now. Re-ask your open question with the ask tool, then continue." ;;
+        answered) msg="Your question was answered on issue #$issue. Read it, then continue." ;;
+        *unread) note "cannot read issue #$issue; sending the continue message" ;;
       esac
     fi
   fi
@@ -2230,6 +2401,9 @@ cmd_resume() {
   if [ "$role" = worker ] && [ "$(count_live_workers)" -ge "$(cfg term.max_workers 4)" ]; then
     reg_unlock; die 3 "worker cap reached; not resuming"
   fi
+  # read again under the lock: another resume may have reopened it, or a new session taken its service
+  reg_read -e --arg s "$sid" 'any(.[]; .session_id == $s and .closed != null and .closed_reason != "replaced")' >/dev/null ||
+    { reg_unlock; die 3 "session $sid was reopened meanwhile, or another session replaced it as a service; not resuming"; }
   reg_write --arg s "$sid" --arg o "$(now_utc)" \
     'map(if .session_id == $s then . + {closed: null, parked: false, opened: $o, pid: null, tty: null, tab: null, match: $s} else . end)' ||
     { reg_unlock; die 3 "registry write failed"; }

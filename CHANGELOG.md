@@ -4,6 +4,94 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.22.2] - 2026-12-26
+
+### Fixed
+- The text of a voice interview reads a newer comment out once, not under every question of the task, and not at all after a session reviewed the list (`scripts/questions prompt --reviewed`).
+
+## [1.22.1] - 2026-12-26
+
+### Changed
+- The `questions` skill says what makes a question answerable by ear (an example, who does the work, what a no means), when `--work` is needed, and to close a task that is no longer real after its question is dropped.
+
+### Fixed
+- `home-log ask` keeps a list under `Options:` on its own lines.
+
+## [1.22.0] - 2026-12-26
+
+### Added
+- `scripts/questions`: the home's open questions for the owner, read from GitHub each time (`list`), as one text for a voice interview (`prompt --copy`), and the interviews nobody collected yet (`pending`) (HOME-583, HOME-584, HOME-585).
+- The `questions` skill: when to ask and how, how to review the list, open it, collect an interview and move old questions over. Say "questions" to a session.
+- `home-log ask <n> --file <file>`: a question for the owner is a comment of its own, with context, the question and a recommendation; one file may hold many (HOME-576, HOME-577).
+- `home-log answer <id>`: records the owner's answer with its source, drops a question with a reason, or puts it off (HOME-578, HOME-579, HOME-580).
+- `voice-collect --find` lists the voice interviews that start with an interview code; `--check` proves that the owner said the quoted words (HOME-581).
+
+### Changed
+- Base only: `base-checks` runs each test file as its own parallel job.
+- Base only: `base-checks` skips the tests when it already passed on the same files (a merge without other changes, a release tag), and a newer push to a branch stops the older run.
+- `home-checks` no longer runs a second time for a pull request from the same repo: the push of its branch already checked the commit. Every push is still checked.
+- The session-start report prints counts of questions, of this home and its child homes, and uncollected interviews, in place of issue titles (HOME-019).
+- `CLAUDE.md` rules 3 and 5 and the skills store a question with `home-log ask`. Voice interviews use the open list; there is no separate package. An old one-line question still works; the skill's last section moves it over.
+- `checkpoint --question` and `finish --question` post a question comment, and refuse an issue of another home. A question stays open through `finish` and `--release`; old one-line questions stay listed and can be answered (HOME-017).
+- `term.sh finished` and `close`: a stored question no longer keeps a finished tab open. `park` does not store the read question of a finished run. A resumed run whose question was answered is told to read the answer (HOME-582).
+- `home-log` no longer reports success when GitHub refused to take a label off; it exits 6, and the same command again finishes the step.
+
+### Security
+- A pull request from a fork never runs on the runner named by `HOME_RUNNER`; it uses GitHub-hosted `ubuntu-latest`.
+
+## [1.21.0] - 2026-12-24
+
+### Added
+- The `home-checks` and `home-sweep` workflows run on the runner named by the repository variable `HOME_RUNNER` (a JSON label list such as `["self-hosted", "linux"]`), so a home can use its own runner instead of GitHub-hosted minutes. Unset, they run on `ubuntu-latest` as before.
+
+### Fixed
+- `term.sh finished`, `close` and `park`: background agents ("Waiting for N background agents") now keep a tab; "← N agents" alone does not. A session that got new work after its final record (a new prompt, an answer other than the read word, an agent started, a session file that says busy) is `keep:post-final`; when that cannot be read, `unsure:post-final`. Before, such a tab read `closable` and `close` typed `/exit` into it. Commands that start no work (`/exit`, `/login`), a `/compact` summary and the events of a monitor that `term.close.pass_work` lets pass (the passive artifact monitor by default) are no new work; a Workflow's agents are. The read word is `term.read_word`, else "Read it", as the close-signal hook reads it.
+- `bash-guard` no longer asks about a kill of a process the session started itself with `cmd &` in a Bash call and whose PID that call printed (`echo $!`). Once that shell ends, the process hangs under PID 1, init or launchd and could not be traced, so unattended workers stood on a dialog nobody answered. It now passes when the session's own transcript holds the Bash call that started it: the call's command holds the process's arguments, its result prints that PID, and the process started between the call and its result. Without that evidence it is asked about (Claude Code) or refused (Codex) as before. The ask and refusal texts say to start such a process with run_in_background and stop it with TaskStop, or to print its PID in the call that starts it.
+
+## [1.20.0] - 2026-12-22
+
+### Added
+- Service sessions: a home can declare separate, named sessions with one function each (`services.dir`, one `services/<name>.md` each), and every other session is told their names and functions at start and gives them that work with `scripts/service send`; the answer comes back to the sender. Without the setting nothing changes (HOME-572, HOME-575).
+- A tool a service session reserves (`tools:`; the ask tool or MCP tools) is refused in every other session, with the way to send the work. The ask tool passes while its session is not live (HOME-574).
+- `term.sh open <home> --role service --name <name>` opens one; a name has one live session, and a replaced session is not resumed, thawed or adopted. Two share a tab by default (HOME-573).
+
+### Changed
+- `term.sh resume` reads the entry again under the registry lock, so two resumes of one session at the same moment open one tab (HOME-573).
+- A home that wants service sessions adds the `AskUserQuestion|mcp__.*` entry of `templates/settings.json` to its `.claude/settings.json`; a home that does not needs nothing (HOME-574).
+
+## [1.19.0] - 2026-12-21
+
+### Added
+- The `repo-hygiene` skill: `scan.sh` flags quoted words, attribution, session ids, private paths and text in another script in a staged change or a whole repo, and the skill says how to clean a repo of them. Optional `hygiene.names` and `hygiene.private_paths` add names and paths to flag (HOME-552).
+- Taking over a stale claim: only the orchestrator, only on this machine, never a claim that waits on the owner, both signals read with `term.sh reconcile --dry-run`, resume only on the session's own account, and a release keeps the dead run's record (HOME-551).
+- Recommendation `takeover`: dead claims are taken over at session start without asking and named in the status. A home with no `rec.default` gets it on; `rec.takeover=off` turns it off.
+
+### Changed
+- The `decide` skill and `templates/DECISIONS.md` record a decision as `Decision:` (the final rule in professional English) and `Source:` (the issue), with no `Quote:` or `Gloss:`. A `DECISIONS.md` whose own Entry format keeps quotes still gets them (HOME-021).
+- A finished session whose issue keeps the owner label stays open: `term.sh close` refuses it and autoclose keeps it until the question is answered or cleared.
+- The read word that closes a finished session is "Read it" in every owner language until the home sets `term.read_word` (in `home.config`) or one person sets it for themselves (in `.local/config`). The base text holds no word of one owner's language. The close-signal tests cover a non-ASCII word set in `.local/config`.
+- `sweep.stale_hours` defaults to 24 and is also the age from which a takeover may happen; `0` turns both off (HOME-008). A home configured earlier keeps the value in its `home.config` (6): set it to 24 to follow the new default.
+
+### Fixed
+- `term.sh orchestrator --claim` marks dead entries lost first, as `term.sh adopt` does. After a reboot it no longer exits 3 on the orchestrator's own entry left open on a dead tab; the entry follows the live tab (HOME-550).
+- `home-log finish` keeps an open question stored before it (`checkpoint --question`) or given with `finish --question`: the final comment still shows it and the closed issue keeps the owner label. Before, finish erased it, so a worker's question asked while the owner was away vanished from every owner view (HOME-005, HOME-017). `finish --clear-question` or the owner's answer removes it; `--release` still clears it.
+- The owner views list such closed questions: session-start after the open ones, marked `(closed)`; `home-status` as `question #<n> <title> (closed)`; `home-sweep` as `SWEEP question-closed <repo>#<n>` (HOME-019).
+- term.sh locks (registry, freeze, autoclose) hold on systems whose `mkdir` can report success to two processes at once, such as uutils on Ubuntu 26.04: a lock is taken only by creating its pid file. This ends the flaky "12 parallel writers" test (home#153).
+- Base text holds no owner-language words, no company name and no term the publish guard refuses: the restart skill's trigger list, four OpenSpec proposals and one spec scenario are reworded.
+- The orchestrate text for a dead claim named `term.sh state` printing `gone`, which needs an open tab; the checks could never all hold at once.
+- `term.sh` and `home-log`: a two-word option written last without its value (`close <tty> --issue`) now exits 2 with "needs a value". Before, `term.sh` looped at full CPU forever and `home-log` stopped with "unbound variable".
+
+### Security
+- The orchestrator treats a comment on an issue with the owner label as the owner's answer only when the owner wrote it (the account the home uses, or an owner account the home's rules name); a comment by anyone else is never relayed or acted on (HOME-018).
+
+### Do by hand
+- A home whose owner answers in another language and used the old built-in word sets it once: `term.read_word=<the word>` in `home.config` (the whole home) or `.local/config` (one person). Without it the read word is "Read it", and the old word no longer closes a tab.
+
+## [1.18.0] - 2026-12-19
+
+### Fixed
+- Pane moves use iTerm2's new `async_move_session_beside` call when the iterm2 module (2.33 or later) and iTerm2 support it; the deprecated call stays as the fallback.
+
 ## [1.17.0] - 2026-12-16
 
 ### Added

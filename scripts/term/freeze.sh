@@ -42,14 +42,13 @@ FLOCK="$LOCAL_DIR/freeze.lock"
 FLOCK_HELD=0
 FID=""; SNAP=""
 
-freeze_unlock() { if [ "$FLOCK_HELD" = 1 ]; then rm -f "$FLOCK/pid"; rmdir "$FLOCK" 2>/dev/null; FLOCK_HELD=0; fi; }
+freeze_unlock() { if [ "$FLOCK_HELD" = 1 ]; then dir_release "$FLOCK"; FLOCK_HELD=0; fi; }
 
 freeze_lock() {
   mkdir -p "$LOCAL_DIR"
-  mkdir "$FLOCK" 2>/dev/null ||
+  dir_claim "$FLOCK" ||
     die 3 "another freeze, thaw or reopen runs ($FLOCK, holder pid $(cat "$FLOCK/pid" 2>/dev/null || echo '?')); remove it by hand only if that process is gone"
   FLOCK_HELD=1
-  echo $$ > "$FLOCK/pid"
 }
 
 snap_update() { # snap_update <jq args...>: apply a jq program to the snapshot, atomically

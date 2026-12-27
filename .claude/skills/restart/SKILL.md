@@ -1,6 +1,6 @@
 ---
 name: restart
-description: Restart an orchestrator (or any long session) in a fresh session with nothing lost. It writes a short handoff file, carries over every scheduled task and watch, tells peers the new address, then closes the old tab. Use when the owner says "restart the orchestrator", "restart this session", "fresh session", "перезапусти оркестратор", or a session has compacted many times.
+description: Restart an orchestrator (or any long session) in a fresh session with nothing lost. It writes a short handoff file, carries over every scheduled task and watch, tells peers the new address, then closes the old tab. Use when the owner says "restart the orchestrator", "restart this session", "fresh session" (or the same in the owner's language), or a session has compacted many times.
 ---
 
 # restart
@@ -10,6 +10,8 @@ This follows the `handoff` idea (Matt Pocock): write only what the next session 
 **Who runs it.** The session being restarted, because only it knows its crons, watches and open questions. To restart another session, ask that session to run this skill: `scripts/term/term.sh send <tty> "Run the restart skill."` or a message to its socket. Never write another session's handoff for it.
 
 **Who closes the old tab.** The new session, with `term.sh close`, because a session never closes itself. So a main orchestrator needs no extra helper session: the fresh session is the helper.
+
+**A service session** (`service` in its registry entry; `scripts/service`) needs no handoff: its brief and its unanswered messages are files. When it is idle, `scripts/term/term.sh close <tty>`, then `scripts/term/term.sh open <home folder> --role service --name <name>`. Skip the steps below.
 
 ## 1. The issue
 Open it per rule 1: `scripts/home-log new --title "Restart <role> session «<tab title>»" --body "<the owner's words>" --start`. Its number is `<n>` below.

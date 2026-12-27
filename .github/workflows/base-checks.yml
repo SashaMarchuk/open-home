@@ -4,9 +4,17 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read # the "Already tested" step reads earlier runs of this workflow
+# A newer push to a branch stops the older run. Each commit of main has its own group, so none is cancelled.
+concurrency:
+  group: base-checks-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: true
 jobs:
   checks:
     runs-on: ubuntu-latest
+    outputs:
+      same: ${{ steps.tested.outputs.same }}
+      shards: ${{ steps.shards.outputs.list }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -44,8 +52,35 @@ jobs:
           exit $fail
       - name: Repo checks
         run: scripts/checks/run
-      - name: Tests
-        run: scripts/tests/run.sh
+      # A merge commit often has exactly the files of the branch it merged, and a tag the files of its commit.
+      # The tests are skipped only when this workflow already passed on that commit; a failed lookup runs them.
+      - name: Already tested
+        id: tested
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          for c in HEAD 'HEAD^2'; do
+            sha=$(git rev-parse -q --verify "$c^{commit}") || continue
+            [ "$(git rev-parse "$sha^{tree}")" = "$tree" ] || continue
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/base-checks.yml/runs?head_sha=$sha&status=success&per_page=1" --jq .total_count) || n=0
+            if [ "${n:-0}" -gt 0 ]; then
+              echo "The same files passed on $sha: tests skipped."
+              echo "same=1" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      # One shard per test file, and one for all groups written in run.sh itself. Read from the
+      # files, so a new group or test file is never left out.
+      - name: Test shards
+        id: shards
+        run: |
+          inline=$(sed -n 's/^if sel \([a-z0-9-]*\); then$/\1/p' scripts/tests/run.sh | tr '\n' ' ')
+          [ "$(grep -c '^if sel ' scripts/tests/run.sh)" = "$(printf '%s' "$inline" | wc -w | tr -d ' ')" ] || { echo "A test group in run.sh was not read."; exit 1; }
+          list=$({ printf '%s\n' "$inline"; for f in scripts/tests/*.test.sh; do basename "$f" .test.sh; done; } | jq -Rnc '[inputs | sub(" +$"; "")]')
+          echo "$list"
+          echo "list=$list" >> "$GITHUB_OUTPUT"
       - name: Release notes and the assembler
         run: |
           release/assemble.test.sh
@@ -54,3 +89,19 @@ jobs:
         run: |
           test ! -f home.config
           scripts/home-sweep --same-repo
+  tests:
+    needs: checks
+    if: needs.checks.outputs.same != '1'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.checks.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Tests
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: scripts/tests/run.sh $SHARD

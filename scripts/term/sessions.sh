@@ -844,11 +844,11 @@ EOF
   # a tab that is general only because nothing names its folder is not sure (another home may know it)
   [ "$reg" = true ] && [ "$stale" = false ] && sure=true
   case "$gfrom" in cwd|explicit|classify|home) sure=true ;; esac
+  [ -n "$fgroup" ] && sure=true
   # another home's tab in a home's own folder with no tag that speaks (none, or an old one): it may be that home's
   # orchestrator, and only that home knows
   if [ "$sure" = true ] && [ "$reg" = false ] && [ "$tagok" = false ] && machine_on && [ -n "$cwd" ] &&
      [ -f "$cwd/home.config" ] && [ "$(real_dir "$cwd")" != "$(real_dir "$HOME_ROOT")" ]; then sure=false; fi
-  [ -n "$fgroup" ] && sure=true
   [ "$kind" = shell ] && sure=false
   jq -nc --arg tty "$tty" --arg win "$win" --arg tab "$tab" --arg pid "$pid" --arg kind "$kind" --argjson n "$n" \
     --arg cmd "$cmd" --arg sid "$sid" --arg src "$src" --arg prof "$prof" --arg pdir "$pdir" --arg status "$status" \

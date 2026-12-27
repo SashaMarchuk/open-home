@@ -170,9 +170,9 @@ adopt_row() { # adopt_row <survey row> <issue> <repo> <group> <named 0|1> [role]
   else
     reg_update --argjson e "$entry" '. + [$e]'
   fi || { echo "SKIP $tty: registry write failed"; return 3; }
-  # a tag an earlier session of this tab left must not speak for this one: set right at once (nothing typed); a tab
-  # without a tag gets none here, so the owner's own tab never becomes a grid for other sessions
-  if printf '%s' "$r" | jq -e '(.tag // "") != ""' >/dev/null; then
+  # orchestrator --claim: a tag an earlier session of this tab left must not speak for the orchestrator; set right at once
+  # (nothing typed). A plain adopt never writes a tag: the one there may be another home's, or right already
+  if [ "$role" = orchestrator ] && printf '%s' "$r" | jq -e '(.tag // "") != ""' >/dev/null; then
     tag_own "$(jq -nc --argjson r "$r" --argjson e "$entry" --arg p "$(role_window "$role")" '$r + $e
       + {registered: true, registry_stale: false, place: (if $p == "" then null else $p end)}')"
   fi

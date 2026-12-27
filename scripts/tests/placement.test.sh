@@ -255,6 +255,17 @@ at "$HT" orchestrator --claim >"$T/claim.out" 2>&1
 check "claim: the worker's old tag becomes the orchestrators' window" [ "$(cat "$(tabdir ttyq)/place")" = Orch ]
 rm -f "$TERM_FAKE_DIR/self-pid"; at "$HT" adopt ttyr >/dev/null 2>&1
 check "adopt: an untagged tab gets no tag" [ ! -s "$(tabdir ttyr)/place" ]
+# a plain adopt never changes a tag: this home's orchestrator restarted by hand in its tab, or another home's live tab
+printf Orch > "$(tabdir ttyr)/place"
+rm -f "$HT/.local/registry.json"; at "$HT" adopt ttyr >/dev/null 2>&1
+check "adopt: a right orchestrator tag stays" [ "$(cat "$(tabdir ttyr)/place")" = Orch ]
+rm -f "$HF/.local/registry.json"; at "$HF" adopt --all >/dev/null 2>&1
+check "adopt --all: another home's orchestrator keeps its tag" [ "$(cat "$(tabdir ttyr)/place")" = Orch ]
+# a Codex tab follows the same rule as a Claude one
+hand_tab ttys 972 "$HT" w7 general; printf codex > "$TERM_FAKE_DIR/proc/972/cmd"; printf codex > "$(tabdir ttys)/mode"
+sq() { at "$1" survey --json 2>/dev/null | jq -r 'select(.tty == "ttys") | .kind + " " + (.sure | tostring)'; }
+check "codex: another home's folder with an old plain tag is not sure" [ "$(sq "$HF")" = "codex false" ]
+check "codex: its own home knows it by the folder" [ "$(sq "$HT")" = "codex true" ]
 
 echo "placement: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

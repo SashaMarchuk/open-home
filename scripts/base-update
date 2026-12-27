@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # base-update: take a release of the base into this home. People and agents run the same command.
 #   scripts/base-update [<version>] [--dry-run]   update to <version> (older ones too), else to base.pin, else to the newest release
+#   scripts/base-update <version> --reviewed <commit>   take exactly the release a dry run showed (its last line prints this command)
 #   scripts/base-update --rollback [--dry-run]     go back to the release this home was on before its last update
 #   scripts/base-update --check [--no-fetch]       print this home's release and the target; change nothing
 # A release is a tag vX.Y.Z of the base. The base-owned file VERSION says which release a home is on.
+# Nothing is taken unseen: at a terminal an update first shows what changes and asks; anywhere else (an agent,
+# a script, CI) it refuses without --reviewed <commit>, and it refuses when the release is another commit now.
+# A tag is recorded once: when the base later points it at another commit, or removes it, it is not taken.
 # An update refuses uncommitted changes to tracked files, fetches the release tags into refs/base-tags/,
 # records the release as a merge (strategy "ours") and then sets every base-owned path of the
 # release's base.manifest to the release's exact content: the flows paths, the base block and buffer
@@ -24,6 +28,11 @@
 # Exit: 0 done or nothing to do, 1 refused (nothing changed), 2 usage, 3 the base cannot be reached,
 # 4 committed, but conflicts or held guard edits wait in the working tree (listed).
 set -u
+# No git hook runs in any git command below (the environment reaches all of them): a dry run checks the release's
+# files out into a worktree, and its .githooks/ must not run there before the owner said yes.
+_n=${GIT_CONFIG_COUNT:-0}
+export "GIT_CONFIG_KEY_$_n=core.hooksPath" "GIT_CONFIG_VALUE_$_n=/dev/null" GIT_CONFIG_COUNT=$((_n + 1))
+export GIT_LITERAL_PATHSPECS=1   # a file name is never a pattern
 if [ "${BASE_UPDATE_COPY:-}" != 1 ]; then # run from a copy: an update replaces this very file
   c=$(mktemp "${TMPDIR:-/tmp}/base-update.XXXXXX") || exit 1
   cp "$0" "$c" && BASE_UPDATE_COPY=1 BASE_UPDATE_SELF="$0" exec bash "$c" "$@"
@@ -36,13 +45,14 @@ die() { local c=$1; shift; printf 'base-update: %s\n' "$*" >&2; exit "$c"; }
 usage() {
   cat >&2 <<'EOF'
 scripts/base-update [<version>|--to <version>] [--dry-run]   update to <version>, else to base.pin, else to the newest release
+scripts/base-update <version> --reviewed <commit>             take the release a dry run showed (its last line prints this)
 scripts/base-update --rollback [--dry-run]                    go back to the release this home was on before its last update
 scripts/base-update --check [--no-fetch]                      print this home's release and the target; change nothing
 EOF
   exit 2
 }
 
-DRY=0; MODE=update; WANT=""; FETCH=1
+DRY=0; MODE=update; WANT=""; FETCH=1; REVIEWED=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
@@ -50,6 +60,7 @@ while [ $# -gt 0 ]; do
     --check) MODE=check ;;
     --no-fetch) FETCH=0 ;;
     --to) [ $# -ge 2 ] || usage; WANT=$2; shift ;;
+    --reviewed) [ $# -ge 2 ] || usage; REVIEWED=$2; shift ;;
     -h|--help) usage ;;
     -*) printf 'base-update: unknown option %s\n' "$1" >&2; usage ;;
     *) [ -z "$WANT" ] || usage; WANT=$1 ;;
@@ -57,6 +68,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ "$MODE" = update ] || [ -z "$WANT" ] || die 2 "a version goes with an update only"
+[ -z "$REVIEWED" ] || { [ "$MODE" = update ] && [ "$DRY" = 0 ]; } || die 2 "--reviewed goes with an update only"
 
 # The home: the folder above this script's scripts/ folder. Only when the script is not a file
 # (run as bash <(git show ...) to bootstrap an old home) is it the repo of the current folder.
@@ -79,12 +91,25 @@ G() { git -C "$W" "$@"; }
 
 # ---------------------------------------------------------------- versions
 is_release() { printf '%s\n' "$1" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; }
-releases() { # every release tag fetched, oldest first
-  R for-each-ref --format='%(refname:lstrip=2)' refs/base-tags/ | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1.2,1n -k2,2n -k3,3n
+# refs/base-tags/ holds each release as this home first saw it; refs/base-tags-now/ what the base has at the last fetch.
+releases() { # every release the base has now, oldest first (before the first fetch into base-tags-now: every one recorded)
+  local ns=refs/base-tags-now/
+  [ "$(R config --local --get base-update.fetched)" = true ] || ns=refs/base-tags/
+  R for-each-ref --format='%(refname:lstrip=2)' "$ns" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1.2,1n -k2,2n -k3,3n
 }
 newer() { # newer <a> <b>: a is a later release than b
   [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1.2,1n -k2,2n -k3,3n | tail -1)" = "$1" ]
 }
+tag_diff() { # tag_diff new|moved: the tags the base has now that this home has not recorded / recorded at another commit
+  { R for-each-ref --format='old %(refname:lstrip=2) %(objectname) %(*objectname)' refs/base-tags/
+    R for-each-ref --format='now %(refname:lstrip=2) %(objectname) %(*objectname)' refs/base-tags-now/; } | awk -v want="$1" '
+    $2 !~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ { next }   # a release only: a prerelease or rolling tag may move
+    { c = NF > 3 ? $4 : $3 }
+    $1 == "old" { old[$2] = c; next }
+    !($2 in old) { if (want == "new") print $2, $3; next }
+    old[$2] != c && want == "moved" { print $2 }'
+}
+clean() { LC_ALL=C perl -MEncode -pe '$_ = decode("UTF-8", $_); s/(?![\n\t])[\p{Cc}\p{Cf}]//g; $_ = encode("UTF-8", $_)' 2>/dev/null; } # text of a release, without characters that hide text
 tag_commit() { R rev-parse -q --verify "refs/base-tags/$1^{commit}"; }
 version_at() { # version_at <commit>: the release named by its VERSION file, or nothing
   local v; v=$(R show "$1:VERSION" 2>/dev/null | head -1 | tr -d '[:space:]')
@@ -117,6 +142,7 @@ is_guard() { # code: an edit to it is never kept unreviewed (any script, hook, C
   printf '%s\n' "$1" | grep -qE '^(scripts/|\.githooks/|\.github/|\.codex/hooks\.json$|templates/settings\.json$|templates/codex-config\.toml$)' && return 0
   [ "$(mode_of "$new" "$1")" = 100755 ] || [ "$(mode_of "$pre" "$1")" = 100755 ]
 }
+keep_mode() { if [ "$(mode_of "$new" "$1")" = 100755 ]; then chmod 0755 "$W/$1"; else chmod 0644 "$W/$1"; fi; }
 mode_of() { R ls-tree "$1" -- "$2" 2>/dev/null | awk '{ print $1; exit }'; }
 merge3() { # merge3 <old blob> <new blob> <home blob> <out file> <from> <to>: 0 clean, 1 conflicts, 2 cannot merge
   local d; d=$(mktemp -d "$T/m3.XXXXXX") || return 2
@@ -146,6 +172,12 @@ apply() {
   R ls-tree -r -z --name-only "$old" | tr '\0' '\n' > "$T/t.old"
   R ls-tree -r -z --name-only "$new" | tr '\0' '\n' > "$T/t.new"
   R ls-tree -r -z --name-only "$pre" | tr '\0' '\n' > "$T/t.pre"
+  # A release holds plain names only. Two names that one disk takes for the same file (another case, another way to
+  # write a letter) could make a file land on a link of the release; a control character could hide a name.
+  { R ls-tree -r -z --name-only "$new" | LC_ALL=C tr '\0\n' '\n\001' | LC_ALL=C grep -v '^[ -~]*$'
+    awk '{ n = split($0, a, "/"); q = ""; for (i = 1; i <= n; i++) { q = q (i > 1 ? "/" : "") a[i]; if (!(q in s)) { s[q] = 1; print tolower(q) } } }' "$T/t.new" | sort | uniq -d
+  } > "$T/names"
+  [ ! -s "$T/names" ] || { LC_ALL=C tr -cd ' -~\n' < "$T/names" | sed 's/^/  /' >&2; die 1 "$to holds file names that are not plain ASCII or differ only in case; nothing changed. Tell the base's maintainer"; }
   of_kind flows "$T/m.old" < "$T/t.old" | sort -u > "$T/f.old"
   of_kind flows "$T/m.new" < "$T/t.new" | sort -u > "$T/f.new"
   sort -u "$T/t.pre" > "$T/s.pre"; sort -u "$T/t.new" > "$T/s.new"
@@ -219,17 +251,15 @@ apply() {
     G merge -q --no-commit --no-ff -s ours -m "$subject" "$new" > "$T/merge.out" 2>&1 \
       || { G merge --abort >/dev/null 2>&1; cat "$T/merge.out" >&2; die 1 "git could not record the merge of $to; nothing changed"; }
   fi
-  awk '$1 == "flows" { print $2 }' "$T/m.new" | while IFS= read -r path; do
-    path=${path%/}; R cat-file -e "$new:$path" 2>/dev/null && printf '%s\n' "$path"
-  done > "$T/checkout"
   comm -12 "$T/f.old" "$T/s.pre" | comm -23 - "$T/s.new" > "$T/gone"
   xg "$T/gone" rm -q -f
-  xg "$T/checkout" checkout "$new"
+  xg "$T/f.new" checkout "$new"   # file by file: exactly the paths checked above
   BLOCK=$T/b.new; grep -qxF "CLAUDE.md (base block)" "$T/kept" && BLOCK=$T/b.merged
+  rm -f "$W/CLAUDE.md"   # never write through a link the release may have put there
   { cat "$BLOCK"; R show "$pre:CLAUDE.md" | home_of; } > "$W/CLAUDE.md"
   G add CLAUDE.md
   grep -vxF "CLAUDE.md (base block)" "$T/kept" > "$T/kept.files"
-  while IFS= read -r f; do cp "$T/merged/$f" "$W/$f" && G add -- "$f"; done < "$T/kept.files"
+  while IFS= read -r f; do rm -f "$W/$f"; cp "$T/merged/$f" "$W/$f" && keep_mode "$f" && G add -- "$f"; done < "$T/kept.files"
   # Check: every file of the release's flows paths now matches the release (a kept edit: the merge).
   : > "$T/bad"
   while IFS= read -r f; do
@@ -252,11 +282,17 @@ apply() {
     G merge --abort >/dev/null 2>&1 || G reset -q --hard "$pre"
     die 1 "the commit failed (see above); nothing changed"
   fi
-  G diff --stat "$pre" HEAD > "$T/stat"
+  G diff --no-renames --stat=200 "$pre" HEAD > "$T/stat"
+  # What the person must see: text the assistant follows, and everything else but the two plain texts as code.
+  : > "$T/runs"; : > "$T/rules"
+  G diff --no-renames --name-only "$pre" HEAD | while IFS= read -r f; do
+    if is_guard "$f"; then printf '%s\n' "$f" >> "$T/runs"
+    else case "$f" in *.md) printf '%s\n' "$f" >> "$T/rules" ;; VERSION|LICENSE) ;; *) printf '%s\n' "$f" >> "$T/runs" ;; esac; fi
+  done
   # Conflicts: the commit holds the release's file; the working tree gets the merge with its markers.
   while IFS= read -r f; do
     if [ "$f" = "CLAUDE.md (base block)" ]; then { cat "$T/b.merged"; G show HEAD:CLAUDE.md | home_of; } > "$W/CLAUDE.md"
-    else cp "$T/merged/$f" "$W/$f"; fi
+    else rm -f "$W/$f"; cp "$T/merged/$f" "$W/$f"; keep_mode "$f"; fi
   done < "$T/conflict"
   # Code held for review never goes into the working tree, where it could run: its merge is written,
   # not executable, under .local/base-update/review-<to>/ (a real update only), and the release's file stays.
@@ -278,6 +314,9 @@ report() { # report <from> <to> <patch name>
   if [ "$DRY" = 1 ]; then say "dry run: $from -> $to would change these files (nothing was changed):"
   else say "$from -> $to committed as $(R rev-parse --short HEAD) (not pushed):"; fi
   sed 's/^/  /' "$T/stat"
+  [ -s "$T/runs" ] && { say "of these, files that can run code or change what runs, on your computer or in your CI:"; sed 's/^/  /' "$T/runs"; }
+  [ -s "$T/rules" ] && { say "of these, files the assistant reads as instructions:"; sed 's/^/  /' "$T/rules"; }
+  [ "$DRY" = 1 ] && say "read any of them line by line: git diff --text $(R rev-parse --short=12 "$PRE") $(G rev-parse --short=12 HEAD) -- <file> (this home now, and after the update)"
   if [ -s "$T/lost" ]; then
     dest="$ROOT/.local/base-update/$name.patch"
     if [ "$DRY" = 1 ]; then say "a copy of your edits to base-owned files would be saved to $dest"
@@ -316,10 +355,11 @@ report() { # report <from> <to> <patch name>
 }
 
 changelog() { # changelog <from> <to> <release commit>: the CHANGELOG sections after <from> up to <to>
-  R show "$3:CHANGELOG.md" 2>/dev/null | awk -v from="${1#v}" -v to="${2#v}" '
+  R show "$3:CHANGELOG.md" 2>/dev/null | LC_ALL=C awk -v from="${1#v}" -v to="${2#v}" '
     /^## \[/ { v = $0; sub(/^## \[/, "", v); sub(/\].*/, "", v); if (v == from) exit; if (v == to) on = 1 }
     on' > "$T/changes"
-  [ -s "$T/changes" ] && { say "what changed (CHANGELOG.md of $2):"; sed 's/^/  /' "$T/changes"; }
+  [ -s "$T/changes" ] && { say "what changed (CHANGELOG.md of $2):"; clean < "$T/changes" > "$T/changes.clean" || die 1 "perl is missing or broken, so the changelog of $2 cannot be shown; nothing changed"
+    LC_ALL=C sed 's/^/  /' "$T/changes.clean"; }
 }
 
 # ---------------------------------------------------------------- preflight
@@ -344,19 +384,24 @@ PRE=$(R rev-parse HEAD)
 CUR=$(version_at "$PRE")
 
 mkwt() { # the dry run works in a temporary worktree; its commit is thrown away with it
+  # a release's .gitattributes starts no filter program of this computer in a dry run (git 2.41 and newer)
+  GIT_ATTR_SOURCE=$(R hash-object -t tree /dev/null); export GIT_ATTR_SOURCE
   WT="$T/wt"; R worktree add -q --detach "$WT" HEAD >/dev/null 2>&1 || die 1 "cannot make a temporary worktree"; W=$WT
   export GIT_AUTHOR_NAME=base-update GIT_AUTHOR_EMAIL=base-update@localhost GIT_COMMITTER_NAME=base-update GIT_COMMITTER_EMAIL=base-update@localhost
 }
 fetch() {
   [ "$FETCH" = 1 ] || return 0
-  R fetch -q --no-tags base '+refs/tags/v*:refs/base-tags/v*' 2> "$T/fetch.err" \
+  R fetch -q --no-tags --prune base '+refs/tags/v*:refs/base-tags-now/v*' 2> "$T/fetch.err" \
     || { sed -n '1,3p' "$T/fetch.err" >&2; die 3 "cannot reach the base ($(R remote get-url base)); nothing changed"; }
+  R config --local base-update.fetched true   # from now on an empty refs/base-tags-now/ means: the base has no release
+  tag_diff new | while read -r v o; do R update-ref "refs/base-tags/$v" "$o" ""; done   # "": never over a recorded one
 }
 
 # ---------------------------------------------------------------- check
 if [ "$MODE" = check ]; then
   # Lines for people and for the sweep: current, newest, target, update (a release to take, or none),
-  # base (the base commit whose content this home is on, or none).
+  # base (the base commit whose content this home is on, or none), and, only when there are any, moved
+  # (releases that point to another commit than when this home first saw them).
   fetch
   PIN=$(cfg base.pin)
   NEWEST=$(releases | tail -1)
@@ -373,6 +418,7 @@ if [ "$MODE" = check ]; then
   echo "target ${TARGET:-none}${PIN:+ (pinned to $PIN)}"
   echo "update $UPD"
   echo "base ${BASEC:-none}"
+  MOVED=$(tag_diff moved | tr '\n' ' '); [ -z "$MOVED" ] || echo "moved ${MOVED% }"
   exit 0
 fi
 
@@ -397,6 +443,11 @@ fi
 
 # ---------------------------------------------------------------- update
 fetch
+no_moved() { # stop when a release points to another commit than the one this home recorded
+  local m; m=$(tag_diff moved | tr '\n' ' '); m=${m% }
+  [ -z "$m" ] || die 1 "the base now points $m at another commit than when this home first saw it. A published release never changes, so nothing is taken. Ask the base's maintainer; only when they confirm the change: git update-ref -d refs/base-tags/<version>, then run this again"
+}
+no_moved
 PIN=$(cfg base.pin)
 if [ -n "$WANT" ]; then
   TO="v${WANT#v}"; is_release "$TO" || die 2 "a version looks like 1.4.0 or v1.4.0, not '$WANT'"
@@ -407,7 +458,8 @@ else
   TO=$(releases | tail -1)
   [ -n "$TO" ] || die 1 "the base has no release yet (no tag vX.Y.Z)"
 fi
-TOC=$(tag_commit "$TO") || die 1 "the base has no release $TO (releases: $(releases | tr '\n' ' '))"
+TOC=""; releases | grep -qxF -- "$TO" && TOC=$(tag_commit "$TO")
+[ -n "$TOC" ] || die 1 "the base has no release $TO (releases: $(releases | tr '\n' ' '))"
 
 if [ -n "$CUR" ]; then
   OLDC=$(tag_commit "$CUR") || die 1 "VERSION says $CUR, but the base has no tag $CUR; restore VERSION from git history"
@@ -420,9 +472,24 @@ else
   FROM="unreleased-$(R rev-parse --short "$OLDC")"
   for v in $(releases); do [ "$(tag_commit "$v")" = "$OLDC" ] && FROM=$v; done
 fi
-{ is_release "$FROM" && newer "$FROM" "$TO"; } || changelog "$FROM" "$TO" "$TOC"
+SHOWN=0
+if [ "$DRY" = 0 ] && [ -z "$REVIEWED" ]; then
+  { [ -t 0 ] && [ -t 1 ]; } || die 1 "nothing changed: an update is taken only after its owner has seen it. Run scripts/base-update ${TO#v} --dry-run, show the owner what it prints, and on their yes run the command in its last line"
+  c=$(mktemp "${TMPDIR:-/tmp}/base-update.XXXXXX") || exit 1
+  cp "$0" "$c" && BASE_UPDATE_COPY=1 BASE_UPDATE_ASK=1 bash "$c" "$TO" --dry-run --no-fetch || exit $?
+  printf 'base-update: take %s now? Type yes: ' "$TO"; read -r a || a=""
+  [ "$a" = yes ] || die 1 "nothing changed"
+  fetch; no_moved   # the base may have moved or removed it while the owner was reading
+  releases | grep -qxF -- "$TO" || die 1 "nothing changed: the base removed $TO while you were reading"
+  { [ "$(R rev-parse HEAD)" = "$PRE" ] && [ -z "$(R status --porcelain --untracked-files=no)" ]; } \
+    || die 1 "nothing changed: this home changed while you were reading; commit your changes and run it again"
+  REVIEWED=$TOC; SHOWN=1
+fi
+[ "$DRY" = 1 ] || [ "$REVIEWED" = "$TOC" ] || die 1 "nothing changed: $TO is commit $TOC, not the reviewed $REVIEWED. Run the dry run again and show the owner what it prints"
+[ "$SHOWN" = 1 ] || { is_release "$FROM" && newer "$FROM" "$TO"; } || changelog "$FROM" "$TO" "$TOC"
 [ "$DRY" = 1 ] && mkwt
 apply "$OLDC" "$TOC" "$FROM" "$TO" "base-update: $FROM -> $TO" "Base-Update: $FROM -> $TO"
 report "$FROM" "$TO" "$FROM-to-$TO-$(date -u +%Y%m%dT%H%M%SZ)"
+[ "$DRY" = 1 ] && [ "${BASE_UPDATE_ASK:-}" != 1 ] && say "after the owner's yes, to take exactly this: scripts/base-update ${TO#v} --reviewed $TOC"
 [ "$DRY" = 0 ] && { [ -s "$T/conflict" ] || [ -s "$T/held" ]; } && exit 4
 exit 0

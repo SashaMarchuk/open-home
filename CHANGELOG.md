@@ -4,6 +4,20 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.25.0] - 2026-12-28
+
+### Added
+- The README and the end of `configure` say how you hear about a release and how you take it, with GitHub's release notifications as an option (HOME-593).
+- A dry run lists the files that can run code and the files the assistant reads as instructions, and prints the command that takes exactly that release (HOME-591).
+
+### Changed
+- A new release is a notice only. The assistant no longer takes it on its own: it does so when you say "update from base", after it showed you what changes and you said yes (HOME-590).
+- `scripts/base-update` shows the changes and asks you to type `yes`. Without a terminal it refuses unless `--reviewed` names the release's exact commit; a script of yours that ran it must run the dry run first (HOME-591).
+
+### Security
+- A home records each release the first time it sees it. A version that later points to other code is refused and reported at session start, and a release the base removed is no longer offered (HOME-592).
+- A dry run runs no git hook of the release and writes through none of its links; a release with odd file names (not plain ASCII, or different only in case) is refused (HOME-591).
+
 ## [1.24.0] - 2026-12-28
 
 ### Added

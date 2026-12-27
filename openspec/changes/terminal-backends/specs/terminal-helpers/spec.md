@@ -11,8 +11,8 @@
 With `term.backend=tmux`, `open` SHALL open each session as a window of the tmux session named after its place's window name (letters, digits, `-` and `_` only; a name with non-ASCII letters: the place's key instead), creating that tmux session when it does not exist, and SHALL print how to attach. `resume`, `reopen` and `thaw` SHALL return a session to its place's tmux session. `open --tmux` SHALL keep opening a detached session of its own.
 
 #### Scenario: Two places
-- **WHEN** two sessions of the group titled "Group One" and one of the group titled "S&F" open
-- **THEN** the first two are windows of the tmux session `Group-One` and the third of `S-F`
+- **WHEN** two sessions of the group titled "Group One" and one of the group titled "Q&A" open
+- **THEN** the first two are windows of the tmux session `Group-One` and the third of `Q-A`
 
 ### Requirement: HOME-567 Linux and WSL
 Every place that takes or checks a tty SHALL accept `ttyNNN`, `ttysNNN` and `pts/N`; a tty in a file name SHALL be written with `-` for `/`. Process folders, free memory and new ids SHALL come from `/proc` when `lsof`, `memory_pressure` or `uuidgen` are missing, and the iTerm2 steps SHALL be skipped where there is no `osascript`.

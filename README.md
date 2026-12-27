@@ -23,6 +23,8 @@ flowchart LR
 2. Start `claude` or `codex` there and say `configure`. It asks a few plain questions and sets up your home.
 3. Say `status`. Then ask for anything: each request becomes an issue in the home that owns it.
 
+**Updates:** when a new release is out, your home says so at the start of a session. Nothing changes until you say `update from base`, see what is new and say yes. For a GitHub notification too, click Watch → Custom → Releases on this page.
+
 | | Claude Code | Codex CLI |
 |---|---|---|
 | Start | `claude` in the home folder | `codex` in the home folder; trust the folder, then type `/hooks` once |
@@ -150,20 +152,34 @@ Now, in the personal home, "prepare the release notes for Acme" opens one issue 
 
 ## Take base updates
 
-The base ships releases: git tags `vX.Y.Z` ([SemVer](https://semver.org): a major release asks you to do something by hand and says what in its notes), each with a section in `CHANGELOG.md` and a GitHub release. `main` is always the newest release. `VERSION` in your home says which release it is on. Nothing updates by itself: you choose when.
+The base ships releases: git tags `vX.Y.Z` ([SemVer](https://semver.org): a major release asks you to do something by hand and says what in its notes), each with a section in `CHANGELOG.md` and a GitHub release. `main` is always the newest release. `VERSION` in your home says which release it is on.
+
+**How you hear about a release**
+- A session start prints `SWEEP base-ahead ... base release vX.Y.Z is out`, and the assistant mentions it. This is on in every home.
+- On GitHub: Watch → Custom → Releases on this repo, or the feed `releases.atom` in a reader.
+- By hand: `scripts/base-update --check`.
+
+**How you take it**
+- In a session, say `update from base`. The assistant reads the changes, tells you what they do, names every file that can run code, and asks. It takes the release only on your yes.
+- In a terminal, run `scripts/base-update`. It shows the same and asks you to type `yes`.
+
+Nothing updates by itself, and there is no setting for it: a release brings scripts that run on your computer and instructions your assistant follows, so you see each one first.
 
 ```
 scripts/base-update --check            # this home's release, the newest one, the target
 scripts/base-update --dry-run          # what an update would change; changes no file or commit
-scripts/base-update                    # update to the newest release (or to base.pin)
-scripts/base-update 1.4.0              # move to that release (an older one too)
+scripts/base-update                    # show the newest release (or base.pin), ask, then update
+scripts/base-update 1.4.0              # the same for that release (an older one too)
+scripts/base-update 1.4.0 --reviewed <commit>   # without a terminal: take exactly what a dry run showed
 scripts/base-update --rollback         # back to the release before the last update
 ```
 
 - It refuses to run with uncommitted changes to tracked files, and stops with exit 3 and changes nothing when the base cannot be reached.
+- Without a terminal (an agent, a script, CI) it refuses to update unless `--reviewed` names the release's exact commit; the last line of a dry run prints that command.
+- It records each release the first time it sees it. If the base later points that version at another commit, the update refuses and a session start prints `SWEEP base-moved`; a release the base removed is no longer offered.
 - It makes one commit and never pushes: look at it, run `scripts/checks/run`, then `git push`.
 - It sets every path the base owns (`base.manifest`) to the release's exact content: the base folders and files, and the base block of `CLAUDE.md` (your home section below the `BUFFER` lines stays as it is). It never touches anything else, and the base-only paths (its README, openspec) never enter your home. It never deletes a file of yours at such a path either; `scripts/checks/run` reports it, because a home keeps those names free.
-- `--check` and `--dry-run` change no file and no commit; they only fetch the release tags into `refs/base-tags/`.
+- `--check` and `--dry-run` change no file and no commit; they only fetch the release tags into `refs/base-tags/` (as first seen) and `refs/base-tags-now/` (as the base has them now).
 - **Pin a version:** put `base.pin=1.4` in `home.config` (or `.local/config` for one machine only). Updates then stay on the newest `1.4.x`; `base.pin=1.4.2` holds exactly that release. Remove the line to follow the newest release again.
 - **Roll back:** `scripts/base-update --rollback` makes a new commit with the previous release's content. It never resets or force-pushes, so it is safe after a push and in a home that several people share. One step only; run an update to move forward again.
 - **First update of a home made before releases** (no `VERSION` file): the command finds the base commit your home last merged and starts from there. If your home has no copy of the command yet, run it once from the release itself:
@@ -171,7 +187,6 @@ scripts/base-update --rollback         # back to the release before the last upd
   git fetch --no-tags base '+refs/tags/v*:refs/base-tags/v*'
   bash <(git show refs/base-tags/v1.0.0:scripts/base-update) 1.0.0
   ```
-- In an agent session, say `update from base` (the `base-update` skill runs the same command). A session start prints `SWEEP base-ahead ... base release vX.Y.Z is out` when there is one to take.
 
 ## Your own rules and settings
 

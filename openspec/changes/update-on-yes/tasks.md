@@ -1,0 +1,4 @@
+- [x] `scripts/base-update`: question at a terminal, `--reviewed`, code and instruction lists, recorded tags
+- [x] `scripts/home-sweep`, `scripts/hooks/session-start`: notice text, `base-moved`
+- [x] Skills `base-update`, `orchestrate`, `configure`; `CLAUDE.md` rules 6 and 16; README
+- [x] Tests in `scripts/tests/base-update.test.sh`

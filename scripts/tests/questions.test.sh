@@ -344,6 +344,27 @@ many=$(new Many); item "Far back?" > "$T/m"; "$HL" ask "$many" --file "$T/m" --r
 jq '.comments += [range(60) | {id: (9000100000 + .), body: "note \(.)", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z", author: "owner"}]' "$GH_STUB_DIR/test__list/issues/$many.json" > "$T/j" && mv "$T/j" "$GH_STUB_DIR/test__list/issues/$many.json"
 check "a question under more than 50 comments" sh -c '"$1" list | grep -q "Far back?"' _ "$QS"
 
+# three questions of one run on one issue, two of them for another login: none is lost, open or closed
+printf 'repo=test/trio\nlabels.needs_owner=needs-test\n' > "$H/home.config"; R=repos/test/trio; tri=$(new Trio)
+{ item "First?"; echo "For: ann"; echo ---; item "Second?"; echo "For: ann"; echo ---; item "Third?"; } > "$T/m"
+"$HL" ask "$tri" --file "$T/m" --run-id t > "$T/ids"; t1=$(sed -n 1p "$T/ids"); echo 'questions.me=bob' > "$H/.local/config"
+sorted() { sort | tr '\n' ' '; }
+for s in open closed; do
+  gh api -X PATCH "$R/issues/$tri" -f state=$s >/dev/null
+  eq "three questions of one run, $s issue" "$("$QS" list | grep -o '^[0-9]*-[0-9]*' | sorted)" "$(sorted < "$T/ids")"
+  eq "all three in --json, $s issue" "$("$QS" list --json | jq -r '.[].id' | sorted)" "$(sorted < "$T/ids")"
+done
+eq "--json says whose they are" "$("$QS" list --json | jq -c '[.[].flags.for_other]')" '[false,"ann","ann"]'
+eq "the count names what is for another login" "$("$QS" count)" "Questions: 1 open, 2 for another login (ann)"
+eq "--for narrows the list, and the count says so" "$("$QS" list --for bob | grep -c '^[0-9]') $("$QS" list --for bob | tail -1)" "1 Questions: 1 open, 2 for another login (ann)"
+"$QS" prompt > "$T/prompt" 2>"$T/err"
+check "an interview holds one person's questions and says what it left out" sh -c 'grep -q "Third?" "$1" && ! grep -q "First?" "$1" && grep -q "2 for another login (ann)" "$2"' _ "$T/prompt" "$T/err"
+"$HL" answer "$t1" --text Yes --source ask-tool --no-work "nothing is left" >/dev/null 2>&1
+eq "one answered: the other two stay" "$("$QS" list --json | jq -r '.[].id' | sorted)" "$(sed 1d "$T/ids" | sorted)"
+"$HL" answer "$(sed -n 3p "$T/ids")" --text Yes --source ask-tool --no-work "nothing is left" >/dev/null 2>&1
+eq "no question for this person: the interview still names the rest" "$("$QS" prompt)" "No open question in trio; 1 for another login (ann)."
+rm "$H/.local/config"; printf 'repo=test/list\nlabels.needs_owner=needs-test\nhomes.kid.repo=test/kid\nhomes.kid.role=child\nhomes.kid.path=%s\nhomes.away.repo=test/away\nhomes.away.role=child\n' "$T/kid" > "$H/home.config"; R=repos/test/list
+
 # ---------------------------------------------------------------- the interview text
 printf '#!/bin/sh\ncat > "%s"\n' "$T/clipboard" > "$T/bin/pbcopy"; chmod +x "$T/bin/pbcopy"; rm -f "$T/bin/gh"; export PATH="$T/bin:$PATH"
 lines=$(new Lines); { item "Which list?" | grep -v "^Options"; printf 'Options:\n- one\n- two\n'; } > "$T/m"; id=$("$HL" ask "$lines" --file "$T/m" --run-id a); check "options as a list keep their lines" sh -c '"$1" prompt 2>/dev/null | grep -A1 "^> Options:$" | grep -q "^> - one$"' _ "$QS"

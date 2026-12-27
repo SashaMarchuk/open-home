@@ -4,6 +4,11 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.22.3] - 2026-12-27
+
+### Fixed
+- `scripts/questions list` shows every open question. One that names another login (`For:`) than `questions.me` was left out without a word; now it stands last under its own heading, and the count line and the interview text say how many there are and for whom (HOME-583, HOME-584).
+
 ## [1.22.2] - 2026-12-26
 
 ### Fixed

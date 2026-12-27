@@ -323,16 +323,52 @@ group_repo() { # group_repo <group> -> the repo its freeze record goes to (empty
 
 WINDOWS="$LOCAL_DIR/windows.json"
 
+# place_targets($roles; $all): input the survey rows; which window each place's tabs belong in, for open, thaw and regroup.
+# -> {tabs: the tabs it places (with $all = 0 only this home's own registered ones), each with its place .k,
+#     win: {place: its present window}, others: {place: other places with tabs staying in that window},
+#     to: {place: that window, or "new" when it is shared and another place's, or nobody's}}
+# Only tabs whose place is sure count (sure in tab_json); a tab that is general only because no group names its folder is
+# neither placed nor counted (another home may know it). tmux panes have no window to move to and are left out.
+JQ_PLACES='
+def place_targets($roles; $all):
+  ($roles | split(",")) as $r
+  | map(select((.window // "") | tostring | startswith("tmux:") | not)
+      | . + {k: (.place // .group // .folder_group), w: (.window | tostring),
+          sure: (if .sure != null then .sure else ((.registered and (.registry_stale | not)) or .tag != null or .group_from == "cwd" or .group_from == "explicit" or .group_from == "classify" or .folder_group != null) end)}
+      | select(.k != null and .kind != "shell"))
+  | map(select(.sure)) as $known
+  | map(select((.registered and (.registry_stale | not)) or ($all == 1 and .sure))) as $t
+  # the owner of a window: a role (the orchestrators) when its tabs are there, else the place with the most of its sure
+  # tabs (a tie: none)
+  | ($known | group_by(.w) | map({key: .[0].w, value: (group_by(.k) | map({k: .[0].k, n: length}) | sort_by(-.n)
+      | {kinds: length, owner: (map(select(.k as $k | $r | index($k))) as $role
+          | if ($role | length) == 1 then $role[0].k elif length > 1 and .[0].n == .[1].n then null else .[0].k end)})})
+      | from_entries) as $wins
+  # a place goes to a window that holds only its tabs, else one it owns, else the one with most of its tabs; a tie goes
+  # to the lowest window id, so every home picks the same
+  | ($t | group_by(.k) | map({key: .[0].k, value: (group_by(.w) | map(.[0].k as $k | $wins[.[0].w] as $o
+        | {window: .[0].window, w: .[0].w, n: length, rank: (if $o.kinds == 1 then 0 elif $o.owner == $k then 1 else 2 end)})
+      | sort_by(.rank, -.n, ((.w | tonumber?) // 1e18), .w) | .[0])}) | from_entries) as $best
+  # a tab that leaves its window does not count there
+  | ([$t[] | select(.w != $best[.k].w) | .tty]) as $leaving
+  | ($best | with_entries(.key as $k | .value.w as $w
+      | .value = ([$known[] | select(.w == $w and .k != $k and (.tty as $y | $leaving | index($y) | not)) | .k] | unique))) as $others
+  | {tabs: $t, win: ($best | map_values(.window)), others: $others,
+     to: ($best | with_entries(.key as $k
+       | .value = (if ($others[$k] | length) > 0 and $wins[.value.w].owner != $k then "new" else .value.window end)))};
+'
+
 window_for_group() { # window_for_group <group or role window> <survey --json lines> -> a window id, or "new"
   local g=$1 w cached
-  # a tmux pane's "window" (tmux:<session id>) is never a group's window: only iTerm2 windows are picked
-  # only tabs whose place is sure count (sure in tab_json); a tie goes to the lowest window id, so every home picks the same.
-  # A window that holds a role's tab (the orchestrators') is that role's: no group's tab joins it.
-  w=$(printf '%s\n' "$2" | jq -rs --arg g "$g" --arg roles "$(role_windows | paste -sd, -)" '($roles | split(",")) as $r
-    | ([.[] | select((.sure != false) and ((.place // .group) as $p | $r | index($p)) and (.place // .group) != $g) | .window | tostring] | unique) as $taken
-    | [.[] | select((.sure != false) and (.place // .group) == $g and ((.window // "") | tostring | startswith("tmux:") | not)
-        and ((.window | tostring) as $w | $taken | index($w) | not))] | group_by(.window)
-    | map({w: .[0].window, n: length}) | sort_by(-.n, ((.w | tostring | tonumber?) // 1e18), (.w | tostring)) | .[0].w // empty' 2>/dev/null)
+  # a tmux pane's "window" (tmux:<session id>) is never a group's window: only iTerm2 windows are picked.
+  # The place's live tabs decide by the rule of regroup (place_targets); with none live, a window that holds only
+  # finished tabs (shells) of it.
+  w=$(printf '%s\n' "$2" | jq -rs --arg g "$g" --arg roles "$(role_windows | paste -sd, -)" "$JQ_PLACES"'
+    place_targets($roles; 1).to[$g]
+    // ([.[] | select((.sure != false) and ((.window // "") | tostring | startswith("tmux:") | not))] | group_by(.window)
+        | map(select(all(.[]; (.place // .group) == $g)) | {w: .[0].window, n: length})
+        | sort_by(-.n, ((.w | tostring | tonumber?) // 1e18), (.w | tostring)) | .[0].w)
+    // empty' 2>/dev/null)
   [ -n "$w" ] && { echo "$w"; return 0; }
   cached=$(jq -r --arg g "$g" '[.[] | select(.group == $g)] | last | .window // empty' "$WINDOWS" 2>/dev/null)
   case "$cached" in tmux:*) cached="" ;; esac

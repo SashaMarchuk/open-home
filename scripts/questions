@@ -4,7 +4,8 @@
 #   scripts/questions list [--for LOGIN] [--issue N] [--json]
 #       one line per open question: id, age, flags, question. Then the ones put off to a date or an event, and
 #       counts. Flags: "stops work" (a parked run waits for it), "no context", "newer comment", "issue closed
-#       after it", "label missing". A flag never hides a question.
+#       after it", "label missing". A flag never hides a question, and neither does its For: those for a login
+#       other than questions.me come last under a heading, in --json with flags.for_other. --for leaves them out.
 #   scripts/questions list --all       this home's list, then one count line per child home
 #   scripts/questions count | children    the count line alone; the count lines of the child homes (session start)
 #   scripts/questions prompt [--copy] [--reviewed] [--for LOGIN] [--issue N] [--home CHILD]
@@ -21,7 +22,8 @@
 # Order: questions that stop work, then those never heard, one-line ones after them, then the skipped ones;
 # the oldest first, questions of one issue together.
 # questions.me=<login> in .local/config: whose list opens here, in a home with several owners. A question
-# without For belongs to all of them.
+# without For belongs to all of them. An interview holds this person's questions only; the count line and the
+# prompt say how many are for another login, so a login that was mistyped or is a second one shows.
 # Exit: 0 ok, also with no question; 1 no clipboard command; 2 usage, or several owners and no person named;
 # 3 the child home cannot give a prompt; 5 some records or homes could not be read; 6 GitHub not readable.
 set -u
@@ -85,27 +87,30 @@ read_questions() { # -> a JSON array of every question on the labelled and the r
       ($q[] | . + {missing_label: ($i.labels | index([$needs]) == null), issue_body: $i.body}),
       (if ($q | length) == 0 and ($i.labels | index([$needs])) != null then {empty: $i.number} else empty end)]
     | . as $all | {empty: [$all[].empty // empty], people: ([$all[] | select(.empty == null and .open) | .f.for // empty | ascii_downcase] | unique),
-       questions: [$all[] | select(.empty == null) | select($me == "" or .f.for == null or (.f.for | ascii_downcase) == ($me | ascii_downcase))]}
+       questions: [$all[] | select(.empty == null) | .other = ($me != "" and .f.for != null and (.f.for | ascii_downcase) != ($me | ascii_downcase))]}
     | .questions |= (map(.class = (if .heard then 3 elif .stops then 0 elif .no_context then 2 else 1 end)) as $q
-        | $q | map(. as $x | .first = ([$q[] | select(.open and .class == $x.class and .issue == $x.issue) | .asked] | min)) | sort_by([.class, .first, .issue, .id]))'
+        | $q | map(. as $x | .first = ([$q[] | select(.open and .class == $x.class and .issue == $x.issue) | .asked] | min)) | sort_by([.class, .first, .issue, .id]))
+    | .others = [.questions[] | select(.other and .open)] | .questions |= map(select(.other | not))'
 }
 load() { DATA=$(read_questions) || die 6 "cannot read the questions of $HOME_REPO on GitHub; this is not an empty list"; }
 unsent() { ls "$HOME_ROOT/.local/unsent/"*.retry 2>/dev/null | grep -c .; }
 get() { printf '%s' "$DATA" | jq -r "$@"; }
+others() { get '.others | if length > 0 then "\(length) for another login (\(map(.f.for | ascii_downcase) | unique | join(", ")))" else empty end'; }
 
 count_line() {
-  get --arg u "$(unsent)" '.empty as $e | .questions as $q | ([$q[] | select(.open and (.held | not))]) as $o |
+  get --arg u "$(unsent)" --arg others "$(others)" '.empty as $e | .questions as $q | ([$q[] | select(.open and (.held | not))]) as $o |
     ["Questions: \($o | length) open" + (([$o[] | select(.stops)] | length) as $s | if $s > 0 then " (\($s) stop work)" else "" end),
      (([$q[] | select(.held)] | length) | if . > 0 then "\(.) put off" else empty end),
      (([$q[] | select(.waiting)] | length) | if . > 0 then "\(.) answered and not picked up" else empty end),
+     (if $others != "" then $others else empty end),
      (if $u != "0" then "\($u) not sent to GitHub" else empty end),
      (if ($e | length) > 0 then "\($e | length) labelled without a question (\($e | map("#\(.)") | join(", ")))" else empty end)] | join(", ")'
 }
 
 list() {
   load
-  if [ "$JSON" = 1 ]; then get '.questions | map(select(.open) | {id: .short, issue, title, asked, stops, held, flags: {no_context, newer: (.newer.login // false), closed_after, missing_label}, fields: .f, last: .last.text})'; return 0; fi
-  get --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" 'def age: ((($now | fromdateiso8601) - (.asked | fromdateiso8601)) / 86400 | floor) as $d | "\($d)d";
+  if [ "$JSON" = 1 ]; then get --arg for "$FOR" '.questions + (if $for == "" then .others else [] end) | map(select(.open) | {id: .short, issue, title, asked, stops, held, flags: {no_context, newer: (.newer.login // false), closed_after, missing_label, for_other: (if .other then .f.for else false end)}, fields: .f, last: .last.text})'; return 0; fi
+  get --arg for "$FOR" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" 'def age: ((($now | fromdateiso8601) - (.asked | fromdateiso8601)) / 86400 | floor) as $d | "\($d)d";
     def one: gsub("\\s+"; " ") | if length > 200 then .[:199] + "…" else . end;
     def flags: [(if .stops then "stops work" else empty end), (if .no_context then "no context" else empty end),
       (if .newer then "newer comment by \(.newer.login)" else empty end),
@@ -113,7 +118,8 @@ list() {
       (if .heard then "skipped before" else empty end)] | if length > 0 then "  [" + join("; ") + "]" else "" end;
     (.questions[] | select(.open and (.held | not)) | "\(.short)  \(age)  \(.f.question // .text | one)\(flags)"),
     ([.questions[] | select(.held)] | if length > 0 then "Put off:", (.[] | "\(.short)  \(if .last.until then "until \(.last.until)" else "waits: \(.last.text | one)" end)  \(.f.question // .text | one)") else empty end),
-    ([.questions[] | select(.waiting)] | if length > 0 then "Answered, not picked up:", (.[] | "\(.short)  \(.last.text | one)") else empty end)'
+    ([.questions[] | select(.waiting)] | if length > 0 then "Answered, not picked up:", (.[] | "\(.short)  \(.last.text | one)") else empty end),
+    (if $for == "" and (.others | length) > 0 then "For another login:", (.others[] | "\(.short)  \(age)  \(.f.for): \(.f.question // .text | one)\(if .held then "  [put off]" else flags end)") else empty end)'
   local f
   for f in "$HOME_ROOT/.local/unsent/"*.retry; do [ ! -f "$f" ] || echo "Not sent to GitHub: $(cat "$f")"; done
   count_line
@@ -148,12 +154,13 @@ prompt() {
     [ -z "$FOR" ] || set -- "$@" --for "$FOR"; [ -z "$ISSUE_N" ] || set -- "$@" --issue "$ISSUE_N"
     child_run "$CHILD" "$@"; exit $?
   fi
-  local text n code note rules=$HERE/../templates/interview-prompt.md
+  local text n code note left rules=$HERE/../templates/interview-prompt.md
   [ -r "$rules" ] || die 2 "templates/interview-prompt.md is missing; take the base release again"
   load
   [ -n "$PERSON" ] || [ "$(get '.people | length')" = 0 ] || die 2 "some questions name a person ($(get '.people | join(", ")')): add --for <login>, or set questions.me in .local/config"
   n=$(get '[.questions[] | select(.open and (.held | not))] | length')
-  if [ "$n" = 0 ]; then echo "No open question in $NAME."; return 0; fi
+  left=$(others)
+  if [ "$n" = 0 ]; then echo "No open question in $NAME${left:+; $left}."; return 0; fi
   code="Q-$NAME-$(date +%y%m%d)-$(LC_ALL=C tr -dc 'a-z0-9' < /dev/urandom 2>/dev/null | head -c 4)"
   text=$(printf '%s · interview, %s question(s)\n\n' "$code" "$n"; cat "$rules"; printf '\n# Questions\n'
     get --arg rev "$REVIEWED" 'def quoted: split("\n") | map("> " + .) | join("\n");
@@ -164,9 +171,10 @@ prompt() {
   note="not reviewed by a session: some of them may be settled already"
   if [ "$COPY" = 1 ]; then
     printf '%s\n' "$text" | clip || die 1 "nothing copied: no working clipboard command (pbcopy, wl-copy, xclip); run it without --copy"
-    echo "Copied: $n question(s) of $NAME, code $code$([ "$REVIEWED" = 1 ] || echo "; $note"). Paste it into a new voice chat."
+    echo "Copied: $n question(s) of $NAME, code $code$([ "$REVIEWED" = 1 ] || echo "; $note")${left:+; left out: $left}. Paste it into a new voice chat."
   else
     [ "$REVIEWED" = 1 ] || echo "questions: $note" >&2
+    [ -z "$left" ] || echo "questions: left out: $left" >&2
     printf '%s\n' "$text"
   fi
 }

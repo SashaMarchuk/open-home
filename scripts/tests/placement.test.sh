@@ -212,5 +212,22 @@ pm=$(rc_of at "$HT" regroup --dry-run; moves)
 check "sole window: the lone x tab keeps its own window" not in_plan "$pm" "^$xc "
 check "sole window: the x tabs of the shared window go to it" in_plan "$pm" "^$xa wb$"
 
+# open follows the same rule: a new x tab goes where regroup would put it, not to the window with more x tabs
+xn=$(opened "$HT" "$WX" --issue 26)
+check "sole window: a new x tab opens in it, though the shared window holds more x tabs" [ "$(win_of "$xn")" = wb ]
+check "sole window: another home opens its x tab there too" [ "$(win_of "$(opened "$HF" "$WX" --issue 27)")" = wb ]
+pn=$(rc_of at "$HT" regroup --all --dry-run; moves)
+check "sole window: regroup leaves the new tab where it opened" not in_plan "$pn" "^$xn "
+# one x tab beside one brands tab (nobody's window): regroup sends it to a new window, so open does too
+reset; machine
+xa=$(opened "$HT" "$WX" --issue 28); ba=$(opened "$HT" "$HT" --issue 29 --group brands)
+printf '%s' "$(win_of "$xa")" > "$(tabdir "$ba")/window"
+pt=$(rc_of at "$HT" regroup --all --dry-run; moves)
+check "shared window nobody owns: regroup sends the x tab to a new one" in_plan "$pt" "^$xa new$"
+xn=$(opened "$HT" "$WX" --issue 30)
+check "shared window nobody owns: a new x tab opens elsewhere" [ "$(win_of "$xn")" != "$(win_of "$xa")" ]
+pt=$(rc_of at "$HT" regroup --all --dry-run; moves)
+check "shared window nobody owns: then the first x tab goes to that window" in_plan "$pt" "^$xa $(win_of "$xn")$"
+
 echo "placement: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

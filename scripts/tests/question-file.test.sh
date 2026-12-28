@@ -65,13 +65,14 @@ typed='{type: "user", origin: {kind: "human"}, message: {content: $x}}'
 chat s-mine "$H" '("Paint it green, please" as $x | '"$typed"'), {type: "user", message: {content: "TOOL OUTPUT blue"}}, {type: "user", origin: {kind: "task-notification"}, message: {content: "NOTICE blue"}},
   {type: "user", isSidechain: true, origin: {kind: "human"}, message: {content: "SUBAGENT blue"}}, {type: "user", origin: {kind: "human"}, message: {content: "<cross-session-message>PEER blue"}}, {type: "assistant", message: {content: "ASSISTANT blue"}},
   {type: "attachment", attachment: {type: "queued_command", origin: {kind: "human"}, prompt: "typed while busy"}},
-  {type: "user", toolUseResult: {answers: {"Flat or round brush?": "Round"}}, message: {content: []}}'
+  {type: "user", toolUseResult: {answers: {"Flat or round brush?": "Round", "A round lid?": "Round"}}, message: {content: []}}'
 jq -cn --arg cwd "$H" --arg t "$NOW" '{cwd: $cwd, timestamp: $t, type: "user", origin: {kind: "human"}, message: {content: ("brief " * 100 + "the owner wants purple paint")}}' > "$T/chats/p/s-brief.jsonl"
 chat s-other "$T/elsewhere" '"SECRET of another home" as $x | '"$typed"
 model "[{\"id\": \"$q\", \"turn\": 0, \"quote\": \"paint it red\", \"verdict\": \"answered\", \"answer\": \"Red\"}]"
 c=$(calls); QUESTIONS_CHECK_LAG=60 "$QS" check > "$T/out/o"; eq "a message of the last minute waits for the next check" "$(calls)" "$c"
 eq "check runs, and reads it" "$(rc "$QS" check)" 0
 check "the owner's words reach the model: typed, typed while busy, the ask tool" sh -c 'grep -q "Paint it green" "$1" && grep -q "typed while busy" "$1" && grep -q "ANSWER: Round" "$1"' _ "$T/out/prompt"
+eq "one word given to two questions of a dialog is two answers" "$(grep -c "^ANSWER: Round$" "$T/out/prompt")" 2
 check "nobody else's words do" no grep -qE "purple|PEER|TOOL OUTPUT|NOTICE|SUBAGENT|ASSISTANT" "$T/out/prompt"
 check "a folder outside this home is not read" no grep -q SECRET "$T/out/prompt"
 check "a quote that is not there marks nothing" sh -c 'grep -q "0 marked, 1 thrown away" "$1" && grep -q "quote not in that turn" "$2"' _ "$T/out/o" "$H/.local/questions/check.log"

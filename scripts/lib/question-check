@@ -273,7 +273,7 @@ def run(argv):
             print(f"question-check: {path}: {e}", file=sys.stderr)
     seen, uniq = set(), []   # a resumed or forked session repeats earlier lines
     for t in sorted(found, key=lambda t: t["at"]):
-        key = (t["at"], t["text"])
+        key = (t["at"], t.get("asked"), t["text"])   # "Yes" to two questions of one dialog is two answers
         if key not in seen:
             seen.add(key)
             uniq.append(t)

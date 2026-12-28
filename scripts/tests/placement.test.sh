@@ -354,6 +354,18 @@ for i in 01 02; do at "$HF" resume "$(cx $i)" --silent >/dev/null 2>>"$T/open.er
 wins=$(jq -r '.[].window' "$HF/.local/registry.json" | sort -u | paste -sd' ' -)
 check "no groups, Codex: both resumed tabs are in one window ($wins)" [ "$(jq '[.[] | select(.closed == null and .window != null)] | length' "$HF/.local/registry.json") $(printf '%s' "$wins" | wc -w | tr -d ' ')" = "2 1" ]
 check "no groups, Codex: not the window in front" [ "$wins" != w77 ]
+check "no groups, Codex: the window is named after the home" [ "$(cat "$TERM_FAKE_DIR/wtitle/$wins")" = fam ]
+# with groups, an entry without a recorded group: its folder's group gives the window and the window's name
+reset; machine
+jq -n --arg a "$(cx 03)" --arg d "$WX" '[{session_id: $a, kind: "codex", tty: null, pid: null, tab: null, cwd: $d, issue: null, role: "worker", match: $a,
+  resume: ("cd \u0027" + $d + "\u0027 && codex resume " + $a), opened: "x", closed: "x"}]' > "$HF/.local/registry.json"
+at "$HF" resume "$(cx 03)" --silent >/dev/null 2>>"$T/open.err"
+w=$(jq -r '.[0].window' "$HF/.local/registry.json")
+check "Codex in a group's folder: the window has the group's name" [ "$(cat "$TERM_FAKE_DIR/wtitle/$w")" = Ex ]
+b=$(opened "$HT" "$WX" --issue 5)
+check "Codex in a group's folder: another home's tab of that group joins it" [ "$(win_of "$b")" = "$w" ]
+at "$HF" open "$HF" --issue 6 >/dev/null 2>&1
+check "Codex in a group's folder: the name stays" [ "$(cat "$TERM_FAKE_DIR/wtitle/$w")" = Ex ]
 reset; a=$(opened "$HF" "$HF" --issue 1)
 # the pane to split closed meanwhile: a tab in the window it was in, never in the one in front
 raw() { /bin/bash -c 'TERM_SH_LIB=1; . "$0"; c=$(launch_command "cd /tmp && claude"); be_open "$c" "$1"' "$TERM_SH" "$1"; }

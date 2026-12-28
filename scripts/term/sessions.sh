@@ -604,13 +604,16 @@ name_tab() { # name_tab <session id> <tty> <tab id> [survey rows]: after a launc
   names_on || return 0
   tmux_pane "$tab" >/dev/null && return 0   # a tmux pane has no window or tab title of its own
   p=$(entry_place "$sid")
-  if [ -n "$p" ]; then wn=$(place_title "$p"); else p=general; wn=$(home_title); fi   # no place: this home's own window
+  # an entry without a group (a resumed Codex tab): the place its window was chosen by, from the rows
+  [ -n "$p" ] || p=$(printf '%s\n' "${4:-}" | jq -r --arg t "$tty" 'select(.tty == $t) | .place // .group // .folder_group // empty' 2>/dev/null | head -1)
+  if [ -n "$p" ] && { [ "$p" != general ] || machine_on || [ -n "$(local_cfg term.groups)" ]; }; then wn=$(place_title "$p")
+  else p=general; wn=$(home_title); fi   # no place: this home's own window
   # a window that holds tabs of another place is not renamed after this one (a misplaced tab never renames its window)
   # nor is one whose tabs could not be read
   if [ -z "${4:-}" ]; then wn="-"
   elif [ "$wn" != "-" ] && { machine_on || [ "$p" = general ]; } && printf '%s\n' "$4" | jq -es --arg t "$tty" --arg p "$p" '
       (map(select(.tty == $t)) | .[0].window) as $w | $w != null and any(.[]; .window == $w and .sure and .kind != "shell"
-        and (.place // .group) != null and (.place // .group) != $p)' >/dev/null 2>&1; then
+        and (.place // .group // .folder_group) != null and (.place // .group // .folder_group) != $p)' >/dev/null 2>&1; then
     note "window of tab $tty holds tabs of another place: not named '$wn'"; wn="-"
   fi
   tn=$(session_name "$sid"); [ -n "$tn" ] || tn="-"

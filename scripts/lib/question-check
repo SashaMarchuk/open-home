@@ -12,7 +12,8 @@ ask tool, and voice turns; never an agent's words and never a tool's output. Onl
 of QC_FOLDERS (globs) are opened past their first lines, so the content of another home stays out.
 A small model names the turn and quotes it; this script checks that the quote stands in that turn and that the
 turn is newer than the question. A quote that is not there is thrown away.
-Files (.local/questions/): read-until, marks.jsonl, check.log. read-until moves only after a complete read.
+Files (.local/questions/): read-until, marks.jsonl, check.log. A check reads up to one minute ago; read-until moves
+there only after a complete read.
 --days N reads the last N days again, moves nothing, and counts what the hourly check had read and not marked.
 Settings come from scripts/questions as QC_* variables.
 Exit: 0 ok, 1 the quote is not there, 2 usage, 3 no model or no usable answer from it, 5 a record not readable.
@@ -26,6 +27,7 @@ MARKS, READ, LOG = (os.path.join(STATE, n) for n in ("marks.jsonl", "read-until"
 CHUNK = 60_000   # characters of turns in one model call
 FIRST = 500      # characters of a session's first message: in a launched session it is an agent's brief
 FIRST_DAYS = 14  # how far back the first check reads
+LAG = int(E("QUESTIONS_CHECK_LAG") or 60)  # seconds: a check reads up to this long ago, so a message still being written waits for the next one
 NOT_OWNER = ("<task-notification>", "<system-reminder>", "<local-command", "<command-", "<cross-session-message",
              "[Request interrupted", "Caveat:", "# AGENTS.md", "<environment_context>", "<realtime_delegation>",
              "<user_instructions>")
@@ -243,7 +245,7 @@ def run(argv):
             model = argv[1]
         argv = argv[2:]
     questions = {q["id"]: q for q in json.load(sys.stdin)}
-    now = stamp(datetime.datetime.now().timestamp())
+    now = stamp(datetime.datetime.now().timestamp() - LAG)
     try:
         with open(READ, encoding="utf-8") as f:
             read = f.read().strip()

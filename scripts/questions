@@ -125,7 +125,7 @@ read_questions() { # -> a JSON array of every question on the labelled and the r
 load() { local m='{}'
   DATA=$(read_questions) || die 6 "cannot read the questions of $HOME_REPO on GitHub; this is not an empty list"
   [ ! -s "$HOME_ROOT/.local/questions/marks.jsonl" ] || m=$("$HERE/lib/question-check" marks) || m='{}'
-  DATA=$(printf '%s\n%s' "$DATA" "$m" | jq -sc '.[1] as $m | def mark: .maybe = (if .open then ($m[.short] // $m[.full] // [] | last) else null end); .[0] | .questions |= map(mark) | .others |= map(mark)') || die 6 "cannot read the marks in .local/questions/marks.jsonl"
+  DATA=$(printf '%s\n%s' "$DATA" "$m" | jq -sc '.[1] as $m | def mark: .maybe = (if .open then ($m[.short] // $m[.full] // [] | max_by(.at)) else null end); .[0] | .questions |= map(mark) | .others |= map(mark)') || die 6 "cannot read the marks in .local/questions/marks.jsonl"
 }
 unsent() { ls "$HOME_ROOT/.local/unsent/"*.retry 2>/dev/null | grep -c .; }
 get() { printf '%s' "$DATA" | jq -r "$@"; }

@@ -7,7 +7,7 @@ SRC=$(cd "$(dirname "$0")/../.." && pwd -P)
 T=$(mktemp -d "${TMPDIR:-/tmp}/question-file-test.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
 T=$(cd "$T" && pwd -P)
-export PATH="$SRC/scripts/tests/stubs:$PATH" GH_STUB_DIR="$T/gh" HOME_LOG_SETTLE=0 CODEX_HOME="$T/codex"
+export PATH="$SRC/scripts/tests/stubs:$PATH" GH_STUB_DIR="$T/gh" HOME_LOG_SETTLE=0 CODEX_HOME="$T/codex" QUESTIONS_CHECK_LAG=0
 unset CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID CLAUDECODE GH_CONFIG_DIR HOME_ROOT HOME_REPO
 H="$T/home"; mkdir -p "$H/.local" "$GH_STUB_DIR" "$T/chats/p" "$T/out"; cp -R "$SRC/scripts" "$SRC/templates" "$H/"; git -C "$H" init -q
 printf 'repo=test/home\nlabels.needs_owner=needs-test\ntranscripts.paths=%s\nquestions.check_command=%s\n' "$T/chats" "$T/model" > "$H/home.config"
@@ -68,7 +68,8 @@ chat s-mine "$H" '("Paint it green, please" as $x | '"$typed"'), {type: "user", 
   {type: "user", toolUseResult: {answers: {"Flat or round brush?": "Round"}}, message: {content: []}}'
 chat s-other "$T/elsewhere" '"SECRET of another home" as $x | '"$typed"
 model "[{\"id\": \"$q\", \"turn\": 0, \"quote\": \"paint it red\", \"verdict\": \"answered\", \"answer\": \"Red\"}]"
-eq "check runs" "$(rc "$QS" check)" 0
+c=$(calls); QUESTIONS_CHECK_LAG=60 "$QS" check > "$T/out/o"; eq "a message of the last minute waits for the next check" "$(calls)" "$c"
+eq "check runs, and reads it" "$(rc "$QS" check)" 0
 check "the owner's words reach the model: typed, typed while busy, the ask tool" sh -c 'grep -q "Paint it green" "$1" && grep -q "typed while busy" "$1" && grep -q "ANSWER: Round" "$1"' _ "$T/out/prompt"
 check "nobody else's words do" no grep -qE "TOOL OUTPUT|NOTICE|SUBAGENT|ASSISTANT" "$T/out/prompt"
 check "a folder outside this home is not read" no grep -q SECRET "$T/out/prompt"
@@ -84,6 +85,8 @@ check "the mark stands in the file" grep -q 'maybe answered\*\*.*Paint it GREEN'
 check "the count line says so" sh -c '"$1" count | grep -q "1 maybe answered already"' _ "$QS"
 model "[{\"id\": \"$q2\", \"turn\": $round, \"quote\": \"Round\", \"verdict\": \"answered\", \"answer\": \"Round\"}, {\"id\": \"$q\", \"turn\": $green, \"quote\": \"green\", \"verdict\": \"answered\", \"answer\": \"Green\"}]"
 "$QS" check --days 7 --model big > "$T/out/o"; check "the weekly look counts what the hourly one missed" grep -q "1 marked, 0 thrown away, 1 missed by the hourly check" "$T/out/o"
+jq -c --arg q "$q" 'select(.id == $q) | .at = "2026-01-01T00:00:00Z" | .quote = "an older word"' "$H/.local/questions/marks.jsonl" | head -1 > "$T/older"; cat "$T/older" >> "$H/.local/questions/marks.jsonl"
+check "an older turn found later does not hide the newer one" sh -c '"$1" list | grep "^$2 " | grep -q "Paint it GREEN"' _ "$QS" "$q"
 "$QS" dismiss "$q2" >/dev/null; check "dismiss takes the mark off" sh -c '! "$1" list | grep "^$2 " | grep -q "maybe answered"' _ "$QS" "$q2"
 "$QS" check --days 7 > "$T/out/o"; check "and it does not come back" grep -q " 0 marked" "$T/out/o"
 eq "dismiss without a mark" "$(rc "$QS" dismiss "$q2")" 2

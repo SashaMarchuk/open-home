@@ -232,7 +232,10 @@ def words(s):
 
 
 def holds(turn, quote):
-    return words(quote).strip() != "" and words(quote) in words(turn["text"])
+    said = words(quote)
+    if quote.endswith("…") and len(quote) > LINE:   # one_line cut it, in a text without spaces inside a word
+        said = said.rstrip()
+    return said.strip() != "" and said in words(turn["text"])
 
 
 def events():
@@ -360,6 +363,7 @@ def run(argv):
     chunks = chunks[:len(chunks) - left]
     old = {(e["id"], e["session"], end(e)) for e in events() if "id" in e}
     before = set(old)
+    unclear = {(i, e["session"], end(e)) for i, es in in_force().items() for e in es if e["verdict"] == "unclear"}
     new, thrown = [], 0
     for c in chunks:
         for g in ask_model(f"# Open questions\n\n{listed}\n\n# What the owner said\n\n" + "\n\n".join(b for b, _ in c), model):
@@ -375,8 +379,11 @@ def run(argv):
             sure = g.get("verdict") == "answered" and (t["kind"] == "ask" or t["kind"] == "voice" and len(WORD.findall(quote)) > 1)
             mark = {"id": q["id"], "verdict": "answered" if sure else "unclear", "session": t["session"], "at": t["at"],
                     "quote": one_line(quote), "answer": one_line(g.get("answer") or ""), "by": "weekly" if days else "hourly", "end": end(t)}
-            if (mark["id"], mark["session"], mark["end"]) not in old:
-                old.add((mark["id"], mark["session"], mark["end"]))
+            key = (mark["id"], mark["session"], mark["end"])
+            # a later piece of a long turn can hold the clear decision; a dismissed mark is not in force and stays away
+            if key not in old or sure and key in unclear:
+                old.add(key)
+                (unclear.discard if sure else unclear.add)(key)
                 new.append(mark)
                 append(MARKS, json.dumps(mark, ensure_ascii=False))
                 # printed now: a later call that fails does not hide it

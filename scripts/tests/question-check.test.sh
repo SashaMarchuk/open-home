@@ -83,7 +83,11 @@ printf '#!/bin/bash\ncat > "%s/p"\necho x >> "%s"\n[ "$(grep -c x "%s")" != 2 ] 
 eq "the second call fails: exit 3" "$(rc "$QS" check)" 3; check "the time does not move" no test -e "$S/read-until"; k=$(calls)
 "$QS" check > "$T/out/o"; total=$(sed -n 's/.* \([0-9]*\) model call(s).*/\1/p' "$T/out/o"); full=$(( $(calls) - k ))
 again; model '[]'; "$QS" check > "$T/out/o"; all=$(calls); eq "the part that was read is not paid for again" "$full $total" "$((all - 1)) $((all - 1))"
-rec s-big 'typed("b"), (range(12) | asked("Lid \(.)?"; "filler words " * 3800 + "end \(.)"))'
+rm "$T/chats/p/s-one.jsonl"; rec s-big '("filler words " * 6000 + "the lid stays open") as $x | typed("b"), asked("Lid?"; $x)'
+again; printf '#!/bin/bash\ncat > "%s/p"\nif grep -q "stays open" "%s/p"; then cat <<"A"\n%s\nA\nelse cat <<"A"\n%s\nA\nfi\n' "$T/out" "$T/out" "$(says "$q" 1 "the lid stays open")" "$(says "$q" 1 "filler words" | jq -c '.[0].verdict = "unclear"')" > "$T/model"
+"$QS" check > "$T/out/o"; check "a clear decision in a later piece wins over an unclear one" sh -c 'grep -q "^UNCLEAR" "$1" && grep -q "^ANSWERED" "$1" && "$2" list | grep "^$3 " | grep -q "the lid stays open"' _ "$T/out/o" "$QS" "$q"
+"$QS" dismiss "$q" >/dev/null; "$QS" check --days 7 > "$T/out/o"; check "dismissed, it does not come back" grep -q " 0 marked" "$T/out/o"
+model '[]'; rec s-big 'typed("b"), (range(12) | asked("Lid \(.)?"; "filler words " * 3800 + "end \(.)"))'
 again; "$QS" check > "$T/out/o"; eq "one hourly check has a limit" "$(calls)" 10; check "and says what is left" grep -q "2 part(s) left for the next check" "$T/out/o"
 "$QS" check > "$T/out/o"; eq "the next one reads the rest" "$(calls)" 12; check "then the time moves" test -e "$S/read-until"
 
@@ -93,6 +97,9 @@ eq "one checked: line" "$(grep -c '^checked: ' "$T/out/o")" 1; check "it is the 
 eq "a mark is four lines" "$(grep -c . "$T/out/o")" 5
 check "no control characters" python3 -c 'import sys,unicodedata; sys.exit(any(unicodedata.category(c)[0] == "C" and c != "\n" for c in open(sys.argv[1], encoding="utf-8").read()))' "$T/out/o"
 check "limited length" sh -c '[ "$(awk "{ if (length(\$0) > m) m = length(\$0) } END { print m }" "$1")" -lt 400 ]' _ "$T/out/o"
+rec s-one 'typed("b"), asked("Which colour?"; "緑" * 500)'; again; model "$(says "$q" 1 "$(printf '緑%.0s' $(seq 500))")"; "$QS" check > "$T/out/long"
+eq "a cut quote without spaces still proves the turn" "$(rc "$QS" said s-one "$NOW" "$(sed -n 's/.* in session s-one: "\(.*\)"$/\1/p' "$T/out/long")")" 0
+eq "a short one with that sign does not" "$(rc "$QS" said s-one "$NOW" "緑…")" 1
 check "the line tools/dreams/weekly reads" sh -c '"$1" check --days 7 --model big | grep -Eq "^checked: .* [0-9]+ marked, .* [0-9]+ missed by the hourly check"' _ "$QS"
 
 # ---------------------------------------------------------------- 6 folders

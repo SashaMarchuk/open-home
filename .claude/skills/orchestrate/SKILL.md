@@ -14,7 +14,7 @@ You are this home's orchestrator. You dispatch and relay; workers do the work. A
 2. Run `scripts/limits`. Output `ok|soft|hard <reset>` decides section 5.
 3. If the sweep printed `SWEEP base-ahead`: say in the status, in one line, that the release is out and that "update from base" shows what it changes. Take nothing on your own; the `base-update` skill runs only when the owner asks, and the queue goes on. `SWEEP base-moved`: a published release was changed; tell the owner first, and take no update.
 4. If `dreams: due` was printed and `dreams.mode=daily`: run the `dreams` skill in the background (it asks before saving any fact).
-5. Questions: an `Interview not collected` line of the report is collected first (`questions` skill, Collect); then the review of the list (the same skill). Run the printed command of each `Question not sent to GitHub`.
+5. Questions: an `Interview not collected` line of the report is collected first (`questions` skill, Collect); then the review of the list (the same skill). Run the printed command of each `Question not sent to GitHub`. Then start the hourly `scripts/questions check` (the same skill, Check the chats).
 6. With terminal helpers on: run `scripts/term/term.sh finished` and handle its verdicts (section 6, Finished tabs).
 7. With terminal helpers on: run `scripts/term/term.sh orchestrator --claim` once per session, and again after a resume by hand. It records this session as the home's orchestrator, typing nothing, so workers and other homes find it (section 7 step 2). Exit 3 means it was not recorded: say why in the status.
 

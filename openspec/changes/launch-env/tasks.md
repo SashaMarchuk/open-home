@@ -1,0 +1,3 @@
+- [x] `launch.env` in `scripts/term/term.sh`, applied to every launch
+- [x] Tests in `scripts/tests/term.test.sh`
+- [x] README, release note

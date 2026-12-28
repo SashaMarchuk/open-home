@@ -64,12 +64,14 @@ issue() { # issue <n> <last marker state|-> [label...] [--repo O/R]: write one i
   # A final record comes with what close reads after it: the comment's time, an idle session file and a transcript
   # with nothing after the final (the tab of the last new_tab).
   # OLD_Q puts an old one-line question into that comment.
+  # OLD_H adds a line below the marker.
   # The comment is of the run ISSUE_RUN, else of the session new_tab opened last (a worker's run id is its session id).
   local n=$1 st=$2 repo=test/home labels="[]" body; shift 2
   if [ "${1:-}" = --repo ]; then repo=$2; shift 2; fi
   [ $# -gt 0 ] && labels=$(printf '%s\n' "$@" | jq -R . | jq -sc .)
   body="<!-- home-log run=${ISSUE_RUN:-${SID:-run-$n}} state=$st -->${OLD_Q:+
-- Open question for the owner: $OLD_Q}"
+- Open question for the owner: $OLD_Q}${OLD_H:+
+$OLD_H}"
   mkdir -p "$GH_STUB_DIR/${repo%%/*}__${repo#*/}/issues"
   jq -n --argjson n "$n" --arg st "$st" --arg body "$body" --argjson labels "$labels" --arg at "$FINAL_AT" \
     '{number: $n, title: "t", body: "", state: "open", state_reason: null, labels: $labels, created_at: "x", updated_at: "x",
@@ -381,6 +383,13 @@ check "r8 only another run's final comment on the issue -> refused" [ "$(rc_of t
 check "r8 the refusal names the other run's final" grep -q "of another run" "$T/err"
 check "r8 nothing typed for another run's final" [ -z "$(keys)" ]
 check "r8 that session is left running" alive "$PID"
+reset; new_tab --issue 12; ISSUE_RUN=made-by-hand OLD_H="- session: $SID" issue 12 final
+check "r8 a final under another run id that names this session -> closed" ts close "$TTY"
+reset; new_tab --issue 12; ISSUE_RUN=$SID-build issue 12 final
+check "r8 a final under this session's id with a word added -> closed" ts close "$TTY"
+reset; new_tab --issue 12; ISSUE_RUN=made-by-hand OLD_H="
+- session: $SID" issue 12 final
+check "r8 a line of the report below the header names nothing -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
 reset; new_tab --issue 12; issue 12 final; dialog 1
 check "r8 open question -> refused" [ "$(rc_of ts close "$TTY")" = 3 ]
 reset; new_tab --issue 12; issue 12 final; put box "unsent note"

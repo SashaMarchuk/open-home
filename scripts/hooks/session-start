@@ -88,9 +88,17 @@ for f in .local/unsent/*.retry; do [ ! -f "$f" ] || echo "Question not sent to G
 i=0; while kill -0 "$dp" 2>/dev/null && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
 if kill -0 "$dp" 2>/dev/null; then kill "$dp" 2>/dev/null; echo "due: timed out (run scripts/home-due)"
 elif [ -s .local/due.out ]; then echo "Due (the orchestrator moves these with scripts/home-due --apply):"; sed -n '1,12p' .local/due.out; fi
-( "$HERE/home-sweep" > "$HOME_ROOT/.local/sweep.out" 2>/dev/null ) & sp=$!
-i=0; while kill -0 "$sp" 2>/dev/null && [ $i -lt 40 ]; do sleep 1; i=$((i + 1)); done
-if kill -0 "$sp" 2>/dev/null; then kill "$sp" 2>/dev/null; echo "sweep: timed out (run scripts/home-sweep)"; fi
+# The sweep gets 40 seconds here. A slower one goes on in the background and its result stands in the next report;
+# this one then shows the last complete sweep with its time. One sweep at a time: a file younger than 10 minutes is one.
+SW="$HOME_ROOT/.local/sweep"
+if [ -z "$(find "$SW.new" -mmin -10 2>/dev/null)" ]; then
+  : > "$SW.new"
+  ( if "$HERE/lib/limited" 540 "$HERE/home-sweep" > "$SW.part" 2>/dev/null; then mv "$SW.part" "$SW.out"; fi; rm -f "$SW.new" "$SW.part" ) </dev/null >/dev/null 2>&1 &
+fi
+i=0; while [ -e "$SW.new" ] && [ $i -lt "${HOME_SWEEP_WAIT:-40}" ]; do sleep 1; i=$((i + 1)); done
+if [ -e "$SW.new" ] && [ -f "$SW.out" ]; then echo "sweep: still running; the findings below are of $(date -r "$SW.out" '+%Y-%m-%d %H:%M')"
+elif [ -e "$SW.new" ]; then echo "sweep: still running, nothing is known yet (its findings will stand in .local/sweep.out)"
+elif [ ! -f "$SW.out" ] || [ -n "$(find "$SW.out" -mmin +10 2>/dev/null)" ]; then echo "sweep: it did not finish (run scripts/home-sweep)"; fi
 # base-ahead, base-moved and drift lines always show; up to 12 other findings follow (question-closed is counted above already).
 [ -s .local/sweep.out ] && { echo "Sweep:"; grep -E '^SWEEP (base-ahead|base-moved|drift) ' .local/sweep.out; grep -vE '^SWEEP (base-ahead|base-moved|drift|question-closed) ' .local/sweep.out | sed -n '1,12p'; }
 recs_off

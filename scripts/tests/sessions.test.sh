@@ -609,6 +609,8 @@ rm -rf "$(tabdir ttyw1)" "$TERM_FAKE_DIR/proc/801" "$TERM_FAKE_DIR/proc/5801"   
 out=$(ts thaw latest)
 check "thaw: an entry that was not closed is skipped" grep -q "^SKIP $S1: it was not closed (kept:busy)" <<<"$out"
 check "thaw: an entry that was not closed is never launched" [ -z "$(launch_of "$S1")" ]
+frozen_main; : > "$TERM_FAKE_DIR/open-lost"; : > "$TERM_FAKE_DIR/no-agent"; ts thaw latest --group g2 > "$T/out" 2>/dev/null; rm -f "$TERM_FAKE_DIR/open-lost" "$TERM_FAKE_DIR/no-agent"
+check "thaw: a tab whose session is not found is never called not opened" sh -c 'grep -q "^FAILED .*term.sh survey" "$1" && ! grep -q "did not open" "$1"' _ "$T/out"
 frozen_main
 printf '5' > "$TERM_FAKE_DIR/mem_free"
 check "thaw: low memory stops the run (exit 3)" [ "$(rc_of ts thaw latest)" = 3 ]

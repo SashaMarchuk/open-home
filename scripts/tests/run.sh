@@ -239,6 +239,21 @@ if sel home-log; then
   ! gh api "repos/test/hl/issues/$na/comments" --jq '.[0].body' | grep -q 'Open question for the owner' \
     && [ -z "$(gh api "repos/test/hl/issues/$na" --jq '[.labels[].name]|join(",")')" ] \
     && ok || bad "finish must drop an old one-line question whose owner label was removed (answered)"
+  # a run takes its own released claim again, also after another run finished the issue; its finish counts
+  "$HL" new --title "Taken again" --body "d" --ready >/dev/null; k=$(gh api 'repos/test/hl/issues?state=open' --jq '[.[]|select(.title=="Taken again")][0].number')
+  "$HL" start "$k" --run-id back >/dev/null; "$HL" finish "$k" --run-id back --release "gone" >/dev/null
+  "$HL" start "$k" --run-id mid >/dev/null; "$HL" finish "$k" --run-id mid --text ok >/dev/null; gh api -X PATCH "repos/test/hl/issues/$k" -f state=open >/dev/null
+  expect "a released run claims its issue again" 0 "$HL" start "$k" --run-id back
+  expect "and finishes it, though another run had finished before" 0 "$HL" finish "$k" --run-id back --text done
+  last() { gh api "repos/test/hl/issues/$k/comments" --jq '[.[]|select(.body|startswith("<!-- home-log run=back"))][0]'; }
+  t1=$(last | jq -r .updated_at); sleep 1.1; expect "a finish again" 0 "$HL" finish "$k" --run-id back --text done; t2=$(last | jq -r .updated_at)
+  [[ "$t2" > "$t1" ]] && ok || bad "a finish again must renew the time of the final record ($t1, $t2)"
+  # a run id that is not the session's own: the record names the session, and the resume line resumes it
+  "$HL" new --title "By hand" --body "d" --ready >/dev/null; k=$(gh api 'repos/test/hl/issues?state=open' --jq '[.[]|select(.title=="By hand")][0].number')
+  CLAUDECODE=1 CLAUDE_CODE_SESSION_ID=sess-1 "$HL" start "$k" --run-id by-hand >/dev/null
+  CLAUDECODE=1 CLAUDE_CODE_SESSION_ID=sess-2 "$HL" checkpoint "$k" --run-id by-hand --text x >/dev/null
+  b=$(gh api "repos/test/hl/issues/$k/comments" --jq '.[0].body')
+  printf '%s\n' "$b" | grep -qx -- '- session: sess-1' && printf '%s\n' "$b" | grep -q -- '--resume sess-1$' && ok || bad "a record under another run id must name its session: $b"
 fi
 
 # ---------------------------------------------------------------- options
@@ -354,6 +369,21 @@ if sel sweep; then
   "$HL" finish 5 --run-id q --clear-question >/dev/null
   out6=$(cd "$H" && scripts/home-sweep)
   printf '%s\n' "$out6" | grep -q 'question-closed' && bad "sweep must not report a cleared question: $out6" || ok
+  # The comments of all issues come in batches: no call for each issue, and a failed read is never a finding.
+  for i in $(seq 30); do "$HL" new --title "many $i" --body x --ready >/dev/null; gh api -X PATCH "repos/test/sw/issues/$((i + 5))" -f state=closed >/dev/null; done
+  c0=$(wc -l < "$GH_STUB_DIR/calls.log"); out7=$(cd "$H" && scripts/home-sweep)
+  [ "$(printf '%s\n' "$out7" | grep -c '^SWEEP closed-no-final')" = 31 ] && ok || bad "sweep must report every closed issue without a final: $out7"
+  [ "$(tail -n +"$((c0 + 1))" "$GH_STUB_DIR/calls.log" | grep -c '/comments')" = 0 ] && ok || bad "sweep must not read the comments issue by issue"
+  c0=$(wc -l < "$GH_STUB_DIR/calls.log"); (cd "$H" && scripts/home-sweep) >/dev/null
+  [ "$(tail -n +"$((c0 + 1))" "$GH_STUB_DIR/calls.log" | grep -c '"-X"')" = 0 ] && ok || bad "a second sweep must not set the same labels again"
+  out7=$(cd "$H" && GH_STUB_FAIL_MATCH=graphql GH_STUB_FAIL_MESSAGE='gh: bad gateway' scripts/home-sweep)
+  [ "$out7" = 'SWEEP gh-failed test/sw gh: bad gateway' ] && ok || bad "comments that cannot be read: said, and no other finding: $out7"
+  jq '.comments = (.comments + [range(120) | {id: (900000 + .), body: "talk", author: "owner", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"}])' "$GH_STUB_DIR/test__sw/issues/2.json" > "$T/i2" && mv "$T/i2" "$GH_STUB_DIR/test__sw/issues/2.json"
+  (cd "$H" && scripts/home-sweep) | grep -q 'closed-no-final test/sw#2$' && bad "a final record under more than 100 later comments must count" || ok
+  # a claim older than 100 comments counts, also when another run's final record is among the newest
+  printf 'sweep.stale_hours=24\n' >> "$H/home.config"
+  jq '.comments = ([.comments[] | select(.body | test("state=active")) | .updated_at = (now | todate)] + [range(120) | {id: (900000 + .), body: (if . == 119 then "<!-- home-log run=z state=final -->" else "talk" end), author: "owner", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"}])' "$GH_STUB_DIR/test__sw/issues/4.json" > "$T/i4" && mv "$T/i4" "$GH_STUB_DIR/test__sw/issues/4.json"
+  out8=$(cd "$H" && scripts/home-sweep); printf '%s\n' "$out8" | grep -q 'stale-claim test/sw#4' && bad "sweep must read a claim under more than 100 later comments: $out8" || ok
   # session-start: base-ahead and drift always show, then at most 12 other lines; limits line shows the verdict.
   H="$T/ss"; mkhome "$H" test/ss
   { for i in $(seq 1 15); do echo "SWEEP stale-claim test/ss#$i silent for 9h"; done
@@ -364,6 +394,16 @@ if sel sweep; then
   printf '%s\n' "$ss" | grep -qx 'SWEEP drift test/ss scripts/' && ok || bad "session-start must show drift past 12 lines"
   [ "$(printf '%s\n' "$ss" | grep -c '^SWEEP stale-claim')" = 12 ] && ok || bad "session-start must cap other sweep lines at 12"
   printf '%s\n' "$ss" | grep -qx 'limits: none (ok)' && ok || bad "session-start limits line must show the verdict: $ss"
+  # A slow sweep goes on in the background: the report shows the last complete one with its time, the next report the new one.
+  printf '#!/bin/sh\nsleep 4\necho "SWEEP stale-claim test/ss#99 silent for 9h"\n' > "$H/scripts/home-sweep"
+  ss=$(echo '{}' | HOME_SWEEP_WAIT=1 "$H/scripts/hooks/session-start" 2>&1)
+  printf '%s\n' "$ss" | grep -q '^sweep: still running; the findings below are of 20' && printf '%s\n' "$ss" | grep -q 'SWEEP stale-claim test/ss#1 ' && ! printf '%s\n' "$ss" | grep -q 'Terminated\|#99' && ok || bad "session-start must show the last complete sweep: $ss"
+  i=0; while [ -e "$H/.local/sweep.new" ] && [ $i -lt 20 ]; do sleep 1; i=$((i + 1)); done
+  grep -q '#99 ' "$H/.local/sweep.out" && ok || bad "the slow sweep must finish in the background"
+  rm -f "$H/.local/sweep.out"; ss=$(echo '{}' | HOME_SWEEP_WAIT=1 "$H/scripts/hooks/session-start" 2>&1)
+  printf '%s\n' "$ss" | grep -q '^sweep: still running, nothing is known yet' && ok || bad "session-start without an earlier sweep must say that nothing is known: $ss"
+  i=0; while [ -e "$H/.local/sweep.new" ] && [ $i -lt 20 ]; do sleep 1; i=$((i + 1)); done
+  printf '#!/bin/sh\ncat "%s"\n' "$T/sweep-lines" > "$H/scripts/home-sweep"
   # Owner questions: one count line; the sweep's question-closed lines are not repeated.
   gh api -X POST repos/test/ss/issues -f title="Open ask" -f body=x -f 'labels[]=needs-test' >/dev/null
   gh api -X POST repos/test/ss/issues -f title="Kept ask" -f body=x -f 'labels[]=needs-test' >/dev/null

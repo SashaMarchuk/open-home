@@ -324,6 +324,26 @@ check "made, not found: exit 5, so reopen does not start it again" [ "$(rc_of at
 check "made, not found: it never says that nothing was opened" grep -q "look for session .* before you run this again" "$T/err"
 check "made, not found: it does not say 'run it again'" not grep -q "nothing was opened" "$T/err"
 rm -f "$TERM_FAKE_DIR/open-lost" "$TERM_FAKE_DIR/no-agent"
+# a resumed session is found by the id it was started with, never by one that another session's brief names
+at "$HF" open "$HF" --issue 7 >"$T/out" 2>"$T/err"; read -r s t p < "$T/out"
+ended() { rm -rf "$TERM_FAKE_DIR/proc/$p"; printf closed > "$(tabdir "$t")/mode"; jq --arg s "$s" 'map(if .session_id == $s then .closed = "2026-01-01T00:00:00Z" else . end)' "$HF/.local/registry.json" > "$T/reg" && cp "$T/reg" "$HF/.local/registry.json"; }
+ended; hand_tab ttya1 11 "$WO" w8; printf 'claude --session-id 00000000-0000-4000-8000-000000000001 look at --resume %s' "$s" > "$TERM_FAKE_DIR/proc/11/cmd"
+: > "$TERM_FAKE_DIR/open-lost"; check "resume, not read back: exit 0" [ "$(rc_of at "$HF" resume "$s")" = 0 ]; rm -f "$TERM_FAKE_DIR/open-lost"
+check "and never the tab whose brief names the session" [ "$(jq -r --arg s "$s" '.[] | select(.session_id == $s) | .tty != "ttya1" and .pid != 11' "$HF/.local/registry.json")" = true ]
+read -r s t p < "$T/out"; ended; hand_tab ttya2 12 "$WO" w8; printf 'claude --model opus --resume %s' "$s" > "$TERM_FAKE_DIR/proc/12/cmd"; n=$(tabs_n)
+check "resume of a session that runs in another tab: refused" [ "$(rc_of at "$HF" resume "$s") $(tabs_n)" = "3 $n" ]
+check "it names that tab" grep -q "runs already (PID 12 on ttya2)" "$T/err"
+mkdir -p "$TERM_FAKE_DIR/profiles/p/sessions"; echo '{"pid": 12, "sessionId": "00000000-0000-4000-8000-000000000002", "cwd": "/x", "status": "idle"}' > "$TERM_FAKE_DIR/profiles/p/sessions/12.json"
+check "a process that went on under another id does not run it" [ "$(rc_of at "$HF" resume "$s")" = 0 ]
+# launch.env: names that would move every new session are refused, before a worktree or an entry is made
+WG="$T/work/repo"; mkdir -p "$WG"; git -C "$WG" init -q; git -C "$WG" -c user.name=t -c user.email=t@localhost commit -q --allow-empty -m one
+for v in HOME_ROOT=x HOME=x PATH=/x SHELL=/x CLAUDE_CONFIG_DIR=x CODEX_HOME=x GH_TOKEN=x GH_CONFIG_DIR=x ANTHROPIC_MODEL=x MY_TOKEN=x api_key=x A_SECRET_B=x TAB_A=1,HOME_ROOT=x 'TAB_A=$(id)'; do
+  machine "launch.env=$v"; n=$(jq length "$HF/.local/registry.json")
+  check "launch.env=$v: refused, no worktree, no entry" [ "$(rc_of at "$HF" open "$WG" --issue 9) $(git -C "$WG" worktree list | grep -c .) $(jq length "$HF/.local/registry.json")" = "3 1 $n" ]
+done
+check "it names the variable" sh -c 'grep -q "NAME=value" "$1"' _ "$T/err"
+machine launch.env=TAB_A=1,HOMEPAGE=x; check "other names still work" [ "$(rc_of at "$HF" open "$WG" --issue 9)" = 0 ]
+machine
 # --where only reads: it never starts the command that classifies a folder
 printf '#!/bin/bash\necho run >> "%s"\necho x\n' "$T/cls.ran" > "$T/cls"; chmod +x "$T/cls"; rm -f "$T/cls.ran"
 local_config "$HF" "term.classify=$T/cls"

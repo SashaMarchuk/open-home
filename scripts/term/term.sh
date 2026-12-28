@@ -183,7 +183,8 @@
 #   launch.profile_flag=           flag put before the profile value; empty = no profile is passed
 #   launch.profile.orchestrator / launch.profile.worker / launch.profile.service   the profile value per role
 #   launch.model                   passed as "--model <alias>" when set
-#   launch.env                     NAME=value[,NAME=value...] exported in each new tab before its command; no secrets.
+#   launch.env                     NAME=value[,NAME=value...] exported in each new tab before its command; no secrets, and
+#                                  no name that picks the home, the account or the program (HOME_ROOT, PATH, GH_*, ...).
 #                                  Not in .local/config: read from the machine's layout file, so one line serves every home
 #   term.sessions_dirs             where Claude Code writes <pid>.json per live session (see sessions.sh)
 # close reads the issue with gh (repo: --repo, else repo in home.config).
@@ -1607,12 +1608,15 @@ login_shell() { # the shell a new tab runs its launch line in: $SHELL when it is
   printf '%s\n' "$sh"
 }
 
-env_line() { # env_line <launch line> -> the line with the variables of launch.env exported first; rc 1 with a note when the key is malformed
-  local v p='[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_./:@%+-]*'
+env_line() { # env_line <launch line> -> the line with the variables of launch.env exported first; rc 1 with a note when
+  # the key is malformed or names a variable that would send the new sessions to another home, account or program
+  local v bad p='[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_./:@%+-]*'
   v=$(cfg_read_file "$LOCAL_DIR/config" launch.env) || v=$(cfg_read_file "$MACHINE_CONF" launch.env) || v=""
   [ -n "$v" ] || { printf '%s\n' "$1"; return 0; }
   printf '%s\n' "$v" | grep -Eq "^$p(,$p)*\$" ||
     { note "launch.env must be NAME=value pairs separated by commas, with plain values"; return 1; }
+  bad=$(printf '%s\n' "$v" | tr ',' '\n' | cut -d= -f1 | grep -iE '^(HOME_ROOT|HOME|PATH|SHELL|CLAUDE_CONFIG_DIR|CODEX_HOME|GH_.*|ANTHROPIC_.*|.*(TOKEN|KEY|SECRET).*)$' | tr '\n' ' ')
+  [ -z "$bad" ] || { note "launch.env may not set ${bad% }: it would change the home, the account or the program of every new session, or hold a secret"; return 1; }
   printf 'export %s; %s\n' "$(printf '%s' "$v" | tr ',' ' ')" "$1"
 }
 
@@ -1671,11 +1675,32 @@ close_signal_settings() { # close_signal_settings [<session id>] -> " --settings
     + ([(if $s == "all" then {hooks: [{type: "command", command: $v}]} else empty end),
         (if $r == "" then empty else {matcher: "compact", hooks: [{type: "command", command: $r}]} end)] | if . == [] then {} else {SessionStart: .} end))}')")"
 }
-find_launched() { # find_launched <match> <process name> -> "<tab id> <tty> <window id>" of the tab whose <process name> has <match> in
-  # its command line, within OPEN_WAIT seconds; rc 1 when there is none
+running_as() { # running_as <session id> [process name] -> "<pid> <tty>" of the process that runs that session; rc 1 when none does
+  # Only the id the process was started with counts, never one inside a brief. A process whose session file names
+  # another id by now (as after /clear) does not run it.
+  local pid tty cmd base sf
+  while read -r pid tty cmd; do
+    case "$cmd" in *"$1"*) ;; *) continue ;; esac
+    base=$(first_base "$cmd")
+    [ -z "${2:-}" ] || [ "$base" = "$2" ] || continue
+    if [ "$base" = codex ]; then
+      [ "$(printf '%s\n' "$cmd" | awk '{ for (i = 2; i < NF; i++) if ($i == "resume") { print $(i + 1); exit } }')" = "$1" ] || continue
+    else
+      [ "$base" = claude ] || [ "$base" = "$(launch_name)" ] || continue
+      [ "$(cmdline_sid "$cmd")" = "$1" ] || continue
+      if sf=$(session_of_pid "$pid"); then sf=${sf%%"$US"*}; [ -z "$sf" ] || [ "$sf" = "$1" ] || continue; fi
+    fi
+    echo "$pid $tty"; return 0
+  done <<EOF
+$(be_procs)
+EOF
+  return 1
+}
+find_launched() { # find_launched <session id> <process name> -> "<tab id> <tty> <window id>" of the tab where <process name> runs
+  # that session, within OPEN_WAIT seconds; rc 1 when there is none
   local end=$((SECONDS + OPEN_WAIT)) tty row
   while :; do
-    tty=$(be_procs | awk -v m="$1" -v n="$2" '{ k = split($3, p, "/"); if (p[k] == n && $2 != "??" && index($0, m)) { print $2; exit } }')
+    tty=$(running_as "$1" "$2"); tty=${tty#* }; [ "$tty" != "??" ] || tty=""
     [ -z "$tty" ] || { row=$(be_tabs 2>/dev/null | awk -v t="$tty" '$2 == t && !f { print; f = 1 }'); [ -z "$row" ] || { printf '%s\n' "$row"; return 0; }; }
     [ $SECONDS -lt $end ] || return 1
     be_sleep "$POLL"
@@ -1693,7 +1718,7 @@ launch_tab() { # launch_tab <sid> <command line> <match> [<window id>|new|split:
   tabcmd=$(line=$(env_line "$line") && launch_command "$line") || { reg_set "$sid" '{closed: $c}' --arg c "$(now_utc)"; die 3 "no tab was opened"; }
   out=$(be_open "$tabcmd" "${4:-new}"); rc=$?
   if [ "$rc" = 5 ]; then   # the tab was made but not read back: the session's id is in its command line, so find it by that
-    out=$(find_launched "$3" "$name") || {
+    out=$(find_launched "$sid" "$name") || {
       reg_set "$sid" '{closed: $c}' --arg c "$(now_utc)"
       die 5 "a tab was made, or may have been, but it cannot be found: look for session $sid (term.sh survey) before you run this again"
     }
@@ -1793,6 +1818,7 @@ cmd_open() {
     group_known "$group" || die 2 "unknown group '$group' (term.groups in .local/config: $(groups_list | tr '\n' ' '))"
   fi
   prefix=$(launch_prefix "$role") || exit $?
+  env_line x >/dev/null || die 3 "nothing was opened"   # before the worktree and the registry entry are made
   [ "$where" = 1 ] || check_memory
   if [ -n "$group" ] || [ -n "$(local_cfg term.groups)" ]; then
     gfrom=explicit
@@ -2072,13 +2098,16 @@ send_cancel() { # send_cancel <target>: one Esc on an open dialog, then check it
   echo "CANCELLED $T_TTY"
 }
 
+# jq: of(r) is true for a home-log comment of run r, or one that names r as its session. A session may write under a run
+# id that is not its own: then the header holds "- session: <id>"; an older record made with "<id>-<word>" counts too.
+JQ_OF='def of($r): startswith("<!-- home-log run=" + $r + " state=") or startswith("<!-- home-log run=" + $r + "-")
+  or (startswith("<!-- home-log run=") and (gsub("\r"; "") | split("\n\n")[0] | split("\n") | index(["- session: " + $r]) != null));'
 issue_state() { # issue_state <repo> <n> [run id] -> final | no-final | other-final | owner-label | unreadable-comments | unreadable-labels (rule 8; read only)
   # With a run id only that run's final comment counts: another run's final alone is other-final.
   local raw comments labels
   raw=$(gh api --paginate "repos/$1/issues/$2/comments?per_page=100" 2>/dev/null) &&
     comments=$(printf '%s' "$raw" | jq -s 'add // []' 2>/dev/null) || { echo unreadable-comments; return 0; }
-  if ! printf '%s' "$comments" | jq -e --arg r "${3:-}" 'any(.[]; .body | if $r == "" then test("^<!-- home-log run=[^ ]+ state=final -->")
-      else startswith("<!-- home-log run=" + $r + " state=final -->") end)' >/dev/null; then
+  if ! printf '%s' "$comments" | jq -e --arg r "${3:-}" "$JQ_OF"'any(.[]; .body | test("^<!-- home-log run=[^ ]+ state=final -->") and ($r == "" or of($r)))' >/dev/null; then
     [ -n "${3:-}" ] && printf '%s' "$comments" | jq -e 'any(.[]; .body | test("^<!-- home-log run=[^ ]+ state=final -->"))' >/dev/null &&
       { echo other-final; return 0; }
     echo no-final; return 0
@@ -2095,8 +2124,7 @@ final_at() { # final_at <repo> <n> [run id] -> when the newest final home-log co
   # home-log edits its claim comment into the final one, so the comment's last edit is the final record's time
   local raw
   raw=$(gh api --paginate "repos/$1/issues/$2/comments?per_page=100" 2>/dev/null) || return 1
-  printf '%s' "$raw" | jq -s -r --arg r "${3:-}" '[(add // [])[] | select(.body | if $r == "" then test("^<!-- home-log run=[^ ]+ state=final -->")
-      else startswith("<!-- home-log run=" + $r + " state=final -->") end) | (.updated_at // .created_at) | fromdateiso8601] | max // empty' 2>/dev/null |
+  printf '%s' "$raw" | jq -s -r --arg r "${3:-}" "$JQ_OF"'[(add // [])[] | select(.body | test("^<!-- home-log run=[^ ]+ state=final -->") and ($r == "" or of($r))) | (.updated_at // .created_at) | fromdateiso8601] | max // empty' 2>/dev/null |
     grep -E '^[0-9]+$'
 }
 
@@ -2610,6 +2638,8 @@ cmd_resume() {
   [ "$T_MATCH" = "$T_SID" ] || [ "$T_KIND" = codex ] || [ -n "$T_MOVED" ] || die 3 "session $T_SID was not a resumable session"
   line=$(reg_read -r --arg s "$sid" '.[] | select(.session_id == $s) | .resume // empty')
   [ -n "$line" ] || die 3 "no resume command recorded for $sid"
+  out=$(running_as "$sid") && die 3 "session $sid runs already (PID ${out%% *} on ${out#* }); not started a second time (term.sh adopt ${out#* } records its tab)"
+  env_line x >/dev/null || die 3 "nothing was opened"
   check_memory
   if [ "$silent" = 0 ] && [ -z "$msg" ]; then
     issue=$T_ISSUE; msg="You were resumed. Continue where you stopped."

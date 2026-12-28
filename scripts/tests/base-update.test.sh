@@ -285,6 +285,10 @@ printf 'base.pin=1.1\n' >> "$H/home.config"; git -C "$H" checkout -q v1.1.0 -- s
 run sh -c "cd '$H' && scripts/home-sweep"
 ! has "base-ahead" && ! has "drift" && ok || bad "sweep: quiet when on the pinned release"
 
+mkdir -p "$H/scripts/mine"; echo x > "$H/scripts/mine/tool"; git -C "$H" add scripts/mine/tool; git -C "$H" commit -q -m "a file of its own"
+run sh -c "cd '$H' && scripts/home-sweep"
+! has "drift" && ok || bad "sweep: a file the home added in a base folder is no drift"
+
 # 10a. Nothing is taken unseen: refused without a terminal, or when the reviewed commit is not the release.
 H="$T/unseen"; mkhome "$H" v1.0.0; head=$(git -C "$H" rev-parse HEAD); C13=$(git -C "$B" rev-parse 'v1.3.0^{commit}')
 still() { [ "$(git -C "$H" rev-parse HEAD)" = "$head" ] && [ -z "$(git -C "$H" status --porcelain)" ]; }

@@ -18,10 +18,11 @@
 #                          (SWEEP base-moved <repo> <releases> ...): no update is taken until that is cleared up
 # Adds the label needs-summary to closed-no-final and pr-no-final issues.
 # --same-repo (CI): only checks that need this repo's own issues.
-#   gh-failed              the issues could not be read (not logged in, no access or offline):
+#   gh-failed              the issues or their comments could not be read (not logged in, no access or offline):
 #                          SWEEP gh-failed <repo> <gh's first error line>; nothing else was checked
 # Exits 0 when there is no home.config (the base) and on any network error.
 set -u
+set -o pipefail
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 . "$HERE/lib/config"
 cfg_has_home || exit 0
@@ -40,57 +41,88 @@ epoch_of() { # ISO -> epoch (GNU and BSD date)
 NOW=$(date -u +%s)
 SINCE=$(since_iso "$LOOKBACK_DAYS")
 
-comments_of() { gh api --paginate "repos/$1/issues/$2/comments?per_page=100" 2>/dev/null | jq -s 'add // []'; }
-has_final() { # has_final <repo> <n> -> 0 when a final home-log comment exists
-  comments_of "$1" "$2" | jq -e '[.[] | select(.body | test("^<!-- home-log run=[^ ]+ state=final -->"))] | length > 0' >/dev/null
-}
-label_summary() { gh api -X POST "repos/$1/issues/$2/labels" -f "labels[]=needs-summary" >/dev/null 2>&1 || true; }
-
-# 1. Closed issues (recent) with no final comment. Issues labelled dreams are not tasks.
 gh_failed() { echo "SWEEP gh-failed $R $(grep -v '^[[:space:]]*$' "$1" | head -1)"; exit 0; }
-GHERR=$(mktemp "${TMPDIR:-/tmp}/home-sweep.XXXXXX") || exit 0
-trap 'rm -f "$GHERR"' EXIT
-CLOSED=$(gh api "repos/$R/issues?state=closed&since=$SINCE&per_page=100" 2>"$GHERR") || gh_failed "$GHERR"
-printf '%s' "$CLOSED" | jq -r '.[] | select(has("pull_request") | not) | select([.labels[].name] | index("dreams") | not) | .number' |
-while read -r n; do
-  [ -n "$n" ] || continue
-  if ! has_final "$R" "$n"; then echo "SWEEP closed-no-final $R#$n"; label_summary "$R" "$n"; fi
+D=$(mktemp -d "${TMPDIR:-/tmp}/home-sweep.XXXXXX") || exit 0
+trap 'rm -rf "$D"' EXIT
+GHERR="$D/err"
+label_summary() { # label_summary <n>: one call, and none for an issue that has the label already
+  printf '%s\n%s' "$CLOSED" "$OPEN" | jq -se --argjson n "$1" 'add | any(.[]; .number == $n and any(.labels[]; .name == "needs-summary"))' >/dev/null ||
+    gh api -X POST "repos/$R/issues/$1/labels" -f "labels[]=needs-summary" >/dev/null 2>&1 || true
+}
+
+# Everything is read first, and only then judged: a read that failed says so and nothing else, so an issue that was
+# not read is never called clean or unfinished.
+CLOSED=$(gh api --paginate "repos/$R/issues?state=closed&since=$SINCE&per_page=100" 2>"$GHERR" | jq -s 'add // []') || gh_failed "$GHERR"
+OPEN=$(gh api --paginate "repos/$R/issues?state=open&per_page=100" 2>"$GHERR" | jq -s 'add // []') || gh_failed "$GHERR"
+PULLS=$(gh api "repos/$R/pulls?state=closed&per_page=30" 2>"$GHERR") || gh_failed "$GHERR"
+# one "<pr> <n>" pair per issue that a merged pull request names anywhere in its body (bodies hold newlines)
+NAMED=$(printf '%s' "$PULLS" | jq -r --arg s "$SINCE" '.[] | select(.merged_at != null and .merged_at >= $s) | .number as $p
+      | [(.body // "") | scan("#([0-9]{1,9})(?![0-9])") | .[0] | tonumber] | unique[] | "\($p) \(.)"')
+# Issues labelled dreams are not tasks.
+DONE=$(printf '%s' "$CLOSED" | jq -r '.[] | select(has("pull_request") | not) | select([.labels[].name] | index("dreams") | not) | .number')
+CLAIMED=""; [ "$STALE_H" = 0 ] || CLAIMED=$(printf '%s' "$OPEN" | jq -r '.[] | select(has("pull_request") | not) | select([.labels[].name] | index("status:claimed")) | .number')
+HANDED=""; [ "$SAME" = 1 ] || HANDED=$(printf '%s' "$OPEN" | jq -r '.[] | select([.labels[].name] | index("status:delegated")) | .number')
+
+# The comments of all these issues, 25 issues in one call and four calls at a time -> {"<n>": {total, c: [{body, updated_at}]}}.
+# A number that is no issue (a pull request, an issue of another repo) has no entry.
+read_part() { # read_part <file with issue numbers>
+  local q
+  q=$(sed 's/.*/i&: issue(number: &) { comments(last: 100) { totalCount nodes { body updatedAt } } }/' "$1")
+  # gh exits 1 when a number is no issue, and still prints the others: only NOT_FOUND is such a case
+  gh api graphql -f "query=query { repository(owner: \"${R%%/*}\", name: \"${R#*/}\") { $q } }" > "$1.json" 2> "$1.err"
+  jq -ce 'if .data.repository != null and all(.errors[]?; .type == "NOT_FOUND") then .data.repository
+      | with_entries(select(.value != null) | {key: .key[1:], value: {total: .value.comments.totalCount, c: [.value.comments.nodes[] | {body, updated_at: .updatedAt}]}}) else empty end' \
+    "$1.json" > "$1.out" 2>/dev/null || { rm -f "$1.out"; [ -s "$1.err" ] || echo "the comments could not be read" > "$1.err"; }
+}
+printf '%s\n%s\n%s\n%s\n' "$DONE" "$CLAIMED" "$HANDED" "$(printf '%s\n' "$NAMED" | cut -d' ' -f2)" | grep -E '^[0-9]+$' | sort -un | split -l 25 - "$D/part."
+i=0
+for f in "$D"/part.??; do
+  [ -f "$f" ] || continue
+  read_part "$f" & i=$((i + 1)); [ $((i % 4)) != 0 ] || wait
+done
+wait
+for f in "$D"/part.??; do [ ! -f "$f" ] || [ -f "$f.out" ] || gh_failed "$f.err"; done
+{ echo '{}'; cat "$D"/part.??.out 2>/dev/null; } | jq -sc add > "$D/all"
+FINAL='^<!-- home-log run=[^ ]+ state=final -->'
+# an issue with more comments than one call gives: all of them, unless only a final one is looked for and it was among
+# the newest; a claimed or delegated issue is judged by a run's own comment, which can be the oldest
+for n in $(jq -r --arg f "$FINAL" --arg own " $(echo $CLAIMED $HANDED) " 'to_entries[] | select(.value.total > (.value.c | length))
+    | select((.key as $k | $own | contains(" " + $k + " ")) or (any(.value.c[]; .body | test($f)) | not)) | .key' "$D/all"); do
+  gh api --paginate "repos/$R/issues/$n/comments?per_page=100" 2>"$GHERR" | jq -s 'add // [] | map({body, updated_at})' > "$D/long" || gh_failed "$GHERR"
+  jq -c --arg n "$n" --slurpfile c "$D/long" '.[$n].c = $c[0]' "$D/all" > "$D/all.new" && mv "$D/all.new" "$D/all"
+done
+comments_of() { jq -c --arg n "$1" '.[$n].c // []' "$D/all"; }
+no_final() { jq -e --arg n "$1" --arg f "$FINAL" 'has($n) and (any(.[$n].c[]; .body | test($f)) | not)' "$D/all" >/dev/null; }
+
+# 1. Closed issues (recent) with no final comment.
+for n in $DONE; do
+  if no_final "$n"; then echo "SWEEP closed-no-final $R#$n"; label_summary "$n"; fi
 done
 NEEDS=$(cfg labels.needs_owner needs-owner)
 printf '%s' "$CLOSED" | jq -r --arg q "$NEEDS" --arg r "$R" '.[] | select(has("pull_request") | not)
   | select([.labels[].name] | index($q)) | "SWEEP question-closed \($r)#\(.number)"'
 
 # 2. Stale claims and 3. delegated issues whose child closed.
-OPEN=$(gh api "repos/$R/issues?state=open&per_page=100" 2>"$GHERR") || gh_failed "$GHERR"
-[ "$STALE_H" = 0 ] || printf '%s' "$OPEN" | jq -r '.[] | select(has("pull_request") | not) | select([.labels[].name] | index("status:claimed")) | .number' |
-while read -r n; do
-  [ -n "$n" ] || continue
-  upd=$(comments_of "$R" "$n" | jq -r '[.[] | select(.body | test("^<!-- home-log run=[^ ]+ state=active -->"))] | last | .updated_at // empty')
+for n in $CLAIMED; do
+  upd=$(comments_of "$n" | jq -r '[.[] | select(.body | test("^<!-- home-log run=[^ ]+ state=active -->"))] | last | .updated_at // empty')
   if [ -z "$upd" ]; then echo "SWEEP stale-claim $R#$n no active home-log comment"; continue; fi
   age=$(( (NOW - $(epoch_of "$upd")) / 3600 ))
   [ "$age" -ge "$STALE_H" ] && echo "SWEEP stale-claim $R#$n silent for ${age}h"
 done
-if [ "$SAME" = 0 ]; then
-  printf '%s' "$OPEN" | jq -r '.[] | select([.labels[].name] | index("status:delegated")) | .number' |
-  while read -r n; do
-    [ -n "$n" ] || continue
-    child=$(comments_of "$R" "$n" | jq -r '[.[] | select(.body | test("^<!-- home-log run=")) | .body | capture("\n- delegated: (?<c>[^\n]+)").c] | last // empty')
-    [ -n "$child" ] || continue
-    crepo=${child%#*}; cn=${child##*#}
-    st=$(gh api "repos/$crepo/issues/$cn" --jq .state 2>/dev/null) || continue
-    [ "$st" = closed ] && echo "SWEEP delegated-child-closed $R#$n child $child"
-  done
-fi
+for n in $HANDED; do
+  child=$(comments_of "$n" | jq -r '[.[] | select(.body | test("^<!-- home-log run=")) | .body | capture("\n- delegated: (?<c>[^\n]+)").c] | last // empty')
+  [ -n "$child" ] || continue
+  st=$(gh api "repos/${child%#*}/issues/${child##*#}" --jq .state 2>/dev/null) || continue
+  [ "$st" = closed ] && echo "SWEEP delegated-child-closed $R#$n child $child"
+done
 
 # 4. Merged pull requests that name an issue with no final comment.
-# jq emits one "<pr> <n>" pair per issue reference anywhere in the body (bodies hold newlines).
-gh api "repos/$R/pulls?state=closed&per_page=30" 2>/dev/null \
-  | jq -r --arg s "$SINCE" '.[] | select(.merged_at != null and .merged_at >= $s) | .number as $p
-      | [(.body // "") | scan("#([0-9]+)") | .[0]] | unique[] | "\($p) \(.)"' 2>/dev/null |
 while read -r pr n; do
   [ -n "$n" ] || continue
-  has_final "$R" "$n" || { echo "SWEEP pr-no-final $R#$n named by pull request #$pr"; label_summary "$R" "$n"; }
-done
+  if no_final "$n"; then echo "SWEEP pr-no-final $R#$n named by pull request #$pr"; label_summary "$n"; fi
+done <<EOF
+$NAMED
+EOF
 
 [ "$SAME" = 1 ] && exit 0
 
@@ -122,7 +154,8 @@ if git remote get-url base >/dev/null 2>&1; then
   if [ -n "$mb" ] && [ -f base.manifest ]; then
     grep -E '^flows[[:space:]]' base.manifest | awk '{print $2}' | while read -r p; do
       git cat-file -e "$mb:${p%/}" 2>/dev/null || continue
-      git diff --quiet "$mb" HEAD -- "$p" 2>/dev/null || echo "SWEEP drift $R $p"
+      # a file this home added in a base folder is no changed base file
+      [ -z "$(git diff --name-only --no-renames --diff-filter=a "$mb" HEAD -- "$p" 2>/dev/null)" ] || echo "SWEEP drift $R $p"
     done
   fi
 fi

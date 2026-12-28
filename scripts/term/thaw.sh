@@ -173,8 +173,13 @@ cmd_thaw() {
     if [ "$rc" = 6 ]; then thaw_mark "$sid" queued:worker-cap; echo "QUEUED $sid: the worker cap is reached"; continue; fi
     if [ "$rc" = 7 ]; then echo "SKIP $sid: another session has its service now (or its entry is gone); term.sh open --role service opens it"; continue; fi
     [ "$rc" = 0 ] || { echo "SKIP $sid: the registry could not be written"; continue; }
-    out=$( launch_tab "$sid" "$line" "$sid" "$win" "" "$(shq "$msg")" ) || {
-      thaw_mark "$sid" failed:open; echo "FAILED $sid: the tab did not open"; continue; }
+    out=$( launch_tab "$sid" "$line" "$sid" "$win" "" "$(shq "$msg")" ); rc=$?
+    if [ "$rc" != 0 ]; then
+      thaw_mark "$sid" failed:open
+      if [ "$rc" = 5 ]; then echo "FAILED $sid: a tab opened, or may have, but no session process was found (look for it with term.sh survey before you start it again)"
+      else echo "FAILED $sid: the tab did not open"; fi
+      continue
+    fi
     tty=$(printf '%s' "$out" | awk '{ print $2 }')
     if [ "$win" = new ]; then
       cache_window "$p" "$(reg_read -r --arg s "$sid" '.[] | select(.session_id == $s) | .window // empty')" || note "window not cached"

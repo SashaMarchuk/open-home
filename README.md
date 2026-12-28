@@ -236,24 +236,31 @@ The base reads only `UNIT.md`, and only its sentence. What else a unit holds, an
 
 ## Service sessions (optional)
 
-A service session is a separate, named session with one function, and every other session gives it that work: one that asks you every question, one that sends every message, one that keeps a document current. It is off until `home.config` holds `services.dir=services`; without that line nothing changes.
+A service session is a separate, named session with one function and its own instructions, and every other session gives it that work: one that asks you every question, one that sends every message, one that watches a system. A home can have any number of them. It is off until `home.config` holds `services.dir=services`; without that line nothing changes.
 
 Declare one with a file, `services/<name>.md`:
 
 ```
 function: asks the owner every question; send who asks, the question, the options with the recommended one first, by when
 tools: AskUserQuestion
+start: home
 
 You collect the questions other sessions send and ask the owner in bundles ...
 ```
 
 - `function` is the one sentence every session reads at start. `tools` (optional) is an extended regex on the whole name of the tools only this session may use: `AskUserQuestion`, or MCP tools such as `mcp__chat__(post|reply)`. The text after the empty line is its brief, and it is yours.
-- Open it: `scripts/term/term.sh open <home folder> --role service --name <name>`. The orchestrator opens the ones that are down (`launch.profile.service` in `.local/config` sets their launch profile). A name has one live session: a second open is refused, and a session that was replaced is not resumed. Two service sessions share one tab (`term.role.service.layout`, default `grid:2x1`; without the mover, `term.iterm_python`, each opens in its own tab).
+- `start` says when it starts. The orchestrator reads it with `scripts/service plan` and starts what is due:
+  - `home` (or no line): each time the home's orchestrator starts.
+  - `manual`: only when you say so.
+  - `ask`: when the work at hand shows that it is needed, after your yes. `when: <one sentence>` tells what shows it, for example `when: a chat has to be answered`.
+  - `every 30m`, `every 6h`, `every 2d`, `daily 09:00` (your local time): on a schedule. The orchestrator watches the time, so it holds only while that session runs; a time missed meanwhile gives one start, not several.
+- `run` says what it runs in: `terminal` (or no line), `subagent` (of the orchestrator) or `cloud` (a cloud session of your assistant). `services.run=subagent` in `home.config` or `.local/config` is the default for every service without a `run` line. A subagent or a cloud session gets its instructions from `scripts/service brief <name>`, reports to the session that started it, and has no inbox and no reserved tools.
+- Open one in a terminal: `scripts/term/term.sh open <home folder> --role service --name <name>`. The orchestrator opens the ones that are due (`launch.profile.service` in `.local/config` sets their launch profile). A name has one live session: a second open is refused, and a session that was replaced is not resumed. Two service sessions share one tab (`term.role.service.layout`, default `grid:2x1`; without the mover, `term.iterm_python`, each opens in its own tab).
 - Other sessions: `scripts/service send <name> --text T`. The service session reads `scripts/service inbox` and answers with `scripts/service done <id> --text T`; the answer comes back to the sender (without `--text` it only closes a message that needs none, such as a fact). Both sides learn of news when their turn ends (the Stop hook), and an idle one gets one typed line. Messages wait in `.local/services/`, also while the session is down.
-- The guard refuses a reserved tool elsewhere and says how to send the work. The ask tool passes again while its session is not live, so a question always has a way; any other reserved tool stays refused until its session is open.
+- The guard refuses a reserved tool elsewhere and says how to send the work. The ask tool passes again while its session is not live, so a question always has a way; any other reserved tool stays refused until its session is open. A service that does not start with the home reserves its tools only while it is open.
 - A home made before this release adds one line to `.claude/settings.json` by hand: the `AskUserQuestion|mcp__.*` entry of `templates/settings.json`. Tabs `term.sh` opens, in any folder, have the guard without it.
 
-Limits. The guard covers the ask tool and MCP tools, not a shell command that does the same. A function with no reserved tool rests on the text alone. A finished worker's closing question is refused too while a session that owns the ask tool is live: the worker ends its turn with the report, and `term.sh finished` lists the tab. Services belong to a home, not to a unit. They need the terminal helpers and Claude Code: in a cloud session, on a machine without the helpers and with `launch.command=codex` nothing is refused and the start report says that the normal rules hold. A Codex session can send to a service session and cannot be one; its questions in plain text cannot be refused. A service session wakes on messages only: one that should watch something needs that in its brief (for example a loop over `term.sh finished --json`).
+Limits. The guard covers the ask tool and MCP tools, not a shell command that does the same. A function with no reserved tool rests on the text alone. A finished worker's closing question is refused too while a session that owns the ask tool is live: the worker ends its turn with the report, and `term.sh finished` lists the tab. Services belong to a home, not to a unit. Those with `run: terminal` need the terminal helpers and Claude Code: in a cloud session, on a machine without the helpers and with `launch.command=codex` nothing is refused and the start report says that the normal rules hold. A Codex session can send to a service session and cannot be one; its questions in plain text cannot be refused. An open service session wakes on messages only: one that should watch something gets a schedule, or a loop in its brief (for example over `term.sh finished --json`). A subagent ends with the session that started it.
 
 ## TODOs for later
 

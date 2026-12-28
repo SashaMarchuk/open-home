@@ -145,10 +145,77 @@ as holder "" "'$SVC' send questions --text x"; check "send: not to itself" [ "$R
 as other "" "'$SVC' send nobody --text x"; check "send: an undeclared name" [ "$RC" = 2 ]
 as other "" "'$SVC' send timeline --text 'A fact'"; check "send: to a down service: kept, with the open command" has "$OUT" "Open it: "
 
+# ---------------------------------------------------------------- when and how a service starts
+decl() { local n=$1; shift; { printf 'function: %s work\n' "$n"; printf '%s\n' "$@"; printf '\nDo the %s work.\n\nTwice.\n' "$n"; } > "$H/services/$n.md"; }
+plan() { as other "" "TZ=UTC SERVICE_NOW=${2:-} '$SVC' plan"; LINE=$(printf '%s\n' "$OUT" | grep -E "^[A-Z]+ $1( |:)"); }
+at() { date -u -d "$1" +%s 2>/dev/null || date -u -j -f '%Y-%m-%d %H:%M:%S' "$1" +%s; }
+ran() { mkdir -p "$BOX/$1"; printf '%s %s\n' "$2" "${3:-x}" > "$BOX/$1/started"; }
+reg "[$(rec $A "$(pid holder)" questions)]"
+plan questions; check "plan: one that is open" [ "$LINE" = "LIVE questions" ]
+plan sender; check "plan: without a start line it starts with the home" has "$LINE" "START sender: $H/scripts/term/term.sh open $H --role service --name sender"
+decl hand 'start: manual' 'tools: mcp__hand__.*'; decl needed 'start: ask' 'when: a chat has to be answered' 'tools: AskUserQuestion'
+plan hand; check "plan: manual waits for the owner's word" has "$LINE" "HAND hand: only when the owner says so: "
+plan needed; check "plan: ask names what shows the need" has "$LINE" "ASK needed: when it is needed (a chat has to be answered), ask the owner; on yes: "
+start other $B
+check "start: a manual one gets no work while it is down" has "$OUT" "- hand (terminal; only the owner starts it): hand work"
+check "start: ask says to ask the owner first" has "$OUT" "- needed (terminal; when it is needed (a chat has to be answered), ask the owner whether to start it)"
+tool other $B mcp__hand__x; check "guard: a manual service that is down reserves nothing" [ "$RC" = 0 ]
+reg "[$(rec $A "$(pid holder)" hand)]"
+tool other $B mcp__hand__x; check "guard: once it is open it does" [ "$RC" = 2 ]
+plan hand; check "plan: a manual one that is open" [ "$LINE" = "LIVE hand" ]
+reg '[]'
+as other "" "'$SVC' send hand --text x"; check "send: to a manual one that is down: the owner's word opens it" has "$OUT" "only on the owner's word"
+
+decl sub 'run: subagent'; decl far 'run: cloud' 'start: manual' 'tools: mcp__far__.*'
+as other "" "CLAUDE_CODE_SESSION_ID=$B '$SVC' plan"; check "plan: a subagent: the brief, then the record" has "$OUT" "START sub: start a subagent with the text that $SVC brief sub prints, then run $SVC started sub"
+check "plan: a cloud session" has "$OUT" "HAND far: only when the owner says so: start a cloud session with"
+as other "" "CLAUDE_CODE_SESSION_ID=$B '$SVC' started sub"; as other "" "CLAUDE_CODE_SESSION_ID=$B '$SVC' plan"
+check "plan: started once by this session" has "$OUT" "LIVE sub: this session started it as a subagent"
+as other "" "CLAUDE_CODE_SESSION_ID=$C '$SVC' plan"; check "plan: the next session of the home starts it again" has "$OUT" "START sub: "
+as other "" "'$SVC' brief sub"; check "brief: the function, the rules and the whole text" [ "$(has "$OUT" "Your function: sub work" && has "$OUT" "$H/CLAUDE.md" && printf '%s\n' "$OUT" | tail -3 | tr '\n' '|')" = "Do the sub work.||Twice.|" ]
+check "brief: no header lines" not has "$OUT" "run: subagent"
+as other "" "'$SVC' send sub --text x"; check "send: a subagent has no inbox" [ "$RC" = 3 ]
+tool other $B mcp__far__x; check "guard: a cloud session reserves nothing here" [ "$RC" = 0 ]
+start other $B; check "start: one without a terminal is listed apart" has "$OUT" "- sub (subagent; starts with the home): sub work"
+conf terminal_helpers=off
+plan sender; check "no terminal helpers: a terminal one is skipped" has "$LINE" "SKIP sender: a terminal session cannot run here"
+plan sub; check "no terminal helpers: a subagent starts" has "$LINE" "START sub: "
+start other $B; check "no terminal helpers: the start report names both" [ "$(has "$OUT" "do not run here" && has "$OUT" "- sub (subagent" && echo y)" = y ]
+echo services.run=subagent >> "$H/.local/config"
+plan sender; check "services.run: the default for every service" has "$LINE" "START sender: start a subagent"
+sed 's/^services.run=.*/services.run=robot/' "$H/.local/config" > "$T/c"; cp "$T/c" "$H/.local/config"
+plan sender; check "services.run: a wrong value is named" has "$LINE" "BROKEN sender: its 'run:'"
+conf
+
+NOW=$(at '2026-03-10 12:00:00')
+decl often 'start: every 2h' 'run: subagent'; decl daily 'start: daily 09:30' 'run: subagent'
+plan often $NOW; check "every: never run: now" has "$LINE" "START often (every 2h): start a subagent"
+ran often $((NOW - 7199)); plan often $NOW; check "every: not yet" [ "$LINE" = "NEXT often: 2026-03-10 12:00 (every 2h)" ]
+ran often $((NOW - 7200)); plan often $NOW; check "every: due on the second" has "$LINE" "START often"
+ran often $((NOW - 900000)); plan often $NOW; check "every: many missed times are one start" [ "$(printf '%s\n' "$LINE" | grep -c START)" = 1 ]
+plan daily $NOW; check "daily: never run, its time has passed: now" has "$LINE" "START daily (daily 09:30)"
+plan daily "$(at '2026-03-10 09:29:59')"; check "daily: never run, its time is to come" [ "$LINE" = "NEXT daily: 2026-03-10 09:30 (daily 09:30)" ]
+ran daily "$(at '2026-03-10 09:30:00')"; plan daily $NOW; check "daily: done today: tomorrow" [ "$LINE" = "NEXT daily: 2026-03-11 09:30 (daily 09:30)" ]
+ran daily "$(at '2026-03-08 10:00:00')"; plan daily "$(at '2026-03-10 08:00:00')"; check "daily: yesterday's was missed: now" has "$LINE" "START daily"
+ran daily "$(at '2026-03-09 09:31:00')"; plan daily "$(at '2026-03-10 08:00:00')"; check "daily: yesterday's was done: today" [ "$LINE" = "NEXT daily: 2026-03-10 09:30 (daily 09:30)" ]
+ran daily "$(at '2026-10-25 08:30:00')"
+as other "" "TZ=Europe/Berlin SERVICE_NOW=$(at '2026-10-25 09:00:00') '$SVC' plan"; check "daily: the day the clocks go back" has "$OUT" "NEXT daily: 2026-10-26 09:30"
+decl timed 'start: every 1h'; reg "[$(rec $A 999999 timed)]"
+plan timed "$(at '2026-01-01 00:30:00')"; check "scheduled terminal: its last opening counts" [ "$LINE" = "NEXT timed: 2026-01-01 01:00 (every 1h)" ]
+plan timed "$(at '2026-01-01 01:00:00')"; check "scheduled terminal: due: open it" has "$LINE" "term.sh open $H --role service --name timed"
+reg "[$(rec $A "$(pid holder)" timed)]"
+plan timed "$(at '2026-01-01 01:00:00')"; check "scheduled terminal: due while it is open: a message, not a second one" has "$LINE" "$SVC send timed --text"
+for bad in 'start: sometimes' 'start: every 0h' 'start: every 5' 'start: daily 24:00' 'start: daily 9:30' 'run: robot'; do
+  decl wrong "$bad"; plan wrong; check "a wrong header is named ($bad)" has "$LINE" "BROKEN wrong: its '${bad%%:*}:'"
+done
+"$SVC" started wrong >/dev/null 2>&1; check "started: a broken one is refused" [ $? = 2 ]
+for n in hand needed sub far often daily timed wrong; do rm -f "$H/services/$n.md"; done; rm -rf "$BOX"
+
 # ---------------------------------------------------------------- nothing declared
 printf 'repo=test/home\n' > "$H/home.config"
 tool other $B mcp__chat__post; check "not declared: every tool passes, silently" [ "$RC$OUT$ERR" = 0 ]
 start other $B; check "not declared: the start hook is silent" [ "$RC$OUT$ERR" = 0 ]
+as other "" "'$SVC' plan"; check "not declared: plan says so" [ "$RC" = 2 ]
 settings() { HOME_ROOT=$H bash -c 'eval "$(sed -n "/^close_signal_settings()/,/^}/p;/^shq()/p;/^reg_read()/,/^}/p" "$1")"; . "$2/scripts/lib/config"; REG=$3; TERM_SH_DIR=$2/scripts/term; close_signal_settings "$4"' _ "$TS" "$H" "$REG" "$1"; }
 hooks_of() { local s q=${2:-'.hooks | keys | join(",")'}; s=$(settings "$1"); eval "set -- $s"; printf '%s' "$2" | jq -r "$q"; }
 reg "[$(rec $A 1 x "$H"), $(rec $B 1 x "$T/work")]"

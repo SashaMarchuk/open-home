@@ -84,8 +84,10 @@ wait
 for f in "$D"/part.??; do [ ! -f "$f" ] || [ -f "$f.out" ] || gh_failed "$f.err"; done
 { echo '{}'; cat "$D"/part.??.out 2>/dev/null; } | jq -sc add > "$D/all"
 FINAL='^<!-- home-log run=[^ ]+ state=final -->'
-# an issue with more comments than one call gives: all of them, unless the final one was among the newest
-for n in $(jq -r --arg f "$FINAL" 'to_entries[] | select(.value.total > (.value.c | length)) | select(any(.value.c[]; .body | test($f)) | not) | .key' "$D/all"); do
+# an issue with more comments than one call gives: all of them, unless only a final one is looked for and it was among
+# the newest; a claimed or delegated issue is judged by a run's own comment, which can be the oldest
+for n in $(jq -r --arg f "$FINAL" --arg own " $(echo $CLAIMED $HANDED) " 'to_entries[] | select(.value.total > (.value.c | length))
+    | select((.key as $k | $own | contains(" " + $k + " ")) or (any(.value.c[]; .body | test($f)) | not)) | .key' "$D/all"); do
   gh api --paginate "repos/$R/issues/$n/comments?per_page=100" 2>"$GHERR" | jq -s 'add // [] | map({body, updated_at})' > "$D/long" || gh_failed "$GHERR"
   jq -c --arg n "$n" --slurpfile c "$D/long" '.[$n].c = $c[0]' "$D/all" > "$D/all.new" && mv "$D/all.new" "$D/all"
 done

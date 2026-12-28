@@ -380,6 +380,10 @@ if sel sweep; then
   [ "$out7" = 'SWEEP gh-failed test/sw gh: bad gateway' ] && ok || bad "comments that cannot be read: said, and no other finding: $out7"
   jq '.comments = (.comments + [range(120) | {id: (900000 + .), body: "talk", author: "owner", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"}])' "$GH_STUB_DIR/test__sw/issues/2.json" > "$T/i2" && mv "$T/i2" "$GH_STUB_DIR/test__sw/issues/2.json"
   (cd "$H" && scripts/home-sweep) | grep -q 'closed-no-final test/sw#2$' && bad "a final record under more than 100 later comments must count" || ok
+  # a claim older than 100 comments counts, also when another run's final record is among the newest
+  printf 'sweep.stale_hours=24\n' >> "$H/home.config"
+  jq '.comments = ([.comments[] | select(.body | test("state=active")) | .updated_at = (now | todate)] + [range(120) | {id: (900000 + .), body: (if . == 119 then "<!-- home-log run=z state=final -->" else "talk" end), author: "owner", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"}])' "$GH_STUB_DIR/test__sw/issues/4.json" > "$T/i4" && mv "$T/i4" "$GH_STUB_DIR/test__sw/issues/4.json"
+  out8=$(cd "$H" && scripts/home-sweep); printf '%s\n' "$out8" | grep -q 'stale-claim test/sw#4' && bad "sweep must read a claim under more than 100 later comments: $out8" || ok
   # session-start: base-ahead and drift always show, then at most 12 other lines; limits line shows the verdict.
   H="$T/ss"; mkhome "$H" test/ss
   { for i in $(seq 1 15); do echo "SWEEP stale-claim test/ss#$i silent for 9h"; done

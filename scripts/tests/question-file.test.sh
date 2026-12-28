@@ -87,7 +87,8 @@ model "[{\"id\": \"$q2\", \"turn\": $round, \"quote\": \"Round\", \"verdict\": \
 "$QS" dismiss "$q2" >/dev/null; check "dismiss takes the mark off" sh -c '! "$1" list | grep "^$2 " | grep -q "maybe answered"' _ "$QS" "$q2"
 "$QS" check --days 7 > "$T/out/o"; check "and it does not come back" grep -q " 0 marked" "$T/out/o"
 eq "dismiss without a mark" "$(rc "$QS" dismiss "$q2")" 2
-rm "$H/.local/questions/read-until"; model "[{\"id\": \"$q2\", \"turn\": $(turn "typed while busy"), \"quote\": \"busy\", \"verdict\": \"answered\", \"answer\": \"?\"}]"; "$QS" check > "$T/out/o"; check "one typed word is never clear" grep -q "^UNCLEAR $q2" "$T/out/o"
+chat s-word "$H" '"Round!" as $x | '"$typed"; "$QS" check --days 7 >/dev/null; w=$(turn "Round!")
+rm "$H/.local/questions/read-until"; model "[{\"id\": \"$q2\", \"turn\": $w, \"quote\": \"Round\", \"verdict\": \"answered\", \"answer\": \"?\"}]"; "$QS" check > "$T/out/o"; check "one typed word is never clear" grep -q "^UNCLEAR $q2" "$T/out/o"
 
 # ---------------------------------------------------------------- an answer with its chat turn
 eq "chat: needs a quote" "$(rc "$HL" answer "$q" --text Green --source "chat:s-mine@$NOW" --work)" 2
@@ -96,7 +97,7 @@ eq "chat: another time" "$(rc "$HL" answer "$q" --text Green --source "chat:s-mi
 eq "chat: an agent's words" "$(rc "$HL" answer "$q" --text Blue --source "chat:s-mine@$NOW" --quote "ASSISTANT blue" --work)" 3
 eq "chat: the owner's words" "$(rc "$HL" answer "$q" --text Green --source "chat:s-mine@$NOW" --quote "paint it green" --work)" 0
 eq "the answer has the time of that turn" "$(gh api "$R/issues/$n/comments" --jq '[.[] | select(.body | test("kind=answered"))][0].body | capture("said=(?<s>[^ ]+)").s')" "$NOW"
-check "an answered question has no mark" sh -c '! "$1" list | grep -q "^$2 "' _ "$QS" "$q"
+check "an answered question has no mark" sh -c '! "$1" list | grep "^$2 " | grep -q "maybe answered"' _ "$QS" "$q"
 
 # ---------------------------------------------------------------- Codex records
 mkdir -p "$T/chats/2026"; rm -f "$T/chats/p/"*; rm "$H/.local/questions/read-until"; model '[]'

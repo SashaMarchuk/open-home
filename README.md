@@ -119,7 +119,7 @@ term.role.orchestrator.window=Orchestrators
 term.layout=grid:3x1
 ```
 
-While the file exists, the groups, titles, role windows and layouts come from it only (a home's own copies in `.local/config` are ignored), so every home puts every tab in the same window and `term.sh regroup --all --dry-run` plans the same moves from any home. It holds only these layout keys: every other key (such as `term.iterm_python` or `term.max_workers`) stays in each home's `.local/config`. A tab opened in a folder no group names goes to the group of its own home's folder. Without the file, each home uses its own `.local/config` as before.
+While the file exists, the groups, titles, role windows and layouts come from it only (a home's own copies in `.local/config` are ignored), so every home puts every tab in the same window and `term.sh regroup --all --dry-run` plans the same moves from any home. It holds only these layout keys: every other key (such as `term.iterm_python` or `term.max_workers`) stays in each home's `.local/config`. A tab opened in a folder no group names goes to the group of its own home's folder. Without the file, each home uses its own `.local/config` as before. A home with no groups at all opens its tabs in one window of its own, named after the home. `term.sh open <folder> --where` prints where a tab would go and opens nothing.
 
 ### Example: three homes
 

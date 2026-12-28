@@ -87,7 +87,7 @@ thaw_mark() { # thaw_mark <session id> <thaw outcome> [tty]
 }
 
 cmd_thaw() {
-  local id="" groups="[]" sids="[]" fromissue="" dry=0 live e sid tty line msg win out rc g p left reopened=0 ORDER_AT_END=1
+  local id="" groups="[]" sids="[]" fromissue="" dry=0 live e sid tty line msg win out rows rc g p left reopened=0 ORDER_AT_END=1
   while [ $# -gt 0 ]; do
     case "$1" in
       --group) [ $# -ge 2 ] || die 2 "--group needs a name"; groups=$(printf '%s' "$groups" | jq -c --arg v "$2" '. + [$v]'); shift 2 ;;
@@ -124,7 +124,8 @@ cmd_thaw() {
     die 4 "no snapshot for freeze '$id' (give --issue OWNER/REPO#N to read it from its issue)"
   fi
   find_caller
-  live=$(survey_json | jq -sc '[.[] | .session_id // empty]')
+  live=$(survey_json) || { freeze_unlock; die 4 "the terminal's tabs cannot be read now, so nothing was reopened; run it again"; }
+  live=$(printf '%s\n' "$live" | jq -sc '[.[] | .session_id // empty]')
   while IFS= read -r e; do
     [ -n "$e" ] || continue
     sid=$(printf '%s' "$e" | jq -r .session_id)
@@ -164,12 +165,14 @@ cmd_thaw() {
       thaw_record
       freeze_unlock; return 3
     fi
+    if out=$(tmux_again "$sid"); then win=$out
+    elif ! { rows=$(placement_rows) && win=$(layout_target "$p" "$(printf '%s' "$e" | jq -r '.role // ""')" "$g" "$rows"); }; then
+      thaw_mark "$sid" failed:open; echo "FAILED $sid: the terminal's tabs cannot be read now; run 'term.sh thaw --continue $FID'"; continue
+    fi
     thaw_reserve "$e" "$line"; rc=$?
     if [ "$rc" = 6 ]; then thaw_mark "$sid" queued:worker-cap; echo "QUEUED $sid: the worker cap is reached"; continue; fi
     if [ "$rc" = 7 ]; then echo "SKIP $sid: another session has its service now (or its entry is gone); term.sh open --role service opens it"; continue; fi
     [ "$rc" = 0 ] || { echo "SKIP $sid: the registry could not be written"; continue; }
-    win=$(layout_target "$p" "$(printf '%s' "$e" | jq -r '.role // ""')" "$g" "$(survey_json)")
-    out=$(tmux_again "$sid") && win=$out
     out=$( launch_tab "$sid" "$line" "$sid" "$win" "" "$(shq "$msg")" ) || {
       thaw_mark "$sid" failed:open; echo "FAILED $sid: the tab did not open"; continue; }
     tty=$(printf '%s' "$out" | awk '{ print $2 }')

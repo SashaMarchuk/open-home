@@ -319,7 +319,8 @@ cmd_freeze() {
     for t in $(printf '%s' "$vals" | jq -r '.[]'); do group_known "$t" || die 2 "unknown group '$t'"; done
   fi
   find_caller
-  all=$(survey_json | jq -sc .)
+  all=$(survey_json) || die 4 "the terminal's tabs cannot be read now, so nothing was frozen; run it again"
+  all=$(printf '%s\n' "$all" | jq -sc .)
   if [ "$sel" = window ]; then
     vals=$(printf '%s' "$vals" | jq -c --arg f "$(be_front_window)" 'map(if . == "front" then $f else . end)')
     for t in $(printf '%s' "$vals" | jq -r '.[]'); do group_known "$t" && names=$(printf '%s' "$names" | jq -c --arg g "$t" '. + [$g]'); done

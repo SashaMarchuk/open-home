@@ -188,7 +188,8 @@ be_open() { # mirrors the real launch: the tab starts with "<shell> -lic '<wrapp
   case "$w" in
     split:*)   # a pane right of or under that pane while its tab has fewer panes than the cells; else a tab beside it
       ptty=$(fake_pane_tty "$(printf '%s' "$w" | cut -d: -f2)")
-      if [ -z "$ptty" ]; then w=$(cat "$TERM_FAKE_DIR/front-window" 2>/dev/null || echo w1)
+      if [ -z "$ptty" ]; then   # the pane is gone: a tab in the window named last, never the one in front
+        w=$(printf '%s' "$w" | cut -s -d: -f5); [ -n "$w" ] && fake_window_live "$w" || { rmdir "$d"; return 1; }
       else
         x=$(fake_itab "$ptty"); cnt=$(fake_itab_ttys "$x" | grep -c .)
         w=$(fake_get "$ptty" window); [ -n "$w" ] || w=w1
@@ -374,9 +375,13 @@ be_layout() { # plan|move|order, as iterm-layout.py; $TERM_FAKE_DIR/no-mover: no
 }
 fake_window_live() { be_tabs | awk -v w="$1" '$3 == w { f = 1 } END { exit !f }'; }
 
-be_tabs() { # $TERM_FAKE_DIR/tabs-fail: the tabs cannot be read
-  local d t
+be_tabs() { # $TERM_FAKE_DIR/tabs-fail: the tabs cannot be read; $TERM_FAKE_DIR/tabs-fail-reads: that many reads fail, then they work
+  local d t n
   [ -f "$TERM_FAKE_DIR/tabs-fail" ] && return 1
+  if [ -f "$TERM_FAKE_DIR/tabs-fail-reads" ]; then
+    n=$(cat "$TERM_FAKE_DIR/tabs-fail-reads" 2>/dev/null); n=${n:-0}
+    [ "$n" -le 0 ] || { echo $((n - 1)) > "$TERM_FAKE_DIR/tabs-fail-reads"; return 1; }
+  fi
   for d in "$TERM_FAKE_DIR"/tabs/*; do
     [ -d "$d" ] || continue
     t=${d##*/}

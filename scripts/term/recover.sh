@@ -204,7 +204,7 @@ cmd_adopt() {
   [ -z "$group" ] || group_known "$group" || die 2 "unknown group '$group' (term.groups in .local/config: $(groups_list | tr '\n' ' '))"
   r=$(reconcile_pass 0) || exit $?
   [ -z "$r" ] || printf '%s\n' "$r"
-  rows=$(survey_json)
+  rows=$(survey_json) || die 4 "the terminal's tabs cannot be read now; run it again"
   for t in $ttys; do
     r=$(printf '%s\n' "$rows" | jq -c --arg t "$t" 'select(.tty == $t)' | head -1)
     if [ -z "$r" ]; then echo "SKIP $t: no live tab"; [ "$rc" = 3 ] || rc=4; continue; fi
@@ -297,9 +297,10 @@ cmd_orchestrator() { # orchestrator [--claim]: this home's live orchestrator; re
 # ------------------------------------------------------------------ reopen
 
 running_ids() { # the session ids that run now: survey --json ids, and --resume/--session-id on any claude command line
-  local name pid tty cmd
+  local name pid tty cmd rows
   name=$(launch_name)
-  survey_json | jq -r '.session_id // empty'
+  rows=$(survey_json) || return 4
+  printf '%s\n' "$rows" | jq -r '.session_id // empty'
   be_procs | while read -r pid tty cmd; do
     [ "$(first_base "$cmd")" = "$name" ] || continue
     cmdline_sid "$cmd"
@@ -384,7 +385,7 @@ reopen_message() { # reopen_message <entry json> -> the one message for the reop
 }
 
 cmd_reopen() {
-  local dry=0 msg="" lost=0 sids="[]" live e sid g p line m win out rc reopened=0 lsids cands why tty ORDER_AT_END=1
+  local dry=0 msg="" lost=0 sids="[]" live e sid g p line m win out rc reopened=0 lsids cands why tty rows ORDER_AT_END=1
   while [ $# -gt 0 ]; do
     case "$1" in
       --lost) lost=1; shift ;;
@@ -411,7 +412,8 @@ cmd_reopen() {
       and (.lost != null or (.session_id as $x | $l | index($x))))' >/dev/null ||
       echo "SKIP $sid: no lost entry has this id (a closed one is reopened with term.sh resume or thaw)"
   done
-  live=$(running_ids | jq -R . | jq -sc '[.[] | select(. != "")]')
+  live=$(running_ids) || die 4 "the terminal's tabs cannot be read now, so nothing was reopened; run it again"
+  live=$(printf '%s\n' "$live" | jq -R . | jq -sc '[.[] | select(. != "")]')
   cands=""
   while IFS= read -r e; do   # each candidate with its group (recorded, else from its cwd), then in term.groups order
     [ -n "$e" ] || continue
@@ -447,12 +449,14 @@ EOF
       echo "STOPPED: memory is low or cannot be read; $reopened reopened; run 'term.sh reopen --lost' later"
       return 3
     fi
+    if out=$(tmux_again "$sid"); then win=$out
+    elif ! { rows=$(placement_rows) && win=$(layout_target "$p" "$(printf '%s' "$e" | jq -r '.role // ""')" "$g" "$rows"); }; then
+      echo "FAILED $sid: the terminal's tabs cannot be read now; it stays lost"; continue
+    fi
     thaw_reserve "$e" "$line" lost; rc=$?
     if [ "$rc" = 6 ]; then echo "QUEUED $sid: the worker cap is reached; it stays lost"; continue; fi
     if [ "$rc" = 7 ]; then echo "SKIP $sid: another run reopened, adopted or closed it meanwhile"; continue; fi
     [ "$rc" = 0 ] || { echo "SKIP $sid: the registry could not be written"; continue; }
-    win=$(layout_target "$p" "$(printf '%s' "$e" | jq -r '.role // ""')" "$g" "$(survey_json)")
-    out=$(tmux_again "$sid") && win=$out
     out=$( launch_tab "$sid" "$line" "$sid" "$win" "" "$(shq "$m")" ); rc=$?
     if [ "$rc" != 0 ]; then
       tty=$(printf '%s' "$out" | awk '{ print $2 }')
@@ -517,7 +521,7 @@ cmd_regroup() {
   # without the place tags another home's tabs would count by their folders: plan nothing rather than plan wrong
   SURVEY_TAGS=$(retry_read be_tags) || die 4 "the place tags cannot be read; nothing planned (run regroup again)"
   SURVEY_TAGS_READ=1
-  rows=$(survey_json)
+  rows=$(placement_rows) || die 4 "the terminal's tabs cannot be read now; nothing planned (run regroup again)"
   # The tabs that move: registered live tabs of this home; with --all every live claude or codex tab, placed by its
   # registry entry, else by the place tag another home's term.sh gave it, else by its folder's group.
   # Where each place's tabs go: place_targets (JQ_PLACES in sessions.sh), the rule open and thaw follow too.

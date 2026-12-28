@@ -211,14 +211,14 @@ check "groups: nothing launched for an unknown group" [ ! -f "$TERM_FAKE_DIR/lau
 reset
 printf 'w3' > "$TERM_FAKE_DIR/front-window"
 t=$(opened "$W1")
-check "groups: without term.groups the current window is used" [ "$(win_of "$t")" = w3 ]
+check "groups: without term.groups the window in front is not used" [ "$(win_of "$t")" != w3 ]
 check "groups: without term.groups no window is cached" [ ! -f "$HOME_ROOT/.local/windows.json" ]
 reset
 cp "$HOME_ROOT/home.config" "$T/hc.bak"
 printf '%s\n' "$GRPS" "term.group.g1.cwd=$W1" >> "$HOME_ROOT/home.config"
 printf 'w3' > "$TERM_FAKE_DIR/front-window"
 t=$(opened "$W1")
-check "groups: group keys in home.config are ignored" [ "$(win_of "$t")" = w3 ]
+check "groups: group keys in home.config are ignored" [ "$(cat "$(tabdir "$t")/place")" = general ]
 check "groups: an unknown group from home.config -> exit 2" [ "$(rc_of ts open "$W1" --group g1)" = 2 ]
 cp "$T/hc.bak" "$HOME_ROOT/home.config"
 
@@ -303,7 +303,7 @@ printf 'w3' > "$TERM_FAKE_DIR/front-window"
 t=$(opened "$W1" --role orchestrator)
 check "role window: works without term.groups (a new window, not the current one)" [ "$(win_of "$t")" != w3 ]
 t=$(opened "$W1")
-check "role window: without term.groups a worker still uses the current window" [ "$(win_of "$t")" = w3 ]
+check "role window: without term.groups a worker gets the home's own window, not the one in front" [ "$(win_of "$t")" != w3 ]
 
 # the place tag: every tab open starts carries its place, so another home reads it
 reset "${GKEYS[@]}" "$RW"

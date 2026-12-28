@@ -378,7 +378,7 @@ window_for_group() { # window_for_group <group or role window> <survey --json li
     // ([.[] | select((.sure != false) and ((.window // "") | tostring | startswith("tmux:") | not))] | group_by(.window)
         | map(select(all(.[]; (.place // .group) == $g)) | {w: .[0].window, n: length})
         | sort_by(-.n, ((.w | tostring | tonumber?) // 1e18), (.w | tostring)) | .[0].w)
-    // empty' 2>/dev/null)
+    // empty') || return 4   # rows that cannot be read are no proof that the place has no window
   [ -n "$w" ] && { echo "$w"; return 0; }
   cached=$(jq -r --arg g "$g" '[.[] | select(.group == $g)] | last | .window // empty' "$WINDOWS" 2>/dev/null)
   case "$cached" in tmux:*) cached="" ;; esac
@@ -430,22 +430,22 @@ layout_of() { # layout_of <role> <group> -> "tabs" or "grid <columns> <rows>" (s
 }
 
 layout_target() { # layout_target <place> <role> <group> <survey --json rows> [<tty to skip>]
-  # -> where a session of that place opens: its window as window_for_group picks it ("new" or a window id), "current"
-  # without a place, or "split:<pane id>:v|h:<cells>" when the layout is a grid and a grid tab of the place in that
+  # -> where a session of that place opens: its window as window_for_group picks it ("new" or a window id; without a
+  # place the window of this home's own "general" tabs, never the one in front), or "split:<pane id>:v|h:<cells>:<window id>" when the layout is a grid and a grid tab of the place in that
   # window has a free cell (iterm-layout.py plan). A tab, not a pane, whenever the grid cannot be read (no mover).
-  local place=$1 win
-  if [ -n "$place" ]; then win=$(window_for_group "$place" "$4"); else win=current; place=general; fi
+  local place=${1:-general} win
+  win=$(window_for_group "$place" "$4") || return 4
   grid_cell "$place" "$2" "$3" "$win" "$4" "${5:-}" || echo "$win"
 }
 
-grid_cell() { # grid_cell <place> <role> <group> <window id|current> <survey --json rows> [<tty to skip>]
-  # -> "split:<pane id>:v|h:<cells>", the free cell of a grid tab of that place in that window; rc 1 when there is none
+grid_cell() { # grid_cell <place> <role> <group> <window id> <survey --json rows> [<tty to skip>]
+  # -> "split:<pane id>:v|h:<cells>:<window id>", the free cell of a grid tab of that place in that window; rc 1 when there is none
   # (the layout is tabs, no such tab has room, the window is new or a tmux one, or the grid cannot be read)
   local lay w ttys out c r rc
   case "$4" in new|tmux:*|"") return 1 ;; esac
   lay=$(layout_of "$2" "$3")
   [ "$lay" = tabs ] && return 1
-  w=$4; [ "$w" = current ] && { w=$(be_front_window) || return 1; }
+  w=$4
   ttys=$(printf '%s\n' "$5" | jq -r --arg w "$w" 'select((.window // "" | tostring) == $w) | .tty' 2>/dev/null)
   [ -n "$ttys" ] || return 1
   read -r _ c r <<EOF
@@ -465,7 +465,7 @@ EOF
     *) return 1 ;;
   esac
   case "$out" in
-    "split "*" v"|"split "*" h") set -- $out; echo "split:$2:$3:$((c * r))" ;;
+    "split "*" v"|"split "*" h") set -- $out; echo "split:$2:$3:$((c * r)):$w" ;;
     *) return 1 ;;
   esac
 }
@@ -584,16 +584,31 @@ cache_title() { # cache_title <group> <name>: remember the name the namer gave a
   fi
 }
 
-name_tab() { # name_tab <session id> <tty> <tab id>: after a launch, name the tab's window after its place and the tab after
+home_title() { clean_title "$(home_name "$HOME_ROOT")"; }   # the name of this home's own window, for tabs with no place
+
+check_window() { # check_window <tty> <placement rows read after the launch>: one line on stderr when the tab is not in the
+  # window its place belongs to (the same rule as open and regroup, on a fresh read); it never moves anything
+  local bad
+  bad=$(printf '%s\n' "$2" | jq -rs --arg t "$1" --arg roles "$(role_windows | paste -sd, -)" "$JQ_PLACES"'
+    place_targets($roles; 1) as $p | ($p.tabs[] | select(.tty == $t)) | $p.to[.k] as $to
+    | select(($to | tostring) != .w) | "tab \(.tty) opened in window \(.w), but its place \(.k) belongs in window \($to)"') ||
+    { note "the window of tab $1 could not be checked"; return 0; }
+  [ -z "$bad" ] || note "WRONG WINDOW: $bad (term.sh regroup moves it)"
+}
+
+name_tab() { # name_tab <session id> <tty> <tab id> [survey rows]: after a launch, name the tab's window after its place and the tab after
   # its session; a failure is a note only. The window is named at once. The tab's title is checked by a detached one-shot
   # (be_name_later) that waits up to TERM_SH_NAME_WAIT seconds (default 60) for the agent to show its name, and sets it
   # only when it does not (a set title hides the agent's status mark). TERM_SH_NAME_WAIT=0: both at once, in this call.
   local sid=$1 tty=$2 tab=$3 p wn="-" tn rc=0 wait=${TERM_SH_NAME_WAIT:-60}
   names_on || return 0
   tmux_pane "$tab" >/dev/null && return 0   # a tmux pane has no window or tab title of its own
-  p=$(entry_place "$sid"); [ -n "$p" ] && wn=$(place_title "$p")
+  p=$(entry_place "$sid")
+  if [ -n "$p" ]; then wn=$(place_title "$p"); else p=general; wn=$(home_title); fi   # no place: this home's own window
   # a window that holds tabs of another place is not renamed after this one (a misplaced tab never renames its window)
-  if [ "$wn" != "-" ] && machine_on && printf '%s\n' "$(survey_json 2>/dev/null)" | jq -es --arg t "$tty" --arg p "$p" '
+  # nor is one whose tabs could not be read
+  if [ -z "${4:-}" ]; then wn="-"
+  elif [ "$wn" != "-" ] && { machine_on || [ "$p" = general ]; } && printf '%s\n' "$4" | jq -es --arg t "$tty" --arg p "$p" '
       (map(select(.tty == $t)) | .[0].window) as $w | $w != null and any(.[]; .window == $w and .sure and .kind != "shell"
         and (.place // .group) != null and (.place // .group) != $p)' >/dev/null 2>&1; then
     note "window of tab $tty holds tabs of another place: not named '$wn'"; wn="-"
@@ -896,18 +911,25 @@ retry_read() { # retry_read <reader>: a read that fails while tabs open, close o
   return 1
 }
 
-survey_json() { # one JSON line per live tab
-  local procs tab tty win titles tags
+placement_rows() { SURVEY_STRICT=1 survey_json; }   # survey_json for choosing a window: rc 4 also when the tags or processes cannot be read
+
+survey_json() { # one JSON line per live tab; rc 4, with no line, when the tabs cannot be read (never "no tabs")
+  local procs tab tty win titles tags tabs
   find_caller
   if [ -n "${SURVEY_PROCS_READ:-}" ]; then procs=$SURVEY_PROCS   # the caller read and checked them (orchestrator)
-  else procs=$(be_procs); fi
+  else
+    procs=$(be_procs) || { [ "${SURVEY_STRICT:-0}" = 0 ] || { note "the process list cannot be read"; return 4; }; }
+  fi
+  tabs=$(retry_read be_tabs) || { note "the terminal's tabs cannot be read"; return 4; }
   titles=$(retry_read be_titles) || titles=""
   if [ -n "${SURVEY_TAGS_READ:-}" ]; then tags=$SURVEY_TAGS   # the caller read them already (regroup plans on one read)
-  else tags=$(retry_read be_tags) || { tags=""; note "the place tags cannot be read; tabs count by their folders"; }; fi
+  else tags=$(retry_read be_tags) || {
+    [ "${SURVEY_STRICT:-0}" = 0 ] || { note "the place tags cannot be read"; return 4; }
+    tags=""; note "the place tags cannot be read; tabs count by their folders"; }; fi
   while read -r tab tty win; do
     [ -n "$tty" ] || continue
     tab_json "$tab" "$tty" "${win:-}" "$procs" "$(tab_title "$tab" "$titles")" "$(tab_tag "$tab" "$tags")" "$(tab_tag_by "$tab" "$tags")"
   done <<EOF
-$(be_tabs)
+$tabs
 EOF
 }

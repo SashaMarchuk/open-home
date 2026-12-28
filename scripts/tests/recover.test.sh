@@ -696,8 +696,8 @@ reset "term.group.g1.title=Group One"
 check "names tmux: opens" opened "$W1" --issue 3 --tmux
 check "names tmux: a tmux pane is not named" [ ! -f "$TERM_FAKE_DIR/names" ] && [ ! -f "$TERM_FAKE_DIR/names-later" ]
 printf '%s\n' terminal_helpers=on term.max_workers=4 "term.sessions_dirs=$TERM_FAKE_DIR/profiles/*/sessions" > "$HOME_ROOT/.local/config"
-check "names no groups: opens in the current window" opened "$W1" --issue 3
-check "names no groups: the window keeps its name, the tab is named" not grep -q '^WINDOW' "$TERM_FAKE_DIR/names" && [ "$(ttitle "$OT")" = "home #3" ]
+check "names no groups: opens" opened "$W1" --issue 3
+check "names no groups: the home's own window and the tab are named" grep -q '^WINDOW .* named ' "$TERM_FAKE_DIR/names" && [ "$(ttitle "$OT")" = "home #3" ]
 # TERM_SH_NAME_WAIT=0: both at once, no detached check
 reset "term.group.g1.title=Group One"
 check "names wait 0: opens" env TERM_SH_NAME_WAIT=0 /bin/bash "$TERM_SH" open "$W1" --issue 3

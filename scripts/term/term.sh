@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # term.sh: open, read, type into and close terminal tabs (iTerm2) for this home.
 #
-#   term.sh open <dir> [--issue N] [--role worker|orchestrator|service] [--group G] [--name TEXT] [--tmux] [--no-worktree] [--brief TEXT | --brief-file F]
+#   term.sh open <dir> [--issue N] [--role worker|orchestrator|service] [--group G] [--name TEXT] [--tmux] [--no-worktree] [--where] [--brief TEXT | --brief-file F]
 #                                    (a worker in a git repository that is no home gets a worktree of its own there, see
 #                                    scripts/worktree; not with --no-worktree or worktree.workers=off;
 #                                    placed in its group's window when term.groups is set or --group is given, in
 #                                    the window term.role.<role>.window names when that is set; started with
 #                                    --name: TEXT, else the default name, see "Session names" in sessions.sh;
 #                                    --tmux: in a new detached tmux session "<home folder>-<issue>", no window)
+#                                    --where: opens nothing, prints "WHERE place=<place> window=<window id|new> (<why>)";
+#                                    a home with no group for the tab uses a window of its own, named after the home,
+#                                    never the one in front; tabs that cannot be read: exit 4, nothing opened;
+#                                    after each launch the tab's window is checked, a wrong one is named on stderr)
 #                                    -> prints "<session_id> <tty> <pid>"
 #   term.sh screen <target> [--lines N]
 #   term.sh state  <target>          -> gone | dialog | busy | bg | text | idle | shell; exit 3 on text
@@ -221,30 +225,109 @@ note() { echo "term.sh: $*" >&2; }
 # ------------------------------------------------------------------ real backend
 # Every outside effect goes through a be_* function so tests can swap them.
 
+# iTerm2 answers "item 5 of every tab of item 3 of every window" by position, so a tab that opens, closes or moves during
+# such a loop makes it fail (-1719) or name another session. These handlers read the whole list in single calls, twice,
+# and use it only when nothing changed in between; a session is then addressed by its own id.
+OSA_LIB=$(cat <<'OSALIB'
+on everySession()
+  -- {session id, tty, window id, tab number} of every session, from one state of the terminal
+  repeat 25 times
+    try
+      tell application "iTerm2"
+        set w1 to id of every window
+        set s1 to id of every session of every tab of every window
+        set t1 to tty of every session of every tab of every window
+        set s2 to id of every session of every tab of every window
+        set w2 to id of every window
+      end tell
+      if w1 = w2 and s1 = s2 and (count of w1) = (count of s1) then
+        set found to {}
+        repeat with i from 1 to count of s1
+          repeat with j from 1 to count of item i of s1
+            repeat with k from 1 to count of item j of item i of s1
+              set tt to item k of item j of item i of t1
+              if tt is not missing value then set end of found to {item k of item j of item i of s1, tt as text, item i of w1, j}
+            end repeat
+          end repeat
+        end repeat
+        return found
+      end if
+    end try
+    delay 0.2
+  end repeat
+  error "the tabs kept changing while they were read"
+end everySession
+on sessionBy(tt, sid)
+  -- the session on that tty (any tty when empty) with that id (any id when empty); missing value when there is none
+  repeat with e in everySession()
+    if (tt is "" or item 2 of e is tt) and (sid is "" or item 1 of e is sid) then return contents of e
+  end repeat
+  return missing value
+end sessionBy
+on sessionVars(names)
+  -- {session id, {value of each name}} of every session; a name that cannot be read is ""; a session that closed meanwhile is left out
+  set found to {}
+  repeat with e in everySession()
+    set {sid, tt, w, j} to contents of e
+    repeat with try_ from 1 to 6
+      set vals to {}
+      try
+        repeat with q from 1 to count of names
+          set nm to item q of names   -- outside the tell: inside it "contents" is the screen text
+          tell application "iTerm2" to tell (first session of (tab j of (window id w)) whose id is sid) to set v to (variable named nm)
+          if v is missing value then set v to ""
+          set end of vals to v as text
+        end repeat
+        set end of found to {sid, vals}
+        exit repeat
+      on error
+        if try_ is 6 then error "a session could not be read"
+        delay 0.2
+        set again to sessionBy("", sid)
+        if again is missing value then exit repeat
+        set {sid, tt, w, j} to again
+      end try
+    end repeat
+  end repeat
+  return found
+end sessionVars
+OSALIB
+)
+osa_run() { # osa_run [args...] < script: run an AppleScript that may use the handlers above
+  { printf '%s\n' "$OSA_LIB"; cat; } | osascript - "$@"
+}
+
 osa_session() { # osa_session <screen|type|cr|esc|bs> <tty> <tab id or ""> [text]
-  osascript - "$1" "/dev/$2" "$3" "${4:-}" <<'OSA'
+  osa_run "$1" "/dev/$2" "$3" "${4:-}" <<'OSA'
 on run argv
   set act to item 1 of argv
   set tt to item 2 of argv
   set tabid to item 3 of argv
   set txt to item 4 of argv
+  repeat with try_ from 1 to 6
+    set e to sessionBy(tt, tabid)
+    if e is missing value then return "TERM-SH-NOTFOUND"
+    set {sid, tt2, w, j} to e
+    set there to false
+    -- the tab can move between the list and the use: then nothing was done yet, and it is looked up again
+    try
+      tell application "iTerm2" to set there to ((id of (first session of (tab j of (window id w)) whose id is sid)) is sid)
+    end try
+    if there then exit repeat
+    delay 0.2
+  end repeat
+  if not there then error "the tab kept moving while it was read"
+  -- one call on the session itself: it reaches that session or fails, never another one, and is never sent twice
   tell application "iTerm2"
-    repeat with w in windows
-      repeat with t in tabs of w
-        repeat with s in sessions of t
-          if (tty of s) is tt and (tabid is "" or (id of s) is tabid) then
-            if act is "screen" then return (contents of s) as text
-            if act is "type" then tell s to write text txt newline NO
-            if act is "cr" then tell s to write text (character id 13) newline NO
-            if act is "esc" then tell s to write text (character id 27) newline NO
-            if act is "bs" then tell s to write text (character id 127) newline NO
-            return "TERM-SH-OK"
-          end if
-        end repeat
-      end repeat
-    end repeat
+    if act is "screen" then return (contents of (first session of (tab j of (window id w)) whose id is sid)) as text
+    tell (first session of (tab j of (window id w)) whose id is sid)
+      if act is "type" then write text txt newline NO
+      if act is "cr" then write text (character id 13) newline NO
+      if act is "esc" then write text (character id 27) newline NO
+      if act is "bs" then write text (character id 127) newline NO
+    end tell
   end tell
-  return "TERM-SH-NOTFOUND"
+  return "TERM-SH-OK"
 end run
 OSA
 }
@@ -305,14 +388,15 @@ be_key() { # be_key <tty> <tab> cr|esc|bs
   [ "$(osa_session "$3" "$1" "$2")" = "TERM-SH-OK" ] || return 4
 }
 
-be_open() { # be_open <tab command> [<window id>|new|current|tmux:<session name>|split:<pane id>:v|h:<cells>] -> "<tab id> <tty> <window id>"
+be_open() { # be_open <tab command> [<window id>|new|current|tmux:<session name>|split:<pane id>:v|h:<cells>[:<window id>]] -> "<tab id> <tty> <window id>"
   # The tab is created with its command (see launch_command): nothing is typed into it. In the same script
   # the tab that was shown in that window and the tab, session and window that were in front are selected
   # again; the app is never activated. "tmux:<name>" starts a detached tmux session of that name instead
   # (no window, no focus change); the name is free (see be_tmux_name). "split:<pane id>:v|h:<cells>" opens the
   # session as a new pane right of (v) or under (h) that pane, with its command too, while the pane's tab holds
   # fewer than <cells> panes; the pane that was active in that tab is active again. A pane that is gone, or a tab
-  # that is full by then (another launch was faster), gets a new tab in that pane's window instead.
+  # that is full by then (another launch was faster), gets a new tab in that pane's window instead (the
+  # window id given last, when the pane is gone). A window that is gone fails the call: never the one in front.
   local out p t w
   case "${2:-}" in
     tmux:*)
@@ -335,7 +419,7 @@ EOF
       return 0 ;;
   esac
   command -v osascript >/dev/null 2>&1 || { note "$(no_backend_text)"; return 1; }
-  out=$(osascript - "$1" "${2:-current}" <<'OSA'
+  out=$(osa_run "$1" "${2:-new}" <<'OSA'
 on run argv
   set launchCmd to item 1 of argv
   set placeAt to item 2 of argv
@@ -360,20 +444,17 @@ on run argv
       set parts to text items of placeAt
       set AppleScript's text item delimiters to ""
       set w to missing value
-      repeat with ww in windows
-        repeat with tt0 in tabs of ww
-          repeat with ss in sessions of tt0
-            if (id of ss) is (item 2 of parts) then
-              set w to window id (id of ww)
-              if (count of sessions of tt0) < ((item 4 of parts) as integer) then
-                set splitAt to ss
-                set splitT to tt0
-              end if
-            end if
-          end repeat
-        end repeat
-      end repeat
-      if w is missing value then set placeAt to "current"
+      set e to my sessionBy("", item 2 of parts)
+      if e is not missing value then
+        set {sid, tt0, wid, j} to e
+        set w to window id wid
+        set splitT to tab j of w
+        if (count of sessions of splitT) < ((item 4 of parts) as integer) then set splitAt to (first session of splitT whose id is sid)
+      else if (count of parts) > 4 then
+        set placeAt to item 5 of parts
+      else
+        error "the pane to split is gone"
+      end if
     end if
     if splitAt is not missing value then
       set shownT to current tab of w
@@ -391,13 +472,13 @@ on run argv
       end try
     else if (count of windows) = 0 or placeAt is "new" then
       set w to (create window with default profile command launchCmd)
-      set s to current session of current tab of w
+      set newId to id of current session of current tab of w
     else if placeAt starts with "split:" then
       set shownT to current tab of w
       tell w
         set t to (create tab with default profile command launchCmd)
       end tell
-      set s to current session of t
+      set newId to id of current session of t
       try
         tell shownT to select
       end try
@@ -412,26 +493,25 @@ on run argv
       tell w
         set t to (create tab with default profile command launchCmd)
       end tell
-      set s to current session of t
+      set newId to id of current session of t
       try
         tell shownT to select
       end try
     end if
-    -- the session of a new window can be unready for a moment: wait until it answers
-    set ready to false
+    -- the session of a new window can be unready for a moment: wait until it has a tty. It is looked up by its id:
+    -- "tab 3" can be another tab by now
+    if splitAt is not missing value then set newId to id of s
+    set e to missing value
     repeat 50 times
-      -- a session that is not ready can also answer with a missing tty instead of an error
-      try
-        set tt to tty of s
-        if tt is not missing value and (tt as text) is not "" then
-          set tt to tt as text
-          set ready to true
-          exit repeat
-        end if
-      end try
+      set e to my sessionBy("", newId)
+      if e is not missing value then
+        if item 2 of e is not "" then exit repeat
+        set e to missing value
+      end if
       delay 0.2
     end repeat
-    if not ready then error "the new session did not become ready"
+    if e is missing value then error "the new session did not become ready"
+    set tt to item 2 of e
     -- give the focus back last: a new window takes the front a moment after it is created
     if hadFront then
       -- a new window becomes the front one only after its creation has settled: selecting sooner is undone
@@ -447,7 +527,7 @@ on run argv
         tell frontS to select
       end try
     end if
-    return (id of s) & " " & tt & " " & (id of w)
+    return newId & " " & tt & " " & (item 3 of e)
   end tell
 end run
 OSA
@@ -459,17 +539,11 @@ be_tabs() { # -> "<tab id> <tty> <window id>" for every live session (iTerm2 tab
   local run out
   run=$(iterm_state) || return 1
   [ "$run" = true ] || { tmux_tabs; return 0; }
-  out=$(osascript <<'OSA'
+  out=$(osa_run <<'OSA'
 set out to ""
-tell application "iTerm2"
-  repeat with w in windows
-    repeat with t in tabs of w
-      repeat with s in sessions of t
-        set out to out & (id of s) & " " & (tty of s) & " " & (id of w) & linefeed
-      end repeat
-    end repeat
-  end repeat
-end tell
+repeat with e in everySession()
+  set out to out & (item 1 of e) & " " & (item 2 of e) & " " & (item 3 of e) & linefeed
+end repeat
 return out
 OSA
 ) || return 1
@@ -489,23 +563,14 @@ be_titles() { # -> "<tab id> TAB <title>" for every live session, the title as i
   local run
   run=$(iterm_state) || return 1
   [ "$run" = true ] || { tmux_titles; return 0; }
-  osascript <<'OSA' || return 1
+  osa_run <<'OSA' || return 1
 set out to ""
 set sep to ASCII character 9
-tell application "iTerm2"
-  repeat with w in windows
-    repeat with t in tabs of w
-      repeat with s in sessions of t
-        set n to ""
-        try
-          tell s to set n to (variable named "tab.titleOverride")
-        end try
-        if n is missing value or n is "" then set n to (name of s)
-        set out to out & (id of s) & sep & n & linefeed
-      end repeat
-    end repeat
-  end repeat
-end tell
+repeat with e in sessionVars({"tab.titleOverride", "name"})
+  set {n, own} to item 2 of e
+  if n is "" then set n to own
+  set out to out & (item 1 of e) & sep & n & linefeed
+end repeat
 return out
 OSA
   tmux_titles
@@ -517,46 +582,32 @@ be_tags() { # -> "<tab id> TAB <place> TAB <mark>" for every iTerm2 session that
   local run
   run=$(iterm_state) || return 1
   [ "$run" = true ] || return 0
-  osascript <<'OSA' || return 1
+  osa_run <<'OSA' || return 1
 set out to ""
 set sep to ASCII character 9
-tell application "iTerm2"
-  repeat with w in windows
-    repeat with t in tabs of w
-      repeat with s in sessions of t
-        tell s to set v to (variable named "user.home_place")
-        if v is not missing value and v is not "" then
-          tell s to set b to (variable named "user.home_place_by")
-          if b is missing value then set b to ""
-          set out to out & (id of s) & sep & v & sep & b & linefeed
-        end if
-      end repeat
-    end repeat
-  end repeat
-end tell
+repeat with e in sessionVars({"user.home_place", "user.home_place_by"})
+  set {p, b} to item 2 of e
+  if p is not "" then set out to out & (item 1 of e) & sep & p & sep & b & linefeed
+end repeat
 return out
 OSA
 }
 be_tag() { # be_tag <tty> <tab id> <place> [layout] [mark]: set the session variables user.home_place, user.home_place_by
   # (the mark, "explicit:<place>" or empty) and, given, user.home_layout (nothing is typed); tmux panes are skipped
   tmux_pane "$2" >/dev/null && return 0
-  [ "$(osascript - "/dev/$1" "$2" "$3" "${4:-}" "${5:-}" <<'OSA' 2>/dev/null
+  [ "$(osa_run "/dev/$1" "$2" "$3" "${4:-}" "${5:-}" <<'OSA' 2>/dev/null
 on run argv
+  set e to sessionBy(item 1 of argv, item 2 of argv)
+  if e is missing value then return "TERM-SH-NOTFOUND"
+  set {sid, tt, w, j} to e
   tell application "iTerm2"
-    repeat with w in windows
-      repeat with t in tabs of w
-        repeat with s in sessions of t
-          if (tty of s) is (item 1 of argv) and (id of s) is (item 2 of argv) then
-            tell s to set variable named "user.home_place" to (item 3 of argv)
-            tell s to set variable named "user.home_place_by" to (item 5 of argv)
-            if (item 4 of argv) is not "" then tell s to set variable named "user.home_layout" to (item 4 of argv)
-            return "TERM-SH-OK"
-          end if
-        end repeat
-      end repeat
-    end repeat
+    tell (first session of (tab j of (window id w)) whose id is sid)
+      set variable named "user.home_place" to (item 3 of argv)
+      set variable named "user.home_place_by" to (item 5 of argv)
+      if (item 4 of argv) is not "" then set variable named "user.home_layout" to (item 4 of argv)
+    end tell
   end tell
-  return "TERM-SH-NOTFOUND"
+  return "TERM-SH-OK"
 end run
 OSA
 )" = TERM-SH-OK ]
@@ -952,7 +1003,8 @@ resolve() { # resolve <target> [any]: sets T_*; "any" also accepts a closed regi
   fi
   [ -z "$T_LOST" ] || die 3 "session $T_SID was lost at $T_LOST (its tab and process were gone); reopen it with 'term.sh reopen $T_SID'"
   [ -n "$T_TTY" ] || die 4 "session $T_SID has no tty yet"
-  live=$(be_tabs | awk -v t="$T_TTY" '$2 == t && !f { print $1; f = 1 }')
+  live=$(be_tabs) || die 4 "the terminal's tabs cannot be read now; run it again"
+  live=$(printf '%s\n' "$live" | awk -v t="$T_TTY" '$2 == t && !f { print $1; f = 1 }')
   [ -n "$live" ] || die 4 "no live tab on $T_TTY"
   if [ -n "$T_TAB" ] && [ "$live" != "$T_TAB" ]; then
     die 4 "tab on $T_TTY is $live, not the recorded $T_TAB (tty reused)"
@@ -1576,17 +1628,17 @@ close_signal_settings() { # close_signal_settings [<session id>] -> " --settings
     + ([(if $s == "all" then {hooks: [{type: "command", command: $v}]} else empty end),
         (if $r == "" then empty else {matcher: "compact", hooks: [{type: "command", command: $r}]} end)] | if . == [] then {} else {SessionStart: .} end))}')")"
 }
-launch_tab() { # launch_tab <sid> <command line> <match> [<window id>|new|current] [process name] [prompt word]: open, record tty/tab/window/pid, print the triple
+launch_tab() { # launch_tab <sid> <command line> <match> [<window id>|new|split:...] [process name] [prompt word]: open, record tty/tab/window/pid, print the triple
   # <command line> is the command and its options; [prompt word] is the brief or message as one shell word
   # (built by the caller with shq), added last, after the name
-  local sid=$1 out tab tty pid win name=${5:-} tabcmd line=$2
+  local sid=$1 out tab tty pid win name=${5:-} tabcmd line=$2 rows=""
   [ -n "$name" ] || name=$(launch_name)
   # a Claude Code session starts with its name (see "Session names" in sessions.sh); a Codex one as recorded
   [ "$name" = codex ] || line=$(named_line "$line" "$sid")
   [ "$name" = codex ] || line="$line$(close_signal_settings "$sid")"
   [ -z "${6:-}" ] || line="$line $6"
   tabcmd=$(launch_command "$line") || { reg_set "$sid" '{closed: $c}' --arg c "$(now_utc)"; die 3 "no tab was opened"; }
-  out=$(be_open "$tabcmd" "${4:-current}") || { reg_set "$sid" '{closed: $c}' --arg c "$(now_utc)"; die 4 "could not open a tab"; }
+  out=$(be_open "$tabcmd" "${4:-new}") || { reg_set "$sid" '{closed: $c}' --arg c "$(now_utc)"; die 4 "could not open a tab (window: ${4:-new}); nothing was opened elsewhere, run it again"; }
   read -r tab tty win <<EOF
 $out
 EOF
@@ -1604,7 +1656,11 @@ EOF
     { echo "$sid $tty $pid"; die 3 "tab $tty (PID $pid) opened but the registry could not be updated"; }
   [ "$name" != codex ] || codex_record_resumed "$tty" "$sid" "$pid" ||
     note "no thread record could be written for the Codex tab $tty; it is listed only, and park and close refuse it"
-  name_tab "$sid" "$tty" "$tab"
+  if ! tmux_pane "$tab" >/dev/null; then
+    if rows=$(placement_rows); then check_window "$tty" "$rows"
+    else rows=""; note "the window of tab $tty could not be checked: the tabs cannot be read now (term.sh regroup --dry-run checks it)"; fi
+  fi
+  name_tab "$sid" "$tty" "$tab" "$rows"
   # a tab that just became a grid loses a title it got while it held one session: each pane shows its own name
   case "${4:-}" in split:*) names_on && be_layout untitle "$tty" >/dev/null 2>&1 ;; esac
   # reopen and thaw launch in order and sort each window once at the end (ORDER_AT_END=1)
@@ -1632,9 +1688,9 @@ record_profile() { # record_profile <sid> <pid> <role> <dir>: the resume line na
 # ------------------------------------------------------------------ verbs
 
 cmd_open() {
-  local dir="" issue="" role=worker brief="" brief_file="" sid prefix line resume match entry group="" gfrom win=current out
-  local name="" place="" prompt tmux=0 tty wt=1
-  [ $# -ge 1 ] || die 2 "usage: open <dir> [--issue N] [--role worker|orchestrator|service] [--group G] [--name T] [--tmux] [--no-worktree] [--brief T|--brief-file F]"
+  local dir="" issue="" role=worker brief="" brief_file="" sid prefix line resume match entry group="" gfrom win=new out
+  local name="" place="" prompt tmux=0 tty wt=1 where=0 rows
+  [ $# -ge 1 ] || die 2 "usage: open <dir> [--issue N] [--role worker|orchestrator|service] [--group G] [--name T] [--tmux] [--no-worktree] [--where] [--brief T|--brief-file F]"
   dir=$1; shift
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1646,6 +1702,7 @@ cmd_open() {
       --brief-file) optval $# "$1"; brief_file=${2:-}; shift 2 ;;
       --tmux) tmux=1; shift ;;
       --no-worktree) wt=0; shift ;;
+      --where) where=1; shift ;;
       *) die 2 "open: unknown option '$1'" ;;
     esac
   done
@@ -1669,7 +1726,7 @@ cmd_open() {
     group_known "$group" || die 2 "unknown group '$group' (term.groups in .local/config: $(groups_list | tr '\n' ' '))"
   fi
   prefix=$(launch_prefix "$role") || exit $?
-  check_memory
+  [ "$where" = 1 ] || check_memory
   if [ -n "$group" ] || [ -n "$(local_cfg term.groups)" ]; then
     gfrom=explicit
     if [ -z "$group" ]; then read -r group gfrom <<EOF
@@ -1687,6 +1744,17 @@ EOF
     none) die 3 "$(no_backend_text); nothing was opened" ;;
     tmux) [ "$tmux" = 1 ] || tmux=2 ;;
   esac
+  if [ "$where" = 1 ]; then
+    [ "$tmux" = 0 ] || { echo "WHERE place=${place:-general} window=tmux (tmux places tabs by session name)"; return 0; }
+    rows=$(placement_rows) || die 4 "the terminal's tabs cannot be read now; run it again"
+    win=$(layout_target "$place" "$role" "$group" "$rows") || die 4 "no window could be chosen; run it again"
+    case "$win" in
+      new) echo "WHERE place=${place:-$(home_title)} window=new (no window of this place is open)" ;;
+      split:*) echo "WHERE place=${place:-$(home_title)} window=${win##*:} (a pane beside its other tabs)" ;;
+      *) echo "WHERE place=${place:-$(home_title)} window=$win (the window with its other tabs)" ;;
+    esac
+    return 0
+  fi
   if [ "$tmux" = 2 ]; then   # term.backend=tmux: the tab is a window of its place's tmux session (no grid: one per window)
     win="tmux:$(tmux_place_name "${place:-general}")"
     note "tmux: the session opens in '${win#tmux:}' (tmux attach -t '=${win#tmux:}')"
@@ -1694,7 +1762,9 @@ EOF
     win="tmux:$(be_tmux_name "$(tmux_base "$issue")")" || die 3 "no free tmux session name"
     place=""
   else   # its place's window; a pane of its grid when the layout is a grid (see "Layout" in sessions.sh)
-    win=$(layout_target "$place" "$role" "$group" "$(survey_json)")
+    # a failed read says nothing about windows: it never counts as "this place has no window"
+    rows=$(placement_rows) || die 4 "the terminal's tabs cannot be read now, so nothing was opened; run it again"
+    win=$(layout_target "$place" "$role" "$group" "$rows") || die 4 "no window could be chosen, so nothing was opened; run it again"
   fi
   sid=$(be_uuid)
   # the tab's place was found from the folder given; the session works in the worktree
@@ -1726,6 +1796,8 @@ EOF
     be_move "$tty" "$tty" first >/dev/null 2>&1 || note "tab $tty stays last in its window (no mover: term.iterm_python)"
   fi
   echo "$out"
+  # last, so the first line stays the result for a caller that reads both streams
+  [ -n "$place" ] || case "$win" in tmux:*) ;; *) note "no window group is set for this tab (term.groups): it opened in this home's own window '$(home_title)'" ;; esac
 }
 
 classify_dir() { # classify_dir <dir> -> a configured group from the command term.classify names, for a folder no group's folders cover
@@ -2417,7 +2489,7 @@ cmd_finished() { # which tabs of this home's registry close would accept; sends 
   done
   need_helpers
   find_caller
-  tabs=$(be_tabs)
+  tabs=$(be_tabs) || die 4 "the terminal's tabs cannot be read now; run it again"
   while IFS= read -r e; do
     [ -n "$e" ] || continue
     finished_verdict "$e" "$tabs"
@@ -2445,7 +2517,7 @@ run_question() { # run_question <repo> <n> <run id>: open (the run stopped at an
 }
 
 cmd_resume() {
-  local sid line role issue msg="" silent=0 nopt=0 rgroup rwin rplace prompt="" out
+  local sid line role issue msg="" silent=0 nopt=0 rgroup rwin rplace prompt="" out rows
   [ $# -ge 1 ] || die 2 "usage: resume <session_id> [--message TEXT | --silent]"
   sid=$1; shift
   while [ $# -gt 0 ]; do
@@ -2480,12 +2552,22 @@ cmd_resume() {
   [ "$silent" = 1 ] || prompt=$(shq "$msg")
   # a session that was opened in a group comes back in that group's window, as open places it
   rgroup=$(reg_read -r --arg s "$sid" '.[] | select(.session_id == $s) | .group // empty')
-  rwin=current
   # a role with a window of its own comes back there
   rplace=$(role_window "$role")
   [ -z "$rplace" ] && [ -n "$rgroup" ] && group_known "$rgroup" && rplace=$rgroup
-  [ "$T_KIND" = codex ] || rwin=$(layout_target "$rplace" "$role" "$rgroup" "$(survey_json)")
-  out=$(tmux_again "$sid") && rwin=$out
+  if out=$(tmux_again "$sid"); then rwin=$out
+  else
+    rows=$(placement_rows) || die 4 "the terminal's tabs cannot be read now, so nothing was opened; run it again"
+    if [ "$T_KIND" = codex ]; then   # a tab, never a pane; a Codex entry often has no group: then its folder's
+      if [ -z "$rplace" ]; then
+        out=$(group_of_cwd "$(reg_read -r --arg s "$sid" '.[] | select(.session_id == $s) | .cwd // empty')")
+        rplace=${out%% *}; [ "${out##* }" != fallback ] || ! out=$(home_group) || rplace=$out
+      fi
+      rwin=$(window_for_group "$rplace" "$rows") || die 4 "no window could be chosen, so nothing was opened; run it again"
+    else
+      rwin=$(layout_target "$rplace" "$role" "$rgroup" "$rows") || die 4 "no window could be chosen, so nothing was opened; run it again"
+    fi
+  fi
   reg_lock || die 3 "could not lock the registry"
   if [ "$role" = worker ] && [ "$(count_live_workers)" -ge "$(cfg term.max_workers 4)" ]; then
     reg_unlock; die 3 "worker cap reached; not resuming"
@@ -2501,14 +2583,15 @@ cmd_resume() {
 }
 
 cmd_survey() {
-  local want="" tab tty win pid kind sid cwd procs found=0 cpid
+  local want="" tab tty win pid kind sid cwd procs found=0 cpid tabs
   if [ "${1:-}" = --json ]; then
     [ $# -eq 1 ] || die 2 "usage: survey --json (no other option)"
-    need_helpers; survey_json; return 0
+    need_helpers; survey_json; return
   fi
   if [ "${1:-}" = --cwd ]; then want=$(cd "${2:-}" 2>/dev/null && pwd -P) || die 2 "no such directory"; fi
   need_helpers
   procs=$(be_procs)
+  tabs=$(be_tabs) || die 4 "the terminal's tabs cannot be read now; run it again"
   while read -r tab tty win; do
     [ -n "$tty" ] || continue
     # awk reads its whole input (no early exit), so the writer never meets a closed pipe
@@ -2536,7 +2619,7 @@ cmd_survey() {
     found=1
     echo "$tty ${pid:--} $kind $sid ${cwd:--}"
   done <<EOF
-$(be_tabs)
+$tabs
 EOF
   [ -z "$want" ] || [ "$found" = 1 ]
 }

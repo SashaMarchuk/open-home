@@ -22,12 +22,13 @@
 #   run: terminal | subagent | cloud: what it runs in; without the line services.run, without that terminal
 # A home has as many services as it wants. Nothing here starts one by itself: the orchestrator runs plan at its start
 # and on its own timer, so a schedule holds only while that session runs. A time missed meanwhile gives one start.
-# Messages and reserved tools need a session of its own on this machine: they are for run: terminal only.
+# Messages and reserved tools need a session of its own on this machine: they are for run: terminal only, and a
+# tools: line on another one makes the declaration broken.
 # Open it: scripts/term/term.sh open <home> --role service --name <name>. One name has one live session: the
 # registry entry (.local/registry.json) with "service": "<name>" is the record, and term.sh keeps it to one.
 # The guard (PreToolUse): a reserved tool passes only in its service session. The ask tool also passes while that
 # session is not live, so a question never has nowhere to go; any other reserved tool stays refused until it is open.
-# A service that does not start with the home reserves its tools only while it is live: nobody may ever open it.
+# So a manual, ask or scheduled service keeps its tools too while it is down: the refusal says to ask the owner to start it.
 # It covers the ask tool and MCP tools only, not a shell command that does the same.
 # Terminal services act only where this machine can open them: terminal_helpers=on, a Claude Code launch command, jq, and no
 # cloud session. Elsewhere nothing is refused, and the start report says that the normal rules hold.
@@ -60,6 +61,7 @@ fault_of() { # fault_of <file>: what is wrong with a declaration (rc 0), or rc 1
   start_ok "$(start_of "$1")" || { echo "its 'start:' must be home, manual, ask, every <n>m|h|d or daily HH:MM"; return 0; }
   case "$(run_of "$1")" in terminal|subagent|cloud) ;; *) echo "its 'run:' (or services.run) must be terminal, subagent or cloud"; return 0 ;; esac
   re=$(head_of "$1" tools); [ -n "$re" ] || return 1
+  [ "$(run_of "$1")" = terminal ] || { echo "only a service with 'run: terminal' can have 'tools:'"; return 0; }
   printf 'x\n' | grep -Eq -- "^($re)\$" 2>/dev/null; [ $? != 2 ] || { echo "its 'tools:' is not a valid regex"; return 0; }
   return 1
 }
@@ -201,7 +203,7 @@ open_line() { printf '%s open %s --role service --name %s' "$HERE/term/term.sh" 
 
 # ---- the hook
 hook_start() {
-  local f n w off start run none="" rest="" rows="" mine="" bad="" c
+  local f n w t off start run none="" rest="" rows="" mine="" bad="" c
   [ -n "$(files)" ] || return 0
   off=$(off_reason) || off=""
   while IFS= read -r f; do
@@ -212,9 +214,10 @@ Broken service file, not used: $f: $w"; continue; }
     look "$n"; if [ "$HOLDER" = 1 ]; then mine=$n; continue; fi
     if [ "$ST" = down ] && { [ "$start" != home ] || [ "$run" != terminal ]; }; then
       w=$(head_of "$f" when)
-      case "$start" in home) w="starts with the home" ;; manual) w="only the owner starts it" ;; ask) w="when it is needed${w:+ ($w)}, ask the owner whether to start it" ;; *) w="runs $start" ;; esac
+      case "$start" in home) w="starts with the home" ;; manual) w="only on the owner's word" ;; ask) w="when it is needed${w:+ ($w)}, ask the owner whether to start it" ;; *) w="runs $start" ;; esac
+      t=$(head_of "$f" tools)
       rest="$rest
-- $n ($run; $w): $(head_of "$f" function)"; continue
+- $n ($run; $w): $(head_of "$f" function)${t:+ [only it may use: $t]}"; continue
     fi
     rows="$rows
 - $n ($ST): $(head_of "$f" function)$(w=$(head_of "$f" tools); [ -z "$w" ] || printf ' [only it may use: %s]' "$w")"
@@ -233,12 +236,12 @@ EOF
     echo "Service sessions of this home. Work that is one of these functions goes to that session, never done by yourself: $SELF send <name> --text T (or --file F). The answer comes back to you as a message; go on with other work or end your turn.$rows"
     case "$rows" in *"(down)"*) echo "A message to one that is down waits for it. Open it: $(open_line '<name>')" ;; esac
   fi
-  [ -z "$rest" ] || echo "Other services of this home, with no session to send work to now: until one is open its work is yours under the normal rules. The orchestrator starts them ($SELF plan).$rest"
+  [ -z "$rest" ] || echo "Other services of this home, with no session to send work to now: until one is open its work is yours under the normal rules, but never a tool that only it may use. The orchestrator starts them ($SELF plan).$rest"
   [ -z "$bad" ] || printf '%s\n' "${bad#?}"
   [ -n "$off" ] || take_answers
 }
 hook_tool() { # exit 2 with the way on for a tool another service session owns
-  local t=$1 f n re by="" st=""
+  local t=$1 f n re by="" st="" way="" how
   [ "$t" = request_user_input ] && t=AskUserQuestion
   case "$t" in AskUserQuestion|mcp__*) ;; *) return 0 ;; esac
   while IFS= read -r f; do
@@ -248,8 +251,7 @@ hook_tool() { # exit 2 with the way on for a tool another service session owns
     [ -n "${ME_KIND+x}" ] || find_me "$SID"
     n=$(basename "$f" .md); look "$n"; [ "$HOLDER" = 1 ] && return 0
     [ "$t" = AskUserQuestion ] && [ "$ST" != live ] && continue
-    [ "$ST" = down ] && { [ "$(start_of "$f")" != home ] || [ "$(run_of "$f")" != terminal ]; } && continue
-    by=$n; st=$ST
+    by=$n; st=$ST; way=$(start_of "$f")
   done <<EOF
 $(sound)
 EOF
@@ -257,7 +259,14 @@ EOF
   if [ "$t" = AskUserQuestion ]; then
     echo "Only the service session \"$by\" asks the owner here. Send it the question: $SELF send $by --text \"<who asks, the question, the context, the options with the recommended one first, by when>\" and end your turn or go on with other work: the answer comes back to you as a message. Do not ask in your reply either. A question that only reports a finished task: skip it and end your turn with the report." >&2
   else
-    echo "Only the service session \"$by\" may use $1 here (it is $st). Send it what you need done: $SELF send $by --text \"...\". Do not do it another way.$([ "$st" = down ] && printf ' It is down, so the message waits; open it with: %s' "$(open_line "$by")")$([ "$st" = unreadable ] && printf ' The registry %s cannot be read: tell the owner.' "$REG")" >&2
+    how=""
+    if [ "$st" = down ]; then
+      case "$way" in
+        manual|ask) how=" It is down and opens only on the owner's word, so the message waits: ask the owner whether to start it. On yes: $(open_line "$by")" ;;
+        *) how=" It is down, so the message waits; open it with: $(open_line "$by")" ;;
+      esac
+    fi
+    echo "Only the service session \"$by\" may use $1 here (it is $st). Send it what you need done: $SELF send $by --text \"...\". Do not do it another way.$how$([ "$st" = unreadable ] && printf ' The registry %s cannot be read: tell the owner.' "$REG")" >&2
   fi
   exit 2
 }

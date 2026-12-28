@@ -157,16 +157,19 @@ decl hand 'start: manual' 'tools: mcp__hand__.*'; decl needed 'start: ask' 'when
 plan hand; check "plan: manual waits for the owner's word" has "$LINE" "HAND hand: only when the owner says so: "
 plan needed; check "plan: ask names what shows the need" has "$LINE" "ASK needed: when it is needed (a chat has to be answered), ask the owner; on yes: "
 start other $B
-check "start: a manual one gets no work while it is down" has "$OUT" "- hand (terminal; only the owner starts it): hand work"
+check "start: a manual one gets no work while it is down" has "$OUT" "- hand (terminal; only on the owner's word): hand work [only it may use: mcp__hand__.*]"
 check "start: ask says to ask the owner first" has "$OUT" "- needed (terminal; when it is needed (a chat has to be answered), ask the owner whether to start it)"
-tool other $B mcp__hand__x; check "guard: a manual service that is down reserves nothing" [ "$RC" = 0 ]
+tool other $B mcp__hand__x; check "guard: a manual service keeps its tools while it is down" [ "$RC" = 2 ]
+check "guard: and the owner is asked to start it" has "$ERR" "ask the owner whether to start it. On yes: $H/scripts/term/term.sh open"
+tool other $B AskUserQuestion; check "guard: the ask tool still passes while its session is down" [ "$RC" = 0 ]
 reg "[$(rec $A "$(pid holder)" hand)]"
-tool other $B mcp__hand__x; check "guard: once it is open it does" [ "$RC" = 2 ]
+tool other $B mcp__hand__x; check "guard: and while it is open" [ "$RC" = 2 ]
+tool holder $A mcp__hand__x; check "guard: it uses them itself" [ "$RC" = 0 ]
 plan hand; check "plan: a manual one that is open" [ "$LINE" = "LIVE hand" ]
 reg '[]'
 as other "" "'$SVC' send hand --text x"; check "send: to a manual one that is down: the owner's word opens it" has "$OUT" "only on the owner's word"
 
-decl sub 'run: subagent'; decl far 'run: cloud' 'start: manual' 'tools: mcp__far__.*'
+decl sub 'run: subagent'; decl far 'run: cloud' 'start: manual'
 as other "" "CLAUDE_CODE_SESSION_ID=$B '$SVC' plan"; check "plan: a subagent: the brief, then the record" has "$OUT" "START sub: start a subagent with the text that $SVC brief sub prints, then run $SVC started sub"
 check "plan: a cloud session" has "$OUT" "HAND far: only when the owner says so: start a cloud session with"
 as other "" "CLAUDE_CODE_SESSION_ID=$B '$SVC' started sub"; as other "" "CLAUDE_CODE_SESSION_ID=$B '$SVC' plan"
@@ -175,14 +178,14 @@ as other "" "CLAUDE_CODE_SESSION_ID=$C '$SVC' plan"; check "plan: the next sessi
 as other "" "'$SVC' brief sub"; check "brief: the function, the rules and the whole text" [ "$(has "$OUT" "Your function: sub work" && has "$OUT" "$H/CLAUDE.md" && printf '%s\n' "$OUT" | tail -3 | tr '\n' '|')" = "Do the sub work.||Twice.|" ]
 check "brief: no header lines" not has "$OUT" "run: subagent"
 as other "" "'$SVC' send sub --text x"; check "send: a subagent has no inbox" [ "$RC" = 3 ]
-tool other $B mcp__far__x; check "guard: a cloud session reserves nothing here" [ "$RC" = 0 ]
 start other $B; check "start: one without a terminal is listed apart" has "$OUT" "- sub (subagent; starts with the home): sub work"
 rm -f "$BOX/sub/started"; conf terminal_helpers=off
 plan sender; check "no terminal helpers: a terminal one is skipped" has "$LINE" "SKIP sender: a terminal session cannot run here"
 plan sub; check "no terminal helpers: a subagent starts" has "$LINE" "START sub: "
 start other $B; check "no terminal helpers: the start report names both" [ "$(has "$OUT" "do not run here" && has "$OUT" "- sub (subagent" && echo y)" = y ]
 echo services.run=subagent >> "$H/.local/config"
-plan sender; check "services.run: the default for every service" has "$LINE" "START sender: start a subagent"
+plan timeline; check "services.run: the default for every service" has "$LINE" "START timeline: start a subagent"
+plan sender; check "services.run: one with reserved tools needs a terminal" has "$LINE" "BROKEN sender: only a service with 'run: terminal' can have 'tools:'"
 sed 's/^services.run=.*/services.run=robot/' "$H/.local/config" > "$T/c"; cp "$T/c" "$H/.local/config"
 plan sender; check "services.run: a wrong value is named" has "$LINE" "BROKEN sender: its 'run:'"
 conf

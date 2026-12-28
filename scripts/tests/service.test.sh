@@ -190,7 +190,7 @@ conf
 NOW=$(at '2026-03-10 12:00:00')
 decl often 'start: every 2h' 'run: subagent'; decl daily 'start: daily 09:30' 'run: subagent'
 plan often $NOW; check "every: never run: now" has "$LINE" "START often (every 2h): start a subagent"
-ran often $((NOW - 7199)); plan often $NOW; check "every: not yet" [ "$LINE" = "NEXT often: 2026-03-10 12:00 (every 2h)" ]
+ran often $((NOW - 7199)); plan often $NOW; check "every: not yet, a time with seconds shown as the next full minute" [ "$LINE" = "NEXT often: 2026-03-10 12:01 (every 2h)" ]
 ran often $((NOW - 7200)); plan often $NOW; check "every: due on the second" has "$LINE" "START often"
 ran often $((NOW - 900000)); plan often $NOW; check "every: many missed times are one start" [ "$(printf '%s\n' "$LINE" | grep -c START)" = 1 ]
 plan daily $NOW; check "daily: never run, its time has passed: now" has "$LINE" "START daily (daily 09:30)"

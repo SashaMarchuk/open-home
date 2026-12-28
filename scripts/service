@@ -161,7 +161,7 @@ plan() { # one line per service: START, ASK, HAND, NEXT, LIVE, SKIP or BROKEN
     case "$start" in
       every*|daily*)
         next_start "$start"
-        if [ "$NEXT" -gt "$NOW" ]; then echo "NEXT $n: $(local_time "$NEXT" '+%Y-%m-%d %H:%M') ($start)"
+        if [ "$NEXT" -gt "$NOW" ]; then echo "NEXT $n: $(local_time $((NEXT + 59)) '+%Y-%m-%d %H:%M') ($start)"   # up to the full minute: a timer set to it is never early
         elif [ "$ST" = down ]; then echo "START $n ($start): $(start_line "$n" "$run")"
         else echo "START $n ($start), its session is open: $SELF send $n --text \"Scheduled run: do your work now\" && $SELF started $n"; fi; continue ;;
     esac

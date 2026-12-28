@@ -857,8 +857,9 @@ EOF
     read -r fgroup fgfrom <<EOF
 $(group_of_cwd "$cwd")
 EOF
-    if [ "$fgfrom" != cwd ]; then   # this home's own tab: its home's group, else "general", as for a Claude tab
-      if [ "$reg" = true ] && [ "$stale" = false ]; then fgroup=$(home_group) || fgroup=general; else fgroup=""; fi
+    if [ "$fgfrom" != cwd ]; then   # this home's own tab: its home's group, else "general", as for a Claude tab. The
+      # entry's process is proof enough, also while Codex's list of threads cannot be read (no thread id: "stale")
+      if [ "$reg" = true ] && printf '%s' "$entry" | jq -e --arg p "$pid" '(.pid | tostring) == $p' >/dev/null; then fgroup=$(home_group) || fgroup=general; else fgroup=""; fi
     fi
   fi
   is_caller "$tty" && caller=true

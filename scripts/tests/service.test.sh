@@ -161,12 +161,12 @@ check "start: a manual one gets no work while it is down" has "$OUT" "- hand (te
 check "start: ask says to ask the owner first" has "$OUT" "- needed (terminal; when it is needed (a chat has to be answered), ask the owner whether to start it)"
 tool other $B mcp__hand__x; check "guard: a manual service keeps its tools while it is down" [ "$RC" = 2 ]
 check "guard: and the owner is asked to start it" has "$ERR" "ask the owner whether to start it. On yes: $H/scripts/term/term.sh open"
-tool other $B AskUserQuestion; check "guard: the ask tool still passes while its session is down" [ "$RC" = 0 ]
 reg "[$(rec $A "$(pid holder)" hand)]"
 tool other $B mcp__hand__x; check "guard: and while it is open" [ "$RC" = 2 ]
 tool holder $A mcp__hand__x; check "guard: it uses them itself" [ "$RC" = 0 ]
 plan hand; check "plan: a manual one that is open" [ "$LINE" = "LIVE hand" ]
 reg '[]'
+tool other $B AskUserQuestion; check "guard: the ask tool still passes while its session is down" [ "$RC" = 0 ]
 as other "" "'$SVC' send hand --text x"; check "send: to a manual one that is down: the owner's word opens it" has "$OUT" "only on the owner's word"
 
 decl sub 'run: subagent'; decl far 'run: cloud' 'start: manual'

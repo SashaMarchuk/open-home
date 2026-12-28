@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# sign-in-tab: what a browser tab is called while it waits for the owner to sign in, so the owner sees at once
+# which account the page wants, also an hour later.
+#   scripts/sign-in-tab <account>          the title; <account> is the email, user name or phone to sign in with
+#   scripts/sign-in-tab <account> --js     JavaScript that gives the open page this title and holds it
+#   scripts/sign-in-tab --clear            JavaScript that gives the page its own title back
+# Any browser and any tool that can run JavaScript in a page will do. The code is one expression; a tool that wants
+# a function takes "() => <it>". It lasts until the page is left: run it again after a page load, or give it to the
+# tool as a script for every new page, when it has such a thing. The site can read the title.
+# home.config (.local/config overrides it): sign_in_tab=on|off, and sign_in_tab.title=<text>, where {account} stands
+# for the account. Unset: on, and the account alone.
+# Exit: 0 ok, 2 usage, 3 turned off here (nothing on stdout; leave the title as it is).
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd -P)
+. "$HERE/lib/config"
+usage() { echo "usage: sign-in-tab <account> [--js] | --clear" >&2; exit 2; }
+
+[ $# -ge 1 ] || usage
+if [ "$1" = --clear ]; then
+  [ $# = 1 ] || usage
+  echo '(() => { const s = window.__signInTab; if (s) { clearInterval(s.timer); if (document.title === s.want) document.title = s.own; delete window.__signInTab; } return document.title; })()'
+  exit 0
+fi
+JS=0
+case "$#:${2:-}" in 1:) ;; 2:--js) JS=1 ;; *) usage ;; esac
+case "$1" in -*) usage ;; esac
+ACCOUNT=$(printf '%s' "$1" | tr -s '[:space:]' ' '); ACCOUNT=${ACCOUNT# }; ACCOUNT=${ACCOUNT% }   # a title holds single spaces
+[ -n "$ACCOUNT" ] || usage
+[ "$(cfg sign_in_tab on)" != off ] || { echo "sign-in-tab: off in this home (sign_in_tab=off): leave the title as it is" >&2; exit 3; }
+TEXT=$(cfg sign_in_tab.title); [ -n "$TEXT" ] || TEXT='{account}'
+TITLE=""
+while :; do case "$TEXT" in *'{account}'*) TITLE="$TITLE${TEXT%%'{account}'*}$ACCOUNT"; TEXT=${TEXT#*'{account}'} ;; *) TITLE="$TITLE$TEXT"; break ;; esac; done
+[ "$JS" = 1 ] || { printf '%s\n' "$TITLE"; exit 0; }
+WANT=$(printf '%s' "$TITLE" | sed 's/\\/\\\\/g; s/"/\\"/g')
+cat <<CODE
+(() => { const s = window.__signInTab || (window.__signInTab = { own: document.title }); clearInterval(s.timer); const was = s.want; s.want = "$WANT"; const hold = () => { if (document.title !== s.want) { if (document.title !== was) s.own = document.title; document.title = s.want; } }; hold(); s.timer = setInterval(hold, 300); return document.title; })()
+CODE

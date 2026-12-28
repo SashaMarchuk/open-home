@@ -4,6 +4,11 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.27.0] - 2026-12-28
+
+### Added
+- A page you must sign in to: the agent first proves that it opened and tries to sign in itself, then names the browser tab after the account to use (`scripts/sign-in-tab`). On by default where the browser allows it; `sign_in_tab.title` changes the text and `sign_in_tab=off` turns it off (HOME-601).
+
 ## [1.26.1] - 2026-12-28
 
 ### Fixed

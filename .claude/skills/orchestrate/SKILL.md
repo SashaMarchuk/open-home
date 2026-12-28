@@ -61,7 +61,7 @@ Service sessions (when the home declares any, `services.dir`): run `scripts/serv
 - `START`: start it now, as the line says. A subagent or a cloud session gets exactly the text of `scripts/service brief <name>`; look first whether the one started earlier still runs, and record the start with `scripts/service started <name>` only after it runs. Its report comes back to you: its questions for the owner go through you.
 - `ASK`: when the work at hand shows that it is needed, ask the owner once whether to start it (with a `no, not for this` option), and start it on yes. Do not ask again for the same need.
 - `HAND`: only when the owner says so; then do what the line says, without asking again.
-- `NEXT`: its next time. Set the session's own timer to run `plan` again at the earliest one. It holds only while this session runs; a missed time shows as one `START` at the next `plan`.
+- `NEXT`: its next time. After all starts are done and recorded, run `plan` once more (a service just started now shows its next time) and set the session's own timer to run `plan` again at the earliest `NEXT`; do the same each time that timer fires. It holds only while this session runs; a missed time shows as one `START` at the next `plan`.
 - `SKIP`, `BROKEN`: name it in the status with its reason.
 - A declared start is the owner's own setting, so it needs no other yes at any proactivity level, but what the session then does keeps to the hard rules. Under a `soft` or `hard` limit start none.
 - The owner wants a new one ("a session that watches X"): write `<services.dir>/<name>.md` with them (function, start, run, its instructions), then run `plan`.

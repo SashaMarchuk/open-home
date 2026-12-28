@@ -202,6 +202,11 @@ ran daily "$(at '2026-10-25 08:30:00')"
 as other "" "TZ=Europe/Berlin SERVICE_NOW=$(at '2026-10-25 09:00:00') '$SVC' plan"; check "daily: the day the clocks go back" has "$OUT" "NEXT daily: 2026-10-26 09:30"
 decl daily 'start: daily 23:30' 'run: subagent'; ran daily "$(at '2026-03-28 22:30:00')"
 as other "" "TZ=Europe/Berlin SERVICE_NOW=$(at '2026-03-28 22:45:00') '$SVC' plan"; check "daily: the night before the clocks go forward" has "$OUT" "NEXT daily: 2026-03-29 23:30"
+decl daily 'start: daily 02:30' 'run: subagent'; ran daily "$(at '2026-03-29 03:00:00')"
+as other "" "TZ=Europe/Berlin SERVICE_NOW=$(at '2026-03-29 04:00:00') '$SVC' plan"; check "daily: a time the clocks skip, done that day: tomorrow" has "$OUT" "NEXT daily: 2026-03-30 02:30"
+check "daily: and no error" [ -z "$ERR" ]
+ran daily "$(at '2026-03-28 01:30:00')"
+as other "" "TZ=Europe/Berlin SERVICE_NOW=$(at '2026-03-29 04:00:00') '$SVC' plan"; check "daily: a time the clocks skip, not done: now" has "$OUT" "START daily"
 decl timed 'start: every 1h'; reg "[$(rec abcdefab-cdef-4abc-8def-abcdefabcd05 999999 timed)]"
 plan timed "$(at '2026-01-01 00:30:00')"; check "scheduled terminal: its last opening counts" [ "$LINE" = "NEXT timed: 2026-01-01 01:00 (every 1h)" ]
 plan timed "$(at '2026-01-01 01:00:00')"; check "scheduled terminal: due: open it" has "$LINE" "term.sh open $H --role service --name timed"

@@ -28,3 +28,13 @@ A terminal that cannot do something never gets a guess: the verb refuses with on
 ## On Linux and WSL
 
 The scripts read processes from `/proc` when `lsof`, `memory_pressure` or `uuidgen` are missing, and accept Linux ttys (`pts/3`). Needed: bash, jq, git, gh, tmux. CI runs the whole test suite on Ubuntu.
+
+## Tabs another launcher opens
+
+`term.sh` tags the tabs it opens with their place, so every home on the machine puts the next tab in the right window. A tab another script opens has no tag: it counts by its folder (`term.group.<g>.cwd`), which is enough when that folder belongs to a group. When it does not, let the script print the tag in the new tab, before the program starts (`brands` stands for the group):
+
+```bash
+printf '\033]1337;SetUserVar=%s=%s\007' home_place "$(printf %s brands | base64)" home_place_by "$(printf %s explicit:brands | base64)"
+```
+
+Or run `scripts/term/term.sh adopt <tty> --group brands` after the tab opened. A launcher of your own should find its window by the sessions in it, never by the title (a title changes), and stop when the terminal cannot be read. `term.sh open <dir> --where` prints the window this home would use.

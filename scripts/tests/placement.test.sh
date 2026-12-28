@@ -267,5 +267,110 @@ sq() { at "$1" survey --json 2>/dev/null | jq -r 'select(.tty == "ttys") | .kind
 check "codex: another home's folder with an old plain tag is not sure" [ "$(sq "$HF")" = "codex false" ]
 check "codex: its own home knows it by the folder" [ "$(sq "$HT")" = "codex true" ]
 
+# ---------------------------------------------------------------- a failed read never means "no window"
+launched_n() { grep -c . "$TERM_FAKE_DIR/launches" 2>/dev/null || true; }
+reset; machine
+a=$(opened "$HF" "$HF" --issue 1); home_w=$(win_of "$a")
+printf 'w77' > "$TERM_FAKE_DIR/front-window"
+n=$(launched_n)
+for f in tabs-fail tags-fail procs-fail; do
+  : > "$TERM_FAKE_DIR/$f"
+  check "$f: open stops (exit 4)" [ "$(rc_of at "$HF" open "$HF" --issue 2)" = 4 ]
+  check "$f: it says why" grep -q "cannot be read now, so nothing was opened" "$T/err"
+  rm -f "$TERM_FAKE_DIR/$f"
+done
+check "a failed read opens no tab" [ "$(launched_n)" = "$n" ]
+echo 2 > "$TERM_FAKE_DIR/tabs-fail-reads"
+b=$(opened "$HF" "$HF" --issue 3)
+check "two failed reads, then a good one: the tab opens in its window" [ "$(win_of "$b")" = "$home_w" ]
+rm -f "$TERM_FAKE_DIR/tabs-fail-reads"
+: > "$TERM_FAKE_DIR/tabs-fail"
+check "survey --json: a failed read is an error, not an empty list" [ "$(rc_of at "$HF" survey --json)" = 4 ]
+check "regroup: a failed read plans nothing" [ "$(rc_of at "$HF" regroup --dry-run)" = 4 ]
+rm -f "$TERM_FAKE_DIR/tabs-fail"
+s1=$(jq -r --arg t "$b" '.[] | select(.tty == $t) | .session_id' "$HF/.local/registry.json")
+rm -rf "$TERM_FAKE_DIR/proc/$(cat "$(tabdir "$b")/pid")"; printf closed > "$(tabdir "$b")/mode"
+jq --arg s "$s1" 'map(if .session_id == $s then . + {closed: "x"} else . end)' "$HF/.local/registry.json" > "$T/r" && mv "$T/r" "$HF/.local/registry.json"
+: > "$TERM_FAKE_DIR/tabs-fail"
+check "resume: a failed read opens nothing (exit 4)" [ "$(rc_of at "$HF" resume "$s1" --silent)" = 4 ]
+check "resume: the entry stays closed, so it can be tried again" [ "$(jq -r --arg s "$s1" '.[] | select(.session_id == $s) | .closed' "$HF/.local/registry.json")" = x ]
+rm -f "$TERM_FAKE_DIR/tabs-fail"
+at "$HF" resume "$s1" --silent >/dev/null 2>&1
+c=$(jq -r --arg s "$s1" '.[] | select(.session_id == $s) | .tty' "$HF/.local/registry.json")
+check "resume: with a good read it comes back in its window" [ "$(win_of "$c")" = "$home_w" ]
+
+# tabs open and close all the time and every other read fails while open runs: every tab opens in its window
+: > "$TERM_FAKE_DIR/tabs-fail-odd"
+( i=0; while [ ! -f "$T/stop" ]; do i=$((i + 1)); hand_tab "ttyz$((i % 4))" "$((900 + i % 4))" "$WO" w77; sleep 0.05
+    printf closed > "$(tabdir "ttyz$(((i + 2) % 4))")/mode" 2>/dev/null; sleep 0.1; done ) 2>/dev/null &
+CH=$!
+good=0; wrong=0
+for i in 11 12 13 14 15; do
+  t=$(opened "$HF" "$HF" --issue $i); [ -n "$t" ] || continue
+  if [ "$(win_of "$t")" = "$home_w" ]; then good=$((good + 1)); else wrong=$((wrong + 1)); fi
+done
+: > "$T/stop"; wait "$CH" 2>/dev/null; rm -f "$TERM_FAKE_DIR/tabs-fail-odd" "$T/stop"
+check "busy terminal: no tab in a wrong window (good $good, wrong $wrong)" [ "$wrong" = 0 ]
+check "busy terminal: all five open" [ "$good" = 5 ]
+
+# ---------------------------------------------------------------- titles, --where, the check after a launch, a home with no groups
+reset; machine
+a=$(opened "$HF" "$HF" --issue 1); w=$(win_of "$a")
+printf 'renamed by hand' > "$TERM_FAKE_DIR/wtitle/$w"; printf 'w77' > "$TERM_FAKE_DIR/front-window"
+b=$(opened "$HF" "$HF" --issue 2)
+check "a window renamed by hand still gets its tabs" [ "$(win_of "$b")" = "$w" ]
+n=$(launched_n)
+check "--where: names the window" [ "$(at "$HF" open "$HF" --where 2>/dev/null | cut -d' ' -f1-3)" = "WHERE place=brands window=$w" ]
+check "--where: a place with no window" [ "$(at "$HT" open "$WX" --where 2>/dev/null | cut -d' ' -f1-3)" = "WHERE place=x window=new" ]
+check "--where: opens nothing" [ "$(launched_n)" = "$n" ]
+: > "$T/open.err"; opened "$HF" "$HF" --issue 3 >/dev/null
+check "the check after a launch: silent when the window is right" not grep -q "WRONG WINDOW" "$T/open.err"
+hand_tab ttyh9 990 "$WX" w50 x explicit:x
+printf '#!/bin/bash\nprintf w50 > "$TERM_FAKE_DIR/tabs/$1/window"\n' > "$TERM_FAKE_DIR/on-open"
+opened "$HF" "$HF" --issue 4 >/dev/null
+check "the check after a launch: names a tab in a wrong window" grep -q "WRONG WINDOW: tab .* opened in window w50, but its place brands belongs in window $w" "$T/open.err"
+rm -f "$TERM_FAKE_DIR/on-open"
+reset   # no machine file, no groups, no role window
+printf 'w77' > "$TERM_FAKE_DIR/front-window"; hand_tab ttyh1 901 "$WO" w77; : > "$T/open.err"
+a=$(opened "$HF" "$HF" --issue 1); b=$(opened "$HF" "$HF" --issue 2)
+check "no groups: never the window in front" [ "$(win_of "$a")" != w77 ]
+check "no groups: the next tab joins the home's own window" [ "$(win_of "$b")" = "$(win_of "$a")" ]
+check "no groups: open says so" grep -q "no window group is set for this tab .*own window 'fam'" "$T/open.err"
+check "no groups: the result stays the first line when both streams are read" [ "$(at "$HF" open "$HF" --issue 3 2>&1 | head -1 | awk '{ print NF, ($2 ~ /^ttyf/) }')" = "3 1" ]
+check "no groups: that window is named after the home" [ "$(cat "$TERM_FAKE_DIR/wtitle/$(win_of "$a")")" = fam ]
+# two homes without groups never share a window, though both tag their tabs "general"
+: > "$T/open.err"; c=$(opened "$HA" "$HA" --issue 1); d=$(opened "$HA" "$HA" --issue 2); e=$(opened "$HF" "$HF" --issue 4)
+check "no groups: another home gets a window of its own" [ "$(win_of "$c")" != "$(win_of "$a")" ]
+check "no groups: and its next tab joins that one" [ "$(win_of "$d")" = "$(win_of "$c")" ]
+check "no groups: the first home stays in its own" [ "$(win_of "$e")" = "$(win_of "$a")" ]
+check "no groups: each window keeps its home's name" [ "$(cat "$TERM_FAKE_DIR/wtitle/$(win_of "$a")") $(cat "$TERM_FAKE_DIR/wtitle/$(win_of "$c")")" = "fam art" ]
+check "no groups: no false alarm about the window" not grep -q "WRONG WINDOW" "$T/open.err"
+# a home without groups: its resumed Codex tabs share its own window too
+reset; printf 'w77' > "$TERM_FAKE_DIR/front-window"; hand_tab ttyh1 901 "$WO" w77
+cx() { printf '00000000-0000-4000-8000-0000000000%s' "$1"; }
+jq -n --arg a "$(cx 01)" --arg b "$(cx 02)" --arg d "$WX" '[$a, $b] | map({session_id: ., kind: "codex", tty: null, pid: null, tab: null, cwd: $d, issue: null, role: "worker", match: .,
+  resume: ("cd \u0027" + $d + "\u0027 && codex resume " + .), opened: "x", closed: "x"})' > "$HF/.local/registry.json"
+for i in 01 02; do at "$HF" resume "$(cx $i)" --silent >/dev/null 2>>"$T/open.err"; done
+wins=$(jq -r '.[].window' "$HF/.local/registry.json" | sort -u | paste -sd' ' -)
+check "no groups, Codex: both resumed tabs are in one window ($wins)" [ "$(jq '[.[] | select(.closed == null and .window != null)] | length' "$HF/.local/registry.json") $(printf '%s' "$wins" | wc -w | tr -d ' ')" = "2 1" ]
+check "no groups, Codex: not the window in front" [ "$wins" != w77 ]
+check "no groups, Codex: the window is named after the home" [ "$(cat "$TERM_FAKE_DIR/wtitle/$wins")" = fam ]
+# with groups, an entry without a recorded group: its folder's group gives the window and the window's name
+reset; machine
+jq -n --arg a "$(cx 03)" --arg d "$WX" '[{session_id: $a, kind: "codex", tty: null, pid: null, tab: null, cwd: $d, issue: null, role: "worker", match: $a,
+  resume: ("cd \u0027" + $d + "\u0027 && codex resume " + $a), opened: "x", closed: "x"}]' > "$HF/.local/registry.json"
+at "$HF" resume "$(cx 03)" --silent >/dev/null 2>>"$T/open.err"
+w=$(jq -r '.[0].window' "$HF/.local/registry.json")
+check "Codex in a group's folder: the window has the group's name" [ "$(cat "$TERM_FAKE_DIR/wtitle/$w")" = Ex ]
+b=$(opened "$HT" "$WX" --issue 5)
+check "Codex in a group's folder: another home's tab of that group joins it" [ "$(win_of "$b")" = "$w" ]
+at "$HF" open "$HF" --issue 6 >/dev/null 2>&1
+check "Codex in a group's folder: the name stays" [ "$(cat "$TERM_FAKE_DIR/wtitle/$w")" = Ex ]
+reset; a=$(opened "$HF" "$HF" --issue 1)
+# the pane to split closed meanwhile: a tab in the window it was in, never in the one in front
+raw() { /bin/bash -c 'TERM_SH_LIB=1; . "$0"; c=$(launch_command "cd /tmp && claude"); be_open "$c" "$1"' "$TERM_SH" "$1"; }
+check "a split pane that is gone: its window takes the tab" [ "$(HOME_ROOT=$HF raw "split:gone:v:8:$(win_of "$a")" | awk '{ print $3 }')" = "$(win_of "$a")" ]
+check "a window that is gone: no tab opens" [ "$(HOME_ROOT=$HF raw w404 >/dev/null 2>&1; echo $?)" != 0 ]
+
 echo "placement: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

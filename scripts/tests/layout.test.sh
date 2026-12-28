@@ -208,14 +208,14 @@ check "no mover: the open works" [ -n "$b" ]
 check "no mover: tabs" [ "$(itab_of "$a")" != "$(itab_of "$b")" ]
 check "no mover: a note says so" grep -q "no pane grid" "$T/open.err"
 
-# no groups and no role window: the current window, place general; never the caller's own tab
+# no groups and no role window: a window of the home's own, place general; never the caller's window
 reset
 printf 'w3' > "$TERM_FAKE_DIR/front-window"
 mkdir -p "$TERM_FAKE_DIR/tabs/ttyo1"; printf 'hand-o1' > "$TERM_FAKE_DIR/tabs/ttyo1/tab"; printf claude > "$TERM_FAKE_DIR/tabs/ttyo1/mode"; printf w3 > "$TERM_FAKE_DIR/tabs/ttyo1/window"
 a=$(opened "$W1"); b=$(opened "$W1")
-check "no groups: the current window" [ "$(win_of "$a")" = w3 ]
+check "no groups: a window of its own, not the one in front" [ "$(win_of "$a")" != w3 ]
 check "no groups: never the caller's tab" [ "$(itab_of "$a")" != it-ttyo1 ]
-check "no groups: a grid of its own beside it" [ "$(itab_of "$b")" = "$(itab_of "$a")" ]
+check "no groups: the second joins the first" [ "$(itab_of "$b")" = "$(itab_of "$a")" ]
 check "no groups: tagged general" [ "$(cat "$(tabdir "$a")/place")" = general ]
 
 # order: reopen launches in the order of the homes tree; tabs are sorted after each launch

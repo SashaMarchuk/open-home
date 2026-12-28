@@ -1,0 +1,5 @@
+- [x] One read of the tabs, sessions by id: `scripts/term/term.sh`
+- [x] Failed reads stop placement: `sessions.sh`, `recover.sh`, `thaw.sh`, `freeze.sh`
+- [x] The home's own window, `--where`, the check after a launch
+- [x] Tests in `scripts/tests/placement.test.sh`; a run on a real iTerm2 with tabs opening and closing
+- [x] `TERMINALS.md` (a tab started by another launcher), README, release note

@@ -235,13 +235,15 @@ on everySession()
   -- {session id, tty, window id, tab number} of every session, from one state of the terminal
   repeat 25 times
     try
-      tell application "iTerm2"
-        set w1 to id of every window
-        set s1 to id of every session of every tab of every window
-        set t1 to tty of every session of every tab of every window
-        set s2 to id of every session of every tab of every window
-        set w2 to id of every window
-      end tell
+      with timeout of 20 seconds
+        tell application "iTerm2"
+          set w1 to id of every window
+          set s1 to id of every session of every tab of every window
+          set t1 to tty of every session of every tab of every window
+          set s2 to id of every session of every tab of every window
+          set w2 to id of every window
+        end tell
+      end timeout
       if w1 = w2 and s1 = s2 and (count of w1) = (count of s1) then
         set found to {}
         repeat with i from 1 to count of s1
@@ -254,6 +256,9 @@ on everySession()
         end repeat
         return found
       end if
+    on error e number n
+      -- -1712: the terminal does not answer. Trying again would only wait again
+      if n is -1712 then error "the terminal does not answer" number -1712
     end try
     delay 0.2
   end repeat
@@ -276,13 +281,16 @@ on sessionVars(names)
       try
         repeat with q from 1 to count of names
           set nm to item q of names   -- outside the tell: inside it "contents" is the screen text
-          tell application "iTerm2" to tell (first session of (tab j of (window id w)) whose id is sid) to set v to (variable named nm)
+          with timeout of 20 seconds
+            tell application "iTerm2" to tell (first session of (tab j of (window id w)) whose id is sid) to set v to (variable named nm)
+          end timeout
           if v is missing value then set v to ""
           set end of vals to v as text
         end repeat
         set end of found to {sid, vals}
         exit repeat
-      on error
+      on error e number n
+        if n is -1712 then error "the terminal does not answer" number -1712
         if try_ is 6 then error "a session could not be read"
         delay 0.2
         set again to sessionBy("", sid)
@@ -295,8 +303,9 @@ on sessionVars(names)
 end sessionVars
 OSALIB
 )
-osa_run() { # osa_run [args...] < script: run an AppleScript that may use the handlers above
-  { printf '%s\n' "$OSA_LIB"; cat; } | osascript - "$@"
+osa_run() { # osa_run [args...] < script: run an AppleScript that may use the handlers above; stopped (rc 142) after
+  # TERM_SH_OSA_WAIT seconds (default 120), so a terminal that hangs never holds a verb for long
+  { printf '%s\n' "$OSA_LIB"; cat; } | perl -e 'alarm shift; exec @ARGV' "${TERM_SH_OSA_WAIT:-120}" osascript - "$@"
 }
 
 osa_session() { # osa_session <screen|type|cr|esc|bs> <tty> <tab id or ""> [text]
@@ -399,7 +408,8 @@ be_open() { # be_open <tab command> [<window id>|new|current|tmux:<session name>
   # fewer than <cells> panes; the pane that was active in that tab is active again. A pane that is gone, or a tab
   # that is full by then (another launch was faster), gets a new tab in that pane's window instead (the
   # window id given last, when the pane is gone). A window that is gone fails the call: never the one in front.
-  local out p t w
+  # rc 5: a tab was made, or may have been, but it could not be read back (launch_tab then looks for it).
+  local out p t w rc
   case "${2:-}" in
     tmux:*)
       printf '%s' "${2#tmux:}" | grep -Eq '^[A-Za-z0-9_-]+$' || return 1   # a name from open --tmux only, never a pane's window id
@@ -425,6 +435,9 @@ EOF
 on run argv
   set launchCmd to item 1 of argv
   set placeAt to item 2 of argv
+  set made to false
+  -- from the moment the tab exists, a failure must not read as "nothing was opened"
+  try
   tell application "iTerm2"
     -- what is in front now, to give the focus back after the new tab exists
     set hadFront to false
@@ -466,6 +479,7 @@ on run argv
       else
         tell splitAt to set s to (split horizontally with default profile command launchCmd)
       end if
+      set made to true
       try
         tell shownS to select
       end try
@@ -474,12 +488,14 @@ on run argv
       end try
     else if (count of windows) = 0 or placeAt is "new" then
       set w to (create window with default profile command launchCmd)
+      set made to true
       set newId to id of current session of current tab of w
     else if placeAt starts with "split:" then
       set shownT to current tab of w
       tell w
         set t to (create tab with default profile command launchCmd)
       end tell
+      set made to true
       set newId to id of current session of t
       try
         tell shownT to select
@@ -495,6 +511,7 @@ on run argv
       tell w
         set t to (create tab with default profile command launchCmd)
       end tell
+      set made to true
       set newId to id of current session of t
       try
         tell shownT to select
@@ -531,9 +548,15 @@ on run argv
     end if
     return newId & " " & tt & " " & (item 3 of e)
   end tell
+  on error msg number n
+    if made then return "TERM-SH-MADE"
+    error msg number n
+  end try
 end run
 OSA
-) || return 1
+); rc=$?
+  [ "$out" != TERM-SH-MADE ] && [ "$rc" != 142 ] || return 5
+  [ "$rc" = 0 ] || return 1
   printf '%s\n' "${out/\/dev\//}"
 }
 
@@ -1640,17 +1663,34 @@ close_signal_settings() { # close_signal_settings [<session id>] -> " --settings
     + ([(if $s == "all" then {hooks: [{type: "command", command: $v}]} else empty end),
         (if $r == "" then empty else {matcher: "compact", hooks: [{type: "command", command: $r}]} end)] | if . == [] then {} else {SessionStart: .} end))}')")"
 }
+find_launched() { # find_launched <match> <process name> -> "<tab id> <tty> <window id>" of the tab whose <process name> has <match> in
+  # its command line, within OPEN_WAIT seconds; rc 1 when there is none
+  local end=$((SECONDS + OPEN_WAIT)) tty row
+  while :; do
+    tty=$(be_procs | awk -v m="$1" -v n="$2" '{ k = split($3, p, "/"); if (p[k] == n && $2 != "??" && index($0, m)) { print $2; exit } }')
+    [ -z "$tty" ] || { row=$(be_tabs 2>/dev/null | awk -v t="$tty" '$2 == t && !f { print; f = 1 }'); [ -z "$row" ] || { printf '%s\n' "$row"; return 0; }; }
+    [ $SECONDS -lt $end ] || return 1
+    be_sleep "$POLL"
+  done
+}
 launch_tab() { # launch_tab <sid> <command line> <match> [<window id>|new|split:...] [process name] [prompt word]: open, record tty/tab/window/pid, print the triple
   # <command line> is the command and its options; [prompt word] is the brief or message as one shell word
   # (built by the caller with shq), added last, after the name
-  local sid=$1 out tab tty pid win name=${5:-} tabcmd line=$2 rows=""
+  local sid=$1 out tab tty pid win name=${5:-} tabcmd line=$2 rows="" rc
   [ -n "$name" ] || name=$(launch_name)
   # a Claude Code session starts with its name (see "Session names" in sessions.sh); a Codex one as recorded
   [ "$name" = codex ] || line=$(named_line "$line" "$sid")
   [ "$name" = codex ] || line="$line$(close_signal_settings "$sid")"
   [ -z "${6:-}" ] || line="$line $6"
   tabcmd=$(line=$(env_line "$line") && launch_command "$line") || { reg_set "$sid" '{closed: $c}' --arg c "$(now_utc)"; die 3 "no tab was opened"; }
-  out=$(be_open "$tabcmd" "${4:-new}") || { reg_set "$sid" '{closed: $c}' --arg c "$(now_utc)"; die 4 "could not open a tab (window: ${4:-new}); nothing was opened elsewhere, run it again"; }
+  out=$(be_open "$tabcmd" "${4:-new}"); rc=$?
+  if [ "$rc" = 5 ]; then   # the tab was made but not read back: the session's id is in its command line, so find it by that
+    out=$(find_launched "$3" "$name") || {
+      reg_set "$sid" '{closed: $c}' --arg c "$(now_utc)"
+      die 5 "a tab was made, or may have been, but it cannot be found: look for session $sid (term.sh survey) before you run this again"
+    }
+  elif [ "$rc" != 0 ]; then reg_set "$sid" '{closed: $c}' --arg c "$(now_utc)"; die 4 "could not open a tab (window: ${4:-new}); nothing was opened elsewhere, run it again"
+  fi
   read -r tab tty win <<EOF
 $out
 EOF
@@ -1678,6 +1718,13 @@ EOF
   # reopen and thaw launch in order and sort each window once at the end (ORDER_AT_END=1)
   tmux_pane "$tab" >/dev/null || [ "${ORDER_AT_END:-0}" = 1 ] || order_window "$tty"
   echo "$sid $tty $pid"
+}
+new_window_note() { # new_window_note <session id> <window it was sent to>: say that its place had no open window and got a
+  # new one. Called after the verb printed its result, so that stays the first line for a caller that reads both
+  # streams. A tab without a place has its own note (cmd_open)
+  local p
+  [ "$2" = new ] || return 0
+  p=$(entry_place "$1"); [ -z "$p" ] || note "no window of '$p' was open: its tab opened a new one"
 }
 
 record_profile() { # record_profile <sid> <pid> <role> <dir>: the resume line names the profile the session really runs under
@@ -1744,7 +1791,10 @@ cmd_open() {
     if [ -z "$group" ]; then read -r group gfrom <<EOF
 $(group_of_cwd "$dir")
 EOF
-      [ "$gfrom" = fallback ] && out=$(classify_dir "$dir") && { group=$out; gfrom=classify; }
+      if [ "$gfrom$where" = fallback1 ] && [ -n "$(local_cfg term.classify)" ]; then   # it may ask a model: --where only reads
+        note "no group names this folder: a real open asks term.classify first, so its window can differ"
+      fi
+      [ "$gfrom$where" = fallback0 ] && out=$(classify_dir "$dir") && { group=$out; gfrom=classify; }
       # with the machine's layout file: its home's group, never the "general" other homes' tabs share
       [ "$gfrom" = fallback ] && out=$(home_group) && { group=$out; gfrom=home; }
     fi
@@ -1809,6 +1859,7 @@ EOF
   fi
   echo "$out"
   # last, so the first line stays the result for a caller that reads both streams
+  new_window_note "$sid" "$win"
   [ -n "$place" ] || case "$win" in tmux:*) ;; *) note "no window group is set for this tab (term.groups): it opened in this home's own window '$(home_title)'" ;; esac
 }
 
@@ -2591,7 +2642,9 @@ cmd_resume() {
     'map(if .session_id == $s then . + {closed: null, parked: false, opened: $o, pid: null, tty: null, tab: null, match: $s} else . end)' ||
     { reg_unlock; die 3 "registry write failed"; }
   reg_unlock
-  if [ "$T_KIND" = codex ]; then launch_tab "$sid" "$line" "$sid" "$rwin" codex "$prompt"; else launch_tab "$sid" "$line" "$sid" "$rwin" "" "$prompt"; fi
+  out=""; [ "$T_KIND" != codex ] || out=codex
+  launch_tab "$sid" "$line" "$sid" "$rwin" "$out" "$prompt" || return
+  new_window_note "$sid" "$rwin"
 }
 
 cmd_survey() {

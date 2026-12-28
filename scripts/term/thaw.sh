@@ -182,6 +182,7 @@ cmd_thaw() {
     thaw_mark "$sid" reopened "$tty"
     reopened=$((reopened + 1))
     echo "REOPENED $sid $tty (group $g)"
+    new_window_note "$sid" "$win"
   done <<EOF
 $(jq -c --argjson g "$groups" --argjson s "$sids" '
   .entries[] | select(.session_id != null)

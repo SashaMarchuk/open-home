@@ -1,0 +1,3 @@
+- [x] `term.sh`, `reopen`, `thaw`, `home-log`, `home-sweep`, the start report
+- [x] Tests that fail on 1.31.1
+- [x] Release note

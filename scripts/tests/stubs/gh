@@ -304,6 +304,16 @@ def graphql(st, body):
     """The two queries scripts/questions sends. The list: variables owner, name, label; labelled issues (all pages in one)
     and the 50 most recently updated ones, each with its newest 50 comments."""
     query, owner, repo = body.get("query", ""), body.get("owner"), body.get("name")
+    many = re.match(r'query \{ repository\(owner: "([^"]+)", name: "([^"]+)"\)', query)
+    if many:   # scripts/home-sweep: i<n>: issue(number: <n>) with its newest 100 comments, any number of them
+        have = {i["number"]: i for i in st.issues(*many.groups())}
+        out, errors = {}, []
+        for n in map(int, re.findall(r"issue\(number: (\d+)\)", query)):
+            out[f"i{n}"] = {"comments": {"totalCount": len(have[n]["comments"]), "nodes": [
+                {"body": c["body"], "updatedAt": c["updated_at"]} for c in have[n]["comments"][-100:]]}} if n in have else None
+            if n not in have:
+                errors.append({"type": "NOT_FOUND", "path": ["repository", f"i{n}"]})
+        return {"data": {"repository": out}, **({"errors": errors} if errors else {})}
     asked = re.match(r'repo:([^/ ]+)/([^/ ]+) is:issue in:comments "home-log answer"$', body.get("q", ""))
     if "search(query:" in query and asked:   # scripts/questions file: every issue that holds an answer
         owner, repo = asked.groups()

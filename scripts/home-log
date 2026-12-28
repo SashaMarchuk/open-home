@@ -184,6 +184,7 @@ if [ -n "${CODEX_THREAD_ID:-}" ]; then SURFACE=codex
 elif [ -n "${CLAUDECODE:-}" ]; then SURFACE=claude-code
 elif [ -n "${CODEX_SANDBOX:-}${CODEX_HOME:-}" ]; then SURFACE=codex
 else SURFACE=other; fi
+SELF=""; case "$SURFACE" in codex) SELF=${CODEX_THREAD_ID:-} ;; claude-code) SELF=${CLAUDE_CODE_SESSION_ID:-} ;; esac   # this session's own id
 CWD_SHOWN=${PWD/#$HOME/\~}
 HOSTN=$(hostname -s 2>/dev/null || echo host)
 RESUME_ARG=$RESUME
@@ -285,7 +286,10 @@ set_status() { # set_status <status-name|none>
 old_field() { printf '%s\n' "$1" | sed '/^$/q' | sed -n "s/^- $2: //p" | head -1; }
 old_text() { printf '%s\n' "$1" | awk 'f { print } /^$/ && !f { f = 1 }'; }
 build_body() { # build_body <state> <old-body-or-empty>
-  local st=$1 old=$2 q d h t
+  local st=$1 old=$2 q d h t s
+  # a session that writes under a run id that is not its own is named too: its tab is found and resumed by that
+  s=$(old_field "$old" session); [ -n "$old" ] || [ -z "$SELF" ] || [ "$SELF" = "$RUN" ] || s=$SELF
+  [ -z "$s" ] || [ -n "$RESUME_ARG" ] || [ "$RESUME" = - ] || RESUME=${RESUME% *}" $s"
   q=$(old_field "$old" "Open question for the owner"); d=$(old_field "$old" "delegated"); h=$(old_field "$old" "handed"); t=$(old_text "$old")
   [ "$CLEARQ" = 1 ] || [ "$OLDQ_GONE" = 1 ] && q=""
   [ -n "$DELEGATED" ] && d=$DELEGATED
@@ -295,6 +299,7 @@ build_body() { # build_body <state> <old-body-or-empty>
   printf '**home-log** · %s\n' "$st"
   printf -- '- run: %s\n- runner: %s · %s · %s\n- resume: %s\n- updated: %s\n' \
     "$RUN" "$HOSTN" "$SURFACE" "$CWD_SHOWN" "$RESUME" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  [ -n "$s" ] && printf -- '- session: %s\n' "$s"
   [ -n "$d" ] && printf -- '- delegated: %s\n' "$d"
   [ -n "$h" ] && printf -- '- handed: %s\n' "$h"
   [ -n "$WAITS" ] || WAITS=$(old_field "$old" "waits for")   # parked already: it still waits for those too
@@ -407,7 +412,7 @@ claim() {
   if [ -n "$OWN" ]; then
     ST=$(own_state "$C")
     if [ "$ST" = active ]; then save_run; echo "home-log: $REPO#$N already claimed by this run"; exit 0; fi
-    case "$ST" in final|released) die 5 "this run already finished $REPO#$N" ;; esac
+    [ "$ST" != final ] || die 5 "this run already finished $REPO#$N"   # a released claim may be taken again by its own run
   fi
   OTHER=$(markers "$C" | awk -F'\t' -v r="$RUN" '$2 != r && $3 == "active" { print $2; exit }')
   [ -n "$OTHER" ] && die 3 "already claimed by run $OTHER"
@@ -526,8 +531,13 @@ finish)
   STANDING=0; issue_labels | grep -qxF dreams && STANDING=1   # the standing Dreams issue: one final comment per run, stays open
   ACTIVE=$(markers "$C" | awk -F'\t' -v r="$RUN" '$2 != r && $3 == "active" { print $2; exit }')
   [ -n "$ACTIVE" ] && die 3 "run $ACTIVE holds an active claim on $REPO#$N; finish from that run, or pass --run-id $ACTIVE to release a dead claim"
-  # A final of another run counts only when it is newer than this run's comment (a reopened issue starts over).
-  OTHERFINAL=$(markers "$C" | awk -F'\t' -v r="$RUN" -v own="${OWN:-0}" '$2 != r && $3 == "final" && $1 + 0 > own + 0 { print $2; exit }')
+  # A final of another run counts only when it was written after this run's own record (a reopened issue starts over).
+  # While this run holds the claim no other run can finish, so then every other final is from before.
+  OTHERFINAL=$(printf '%s' "$C" | jq -r --arg r "$RUN" '
+    [.[] | . as $c | (.body | capture("^<!-- home-log run=(?<run>[^ ]+) state=(?<state>[a-z]+) -->")? // empty) | . + {at: ($c.updated_at // $c.created_at)}]
+    | (map(select(.run == $r)) | first) as $own
+    | if $own.state == "active" then empty else first(.[] | select(.run != $r and .state == "final")
+        | select($own == null or .at > $own.at or ($own.state != "final" and .at == $own.at)) | .run) end') || exit 6
   if [ -n "$OTHERFINAL" ] && [ -z "$RELEASE" ] && [ "$STANDING" = 0 ]; then die 5 "already finished by run $OTHERFINAL"; fi
   NEWST=final; [ -n "$RELEASE" ] && NEWST=released
   [ -n "$RELEASE" ] && [ "$TEXT_SET" = 0 ] && { TEXT="Released: $RELEASE"; TEXT_SET=1; }

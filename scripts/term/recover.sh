@@ -461,7 +461,7 @@ EOF
     if [ "$rc" != 0 ]; then
       tty=$(printf '%s' "$out" | awk '{ print $2 }')
       if [ "$rc" = 5 ]; then
-        echo "FAILED $sid: a tab opened but no session process appeared; it is marked closed (see that tab; term.sh resume $sid)"
+        echo "FAILED $sid: a tab opened but no session process appeared; it is marked closed (look for it with term.sh survey before you start it again)"
       elif [ -n "$tty" ]; then   # a tab opened but the registry could not record it: never marked lost again
         echo "FAILED $sid: a tab opened on $tty but the registry could not be updated; it is not reopened again (check that tab, then term.sh adopt $tty)"
       else   # no tab was opened: it stays lost, so reopen tries it again

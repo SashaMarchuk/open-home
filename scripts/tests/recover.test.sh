@@ -375,6 +375,9 @@ reboot; jq --arg s "$S1" 'map(if .session_id == $s then .resume = null else . en
 check "reopen: no resume line -> exit 0" [ "$(rc_of ts reopen --lost)" = 0 ]
 check "reopen: no resume line is skipped, never rebuilt" grep -q "^SKIP $S1: no resume line" "$T/out"
 check "reopen: no resume line not launched" [ -z "$(launched "$S1")" ]
+reboot; : > "$TERM_FAKE_DIR/open-lost"; : > "$TERM_FAKE_DIR/no-agent"; ts reopen --lost > "$T/out" 2>/dev/null
+check "reopen: a tab whose session is not found: look first, never told to resume" sh -c 'grep "^FAILED $2: " "$1" | grep -q "term.sh survey" && ! grep -q "term.sh resume" "$1"' _ "$T/out" "$S1"
+rm -f "$TERM_FAKE_DIR/open-lost" "$TERM_FAKE_DIR/no-agent"
 reboot; : > "$TERM_FAKE_DIR/open-fail"
 check "reopen: a tab that does not open -> exit 0" [ "$(rc_of ts reopen --lost)" = 0 ]
 check "reopen: it says FAILED" grep -q "^FAILED $S1: the tab did not open" "$T/out"

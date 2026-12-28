@@ -6,6 +6,9 @@
 #   scripts/service done <id> [--text T | --file F]   answer a message; the answer goes to the session that sent it.
 #                                                     Without a text (a fact, nothing to answer) it only closes it
 #   scripts/service answers                           the answers this session has not read yet (any session)
+#   scripts/service plan                              what to start now, what to ask about, what comes when (the orchestrator)
+#   scripts/service brief <name>                      the whole prompt for one that runs as a subagent or a cloud session
+#   scripts/service started <name>                    record that it was started now (plan says when this is needed)
 #   scripts/service file <name>                       the path of a declared service's file (term.sh open uses it)
 #   scripts/service hook                              the Claude Code and Codex hook (session-start, close-signal,
 #                                                     codex-pre-tool and the PreToolUse line of settings.json call it)
@@ -13,12 +16,21 @@
 # A service is <services.dir>/<name>.md (name: a-z, 0-9, "-"): header lines, an empty line, then its brief:
 #   function: one sentence: what it does and what to send it      (required)
 #   tools: an extended regex on the whole tool name, for tools only it may use: AskUserQuestion, mcp__<server>__<tool>
+#   start: home (default): with the home; manual: only when the owner says so; ask: when it is needed, after the
+#          owner's yes; every <n>m|h|d or daily HH:MM (local time): on a schedule
+#   when: for start: ask, one sentence: what shows that it is needed
+#   run: terminal | subagent | cloud: what it runs in; without the line services.run, without that terminal
+# A home has as many services as it wants. Nothing here starts one by itself: the orchestrator runs plan at its start
+# and on its own timer, so a schedule holds only while that session runs. A time missed meanwhile gives one start.
+# Messages and reserved tools need a session of its own on this machine: they are for run: terminal only, and a
+# tools: line on another one makes the declaration broken.
 # Open it: scripts/term/term.sh open <home> --role service --name <name>. One name has one live session: the
 # registry entry (.local/registry.json) with "service": "<name>" is the record, and term.sh keeps it to one.
 # The guard (PreToolUse): a reserved tool passes only in its service session. The ask tool also passes while that
 # session is not live, so a question never has nowhere to go; any other reserved tool stays refused until it is open.
+# So a manual, ask or scheduled service keeps its tools too while it is down: the refusal says to ask the owner to start it.
 # It covers the ask tool and MCP tools only, not a shell command that does the same.
-# Services act only where this machine can open them: terminal_helpers=on, a Claude Code launch command, jq, and no
+# Terminal services act only where this machine can open them: terminal_helpers=on, a Claude Code launch command, jq, and no
 # cloud session. Elsewhere nothing is refused, and the start report says that the normal rules hold.
 # Messages: .local/services/<name>/<id>.new -> .open (its session was told) -> .answered -> .done (the sender read it).
 # Exit: 0 ok, 2 usage or no such service, 3 not possible here, 5 the answer is kept but its sender is gone.
@@ -38,12 +50,18 @@ off_reason() { # why services do not run here (rc 0), or rc 1 when they do
   else return 1; fi
 }
 head_of() { awk -v k="$2:" '/^[[:space:]]*$/ { exit } index($0, k) == 1 { v = substr($0, length(k) + 1); gsub(/^[[:space:]]+|[[:space:]]+$/, "", v); print v; exit }' "$1" 2>/dev/null; }
+start_of() { local v; v=$(head_of "$1" start); printf '%s\n' "${v:-home}"; }
+run_of() { local v; v=$(head_of "$1" run); [ -n "$v" ] || v=$(cfg services.run); printf '%s\n' "${v:-terminal}"; }
+start_ok() { printf '%s\n' "$1" | grep -Eq '^(home|manual|ask|every [1-9][0-9]{0,4}[mhd]|daily ([01][0-9]|2[0-3]):[0-5][0-9])$'; }
 fault_of() { # fault_of <file>: what is wrong with a declaration (rc 0), or rc 1
   local n re; n=$(basename "$1" .md)
   case "$n" in ''|-*|*[!abcdefghijklmnopqrstuvwxyz0123456789-]*) echo "its name must be a-z, 0-9 and -"; return 0 ;; esac
   [ -r "$1" ] || { echo "it cannot be read"; return 0; }
   [ -n "$(head_of "$1" function)" ] || { echo "no 'function:' line at its top"; return 0; }
+  start_ok "$(start_of "$1")" || { echo "its 'start:' must be home, manual, ask, every <n>m|h|d or daily HH:MM"; return 0; }
+  case "$(run_of "$1")" in terminal|subagent|cloud) ;; *) echo "its 'run:' (or services.run) must be terminal, subagent or cloud"; return 0 ;; esac
   re=$(head_of "$1" tools); [ -n "$re" ] || return 1
+  [ "$(run_of "$1")" = terminal ] || { echo "only a service with 'run: terminal' can have 'tools:'"; return 0; }
   printf 'x\n' | grep -Eq -- "^($re)\$" 2>/dev/null; [ $? != 2 ] || { echo "its 'tools:' is not a valid regex"; return 0; }
   return 1
 }
@@ -104,6 +122,63 @@ EOF
   return 1
 }
 
+# ---- when and how it starts
+epoch_of() { date -d "$1" +%s 2>/dev/null || date -j -f '%Y-%m-%d %H:%M:%S' "$1" +%s 2>/dev/null; }        # local time; GNU and BSD date
+day_at() { # day_at <epoch> <HH:MM>: that time on that day; a time the clocks skip that day (GNU date refuses it) is an hour later
+  local d h; d=$(local_time "$1" +%Y-%m-%d); h=${2%:*}; epoch_of "$d $2:00" || epoch_of "$d $((10#$h + 1)):${2#*:}:00"
+}
+local_time() { date -d "@$1" "$2" 2>/dev/null || date -r "$1" "$2"; }
+last_start() { # last_start <name>: LAST = epoch of its last known start (0: none), LAST_SID = the session that recorded it
+  local r; LAST=0; LAST_SID=""
+  [ ! -f "$BOX/$1/started" ] || read -r LAST LAST_SID < "$BOX/$1/started"
+  case "$LAST" in ''|*[!0-9]*) LAST=0 ;; esac
+  r=$(jq -r --arg n "$1" '[.[] | select(.service == $n) | .opened | fromdateiso8601] | max // 0' "$REG" 2>/dev/null)
+  case "$r" in ''|*[!0-9]*) ;; *) [ "$r" -le "$LAST" ] || LAST=$r ;; esac
+}
+next_start() { # next_start <schedule>: NEXT = epoch of the next start; not after NOW means it is due. Uses LAST.
+  local n at noon
+  case "$1" in
+    every*) n=${1#every }; case "$n" in *m) n=$((${n%m} * 60)) ;; *h) n=$((${n%h} * 3600)) ;; *) n=$((${n%d} * 86400)) ;; esac
+      NEXT=$((LAST + n)); [ "$LAST" != 0 ] || NEXT=$NOW ;;
+    *) at=${1#daily }; noon=$(epoch_of "$(local_time "$NOW" +%Y-%m-%d) 12:00:00")   # from noon, a day more or less is the next date, also when the clocks change
+      NEXT=$(day_at "$NOW" "$at")
+      if [ "$NEXT" -gt "$NOW" ]; then   # today's time is still to come: yesterday's counts when it was missed
+        n=$(day_at $((noon - 86400)) "$at"); [ "$LAST" = 0 ] || [ "$LAST" -ge "$n" ] || NEXT=$n
+      elif [ "$LAST" -ge "$NEXT" ]; then NEXT=$(day_at $((noon + 86400)) "$at")
+      fi ;;
+  esac
+}
+start_line() { # start_line <name> <run>: how to start it
+  if [ "$2" = terminal ]; then open_line "$1"; return; fi
+  printf 'start a %s with the text that %s brief %s prints, then run %s started %s' "$([ "$2" = cloud ] && echo 'cloud session' || echo subagent)" "$SELF" "$1" "$SELF" "$1"
+}
+plan() { # one line per service: START, ASK, HAND, NEXT, LIVE, SKIP or BROKEN
+  local f n w start run off; off=$(off_reason) || off=""; NOW=${SERVICE_NOW:-$(date +%s)}   # SERVICE_NOW: for tests
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    n=$(basename "$f" .md); w=$(fault_of "$f") && { echo "BROKEN $n: $w"; continue; }
+    start=$(start_of "$f"); run=$(run_of "$f"); look "$n"; last_start "$n"
+    if [ "$run" = terminal ] && [ -n "$off" ]; then echo "SKIP $n: a terminal session cannot run here ($off)"; continue; fi
+    if [ "$ST" = unreadable ]; then echo "SKIP $n: $REG cannot be read"; continue; fi
+    case "$start" in
+      every*|daily*)
+        next_start "$start"
+        if [ "$NEXT" -gt "$NOW" ]; then echo "NEXT $n: $(local_time $((NEXT + 59)) '+%Y-%m-%d %H:%M') ($start)"   # up to the full minute: a timer set to it is never early
+        elif [ "$ST" = down ]; then echo "START $n ($start): $(start_line "$n" "$run")"
+        else echo "START $n ($start), its session is open: $SELF send $n --text \"Scheduled run: do your work now\" && $SELF started $n"; fi; continue ;;
+    esac
+    if [ "$ST" != down ]; then echo "LIVE $n"; continue; fi
+    case "$start" in
+      home) if [ "$run" != terminal ] && [ "$LAST" != 0 ] && [ "$LAST_SID" = "${ME_SID:--}" ]; then echo "LIVE $n: this session started it as a $run"
+            else echo "START $n: $(start_line "$n" "$run")"; fi ;;
+      manual) echo "HAND $n: only when the owner says so: $(start_line "$n" "$run")" ;;
+      ask) w=$(head_of "$f" when); echo "ASK $n: when it is needed${w:+ ($w)}, ask the owner; on yes: $(start_line "$n" "$run")" ;;
+    esac
+  done <<EOF
+$(files)
+EOF
+}
+
 # ---- messages
 text_arg() { # text_arg <args...>: TEXT from --text T or --file F
   [ $# = 2 ] && [ -n "$2" ] || die 2 "give the text with --text T or --file F"
@@ -128,18 +203,28 @@ open_line() { printf '%s open %s --role service --name %s' "$HERE/term/term.sh" 
 
 # ---- the hook
 hook_start() {
-  local f n w off rows="" mine="" bad="" c
+  local f n w t off start run none="" rest="" rows="" mine="" bad="" c
   [ -n "$(files)" ] || return 0
-  if off=$(off_reason); then echo "Service sessions of this home do not run here ($off): the normal rules hold, and each tool is yours to use."; return 0; fi
+  off=$(off_reason) || off=""
   while IFS= read -r f; do
     n=$(basename "$f" .md); w=$(fault_of "$f") && { bad="$bad
 Broken service file, not used: $f: $w"; continue; }
+    start=$(start_of "$f"); run=$(run_of "$f")
+    [ "$run" != terminal ] || [ -z "$off" ] || { none=1; continue; }
     look "$n"; if [ "$HOLDER" = 1 ]; then mine=$n; continue; fi
+    if [ "$ST" = down ] && { [ "$start" != home ] || [ "$run" != terminal ]; }; then
+      w=$(head_of "$f" when)
+      case "$start" in home) w="starts with the home" ;; manual) w="only on the owner's word" ;; ask) w="when it is needed${w:+ ($w)}, ask the owner whether to start it" ;; *) w="runs $start" ;; esac
+      t=$(head_of "$f" tools)
+      rest="$rest
+- $n ($run; $w): $(head_of "$f" function)${t:+ [only it may use: $t]}"; continue
+    fi
     rows="$rows
 - $n ($ST): $(head_of "$f" function)$(w=$(head_of "$f" tools); [ -z "$w" ] || printf ' [only it may use: %s]' "$w")"
   done <<EOF
 $(files)
 EOF
+  [ -z "$none" ] || echo "Service sessions of this home do not run here ($off): the normal rules hold, and each tool is yours to use."
   jq -e --arg s "$ME_SID" 'any(.[]; .session_id == $s and .closed_reason == "replaced")' "$REG" >/dev/null 2>&1 &&
     echo "This session was a service session and another one replaced it. Do none of its work: say so and end your turn."
   if [ -n "$mine" ]; then
@@ -151,11 +236,12 @@ EOF
     echo "Service sessions of this home. Work that is one of these functions goes to that session, never done by yourself: $SELF send <name> --text T (or --file F). The answer comes back to you as a message; go on with other work or end your turn.$rows"
     case "$rows" in *"(down)"*) echo "A message to one that is down waits for it. Open it: $(open_line '<name>')" ;; esac
   fi
+  [ -z "$rest" ] || echo "Other services of this home, with no session to send work to now: until one is open its work is yours under the normal rules, but never a tool that only it may use. The orchestrator starts them ($SELF plan).$rest"
   [ -z "$bad" ] || printf '%s\n' "${bad#?}"
-  take_answers
+  [ -n "$off" ] || take_answers
 }
 hook_tool() { # exit 2 with the way on for a tool another service session owns
-  local t=$1 f n re by="" st=""
+  local t=$1 f n re by="" st="" way="" how
   [ "$t" = request_user_input ] && t=AskUserQuestion
   case "$t" in AskUserQuestion|mcp__*) ;; *) return 0 ;; esac
   while IFS= read -r f; do
@@ -165,7 +251,7 @@ hook_tool() { # exit 2 with the way on for a tool another service session owns
     [ -n "${ME_KIND+x}" ] || find_me "$SID"
     n=$(basename "$f" .md); look "$n"; [ "$HOLDER" = 1 ] && return 0
     [ "$t" = AskUserQuestion ] && [ "$ST" != live ] && continue
-    by=$n; st=$ST
+    by=$n; st=$ST; way=$(start_of "$f")
   done <<EOF
 $(sound)
 EOF
@@ -173,7 +259,14 @@ EOF
   if [ "$t" = AskUserQuestion ]; then
     echo "Only the service session \"$by\" asks the owner here. Send it the question: $SELF send $by --text \"<who asks, the question, the context, the options with the recommended one first, by when>\" and end your turn or go on with other work: the answer comes back to you as a message. Do not ask in your reply either. A question that only reports a finished task: skip it and end your turn with the report." >&2
   else
-    echo "Only the service session \"$by\" may use $1 here (it is $st). Send it what you need done: $SELF send $by --text \"...\". Do not do it another way.$([ "$st" = down ] && printf ' It is down, so the message waits; open it with: %s' "$(open_line "$by")")$([ "$st" = unreadable ] && printf ' The registry %s cannot be read: tell the owner.' "$REG")" >&2
+    how=""
+    if [ "$st" = down ]; then
+      case "$way" in
+        manual|ask) how=" It is down and opens only on the owner's word, so the message waits: ask the owner whether to start it. On yes: $(open_line "$by")" ;;
+        *) how=" It is down, so the message waits; open it with: $(open_line "$by")" ;;
+      esac
+    fi
+    echo "Only the service session \"$by\" may use $1 here (it is $st). Send it what you need done: $SELF send $by --text \"...\". Do not do it another way.$how$([ "$st" = unreadable ] && printf ' The registry %s cannot be read: tell the owner.' "$REG")" >&2
   fi
   exit 2
 }
@@ -191,7 +284,7 @@ case "$VERB" in
 hook)
   svc_dir >/dev/null || exit 0
   IN=$(cat 2>/dev/null) || IN=""
-  if off_reason >/dev/null; then case "$IN" in *SessionStart*) hook_start ;; esac; exit 0; fi
+  if off_reason >/dev/null; then case "$IN" in *SessionStart*) find_me; hook_start ;; esac; exit 0; fi
   IFS=$'\037' read -r EV SID TOOL <<EOF
 $(printf '%s' "$IN" | jq -r '[.hook_event_name // "", .session_id // "", .tool_name // ""] | join("\u001f")' 2>/dev/null)
 EOF
@@ -200,12 +293,23 @@ EOF
     PreToolUse) hook_tool "$TOOL" ;;
     Stop) [ -d "$BOX" ] || exit 0; find_me "$SID"; hook_stop ;;
   esac ;;
+plan) [ $# = 0 ] || die 2 "usage: service plan"; svc_dir >/dev/null || die 2 "no service sessions here: add services.dir=services to home.config"; find_me; plan ;;
+brief)
+  [ $# = 1 ] || die 2 "usage: service brief <name>"; F=$(file_of "$1") || exit $?
+  echo "You are the service \"$1\" of the home $HOME_ROOT. Your function: $(head_of "$F" function)"
+  echo "Read $HOME_ROOT/CLAUDE.md first: its hard rules hold for you. You are not the orchestrator and you have no inbox. End with a short report to the session that started you: what you did, what you verified, and each question for the owner."
+  awk 'b { print } /^[[:space:]]*$/ { b = 1 }' "$F" ;;
+started)
+  [ $# = 1 ] || die 2 "usage: service started <name>"; file_of "$1" >/dev/null || exit $?; find_me
+  printf '%s %s\n' "$(date +%s)" "${ME_SID:--}" | put "$BOX/$1/started" || die 3 "the start could not be recorded"
+  echo "$1: start recorded" ;;
 file) [ $# = 1 ] || die 2 "usage: service file <name>"; file_of "$1" ;;
 send)
   [ $# -ge 1 ] || die 2 "usage: service send <name> --text T | --file F"
   N=$1; shift; F=$(file_of "$N") || exit $?; text_arg "$@"
   R=$(off_reason) && die 3 "service sessions do not run here ($R): the normal rules hold, do it yourself"
   find_me; look "$N"; [ "$HOLDER" = 0 ] || die 2 "you are the service session $N"
+  [ "$ST" != down ] || [ "$(run_of "$F")" = terminal ] || die 3 "$N runs as a $(run_of "$F") and takes no messages; to start it: $(start_line "$N" "$(run_of "$F")")"
   ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
   FROM=$(jq -c --arg p "$ME_PID" --arg s "$ME_SID" '[.[] | select(.closed == null and (((.pid // "") | tostring) == $p or .session_id == $s))] | last // {}' "$REG" 2>/dev/null)
   [ -n "$FROM" ] || FROM='{}'
@@ -215,7 +319,10 @@ send)
     live) if wake "$S_TTY" "New message for you, the service session $N: run $SELF inbox"; then echo "$ID sent to $N"
           else echo "$ID waits for $N: it is busy and reads it when its turn ends"; fi ;;
     starting) echo "$ID waits for $N: it is starting" ;;
-    *) echo "$ID waits for $N, which is $ST. Open it: $(open_line "$N")" ;;
+    *) case "$ST $(start_of "$F")" in
+         "down manual"|"down ask") echo "$ID waits for $N, which is down and opens only on the owner's word: ask the owner. On yes: $(open_line "$N")" ;;
+         *) echo "$ID waits for $N, which is $ST. Open it: $(open_line "$N")" ;;
+       esac ;;
   esac ;;
 inbox)
   find_me; N=$(my_service) || die 3 "this session is not a service session of this home"
@@ -243,5 +350,5 @@ EOF
     echo "$ID answered, but its sender (session ${S:-unknown}) no longer runs. The answer is kept and read when that session is resumed.$([ -z "$I" ] || printf ' Put it on its issue #%s too: %s checkpoint %s --text "..."' "$I" "$HERE/home-log" "$I")"; exit 5
   fi ;;
 answers) find_me; A=$(take_answers); [ -n "$A" ] && printf '%s\n' "$A" || echo "no new answers" ;;
-*) die 2 "usage: service send <name> | inbox | done <id> | answers | file <name> | hook (see the top of this script)" ;;
+*) die 2 "usage: service send <name> | inbox | done <id> | answers | plan | brief <name> | started <name> | file <name> | hook (see the top of this script)" ;;
 esac

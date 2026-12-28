@@ -5,10 +5,10 @@ description: The home's current list of questions for the owner. Use when the ow
 
 # questions
 
-Every open question is a comment on the issue of its task. The list is read from GitHub each time, so there is no file to keep current. `scripts/home-log ask` and `answer` write, `scripts/questions` reads.
+Every question is a comment on the issue of its task: the only record. `scripts/home-log ask` and `answer` write, `scripts/questions` reads. `QUESTIONS.md` in the root of the home is a copy for reading: the active questions (to answer, to look at on a screen, put off) and the archive of answered ones, each with context and references. It is made at session start, after each ask and answer, and by the hourly check; `scripts/questions file` makes it now. Never edit or commit it. "Which questions are open?" is answered from `scripts/questions list`.
 
 ## Ask
-1. First look for the answer: `DECISIONS.md`, the issue, `scripts/questions list`. Take a free, reversible option yourself and say so.
+1. First look for the answer: `DECISIONS.md`, the issue, and `QUESTIONS.md`, its archive too. Take a free, reversible option yourself and say so.
 2. The owner is here and the work needs it now: the ask tool. The owner is away, says "later", or nothing waits for it: write a file in `scratch/` and run `scripts/home-log ask <n> --file <file>`; add `--park` only when the work cannot go on without the answer. No task yet: `scripts/home-log new --title T --body B --status parked`, then `ask`.
 3. A long subject with many questions is the same call: one file, a line `---` between two questions. There is no separate interview package.
 4. The text is in the owner's language and must be answerable by ear by someone who forgot everything: no bare ids, no internal names, no paths outside `Links`. One decision per question. It says: an example of anything abstract, who does the work after a yes and what is left for the owner, what stays when the answer is no, and what was not checked. `Meanwhile` never sounds decided when it is not.
@@ -20,17 +20,26 @@ Every open question is a comment on the issue of its task. The list is read from
    Meanwhile: the page says "ask us".
    Links: https://github.com/example/club/issues/12
    ```
-   Bad: "Prices: A or B (see D14)?". `Meanwhile` is needed when you went on without the answer. `For: <login>` only in a home with several owners; a matter two of them must agree on is two questions.
+   Bad: "Prices: A or B (see D14)?". `Meanwhile` is needed when you went on without the answer. `Look: <link>` when the owner must see something on a screen first (a page, a picture): such a question stands apart and stays out of a voice interview. `For: <login>` only in a home with several owners; a matter two of them must agree on is two questions.
 5. Not a question: a result to read (it stays in the final record; the status lists it as "to read"). A step only the owner can do is one: "Will you do <step> when you are at the computer?", recommended "yes, with the other sign-ins"; on yes, open the session that prepares it.
 6. In a public home every question is public: write it so.
 7. A question on a child home's issue: that home's own session stores it. Send it the text and the link (orchestrate, section 7), open it when none is live, and say "not stored yet" until it gives you the id.
 
 ## Answer
-Record it in the same turn, wherever it was given: `scripts/home-log answer <id> --text "<the decision, one or two neutral sentences>" --source <ask-tool | comment:<id> | voice:<code>#<a>-<b> | page:<link> | pasted>`. Then do what the `NEXT` line says.
+Record it in the same turn, wherever it was given: `scripts/home-log answer <id> --text "<the decision, one or two neutral sentences>" --source <ask-tool | comment:<id> | voice:<code>#<a>-<b> | chat:<session>@<UTC time> | page:<link> | pasted>`. Then do what the `NEXT` line says.
 - `--drop "<reason>"` closes a question that is settled elsewhere (give the link), no longer real, or the same as another. When the whole task is no longer real, close its issue too: a drop makes a parked task ready.
 - Nobody works on the issue: add `--work` (it becomes ready to start) or `--no-work "<why nothing is left to do>"`.
 - `--later end` after a skip or a "later". `--later <date>` or `--later "<what it waits for>"` keeps it out of the interview until then; when that has happened, `--later end` brings it back. When a question that stops work is put off, ask whether the work can go on with the default: a yes is the answer.
 - A private value is never written: "answered, value kept outside git" and where.
+
+## Check the chats (hourly)
+An answer given in another chat must not stay open here. Unless `questions.check=off`, the orchestrator runs `scripts/questions check` when it starts and then every hour with the session's own scheduler. A small model compares the open questions with what the owner said since the last check; without new words it costs nothing. It marks and never closes. For each line it prints, and each `maybe answered` in the list:
+1. Read that turn in its session, with what stands before it.
+2. It decides this question: `scripts/home-log answer <id> --text "<the decision>" --source chat:<session>@<UTC time> --quote "<deciding words>"`, then its `NEXT` line.
+3. It is something else: `scripts/questions dismiss <id>`.
+4. Still unclear: leave the mark. The next time questions are asked, say what the owner said and ask whether that is the answer.
+
+Words from a voice interview of this home that is not collected yet are left to Collect. When it is collected already, Collect missed them: record them here, with `--source voice:...`. Exit 3 or 5: nothing is lost, the next check reads the same time again; twice in a row: tell the owner.
 
 ## Open the list
 "Questions" said to you: review, then ask which way: here, one at a time with the ask tool (record each at once), or by voice.

@@ -12,7 +12,7 @@ def owner_side: .author_association as $a | ["OWNER", "MEMBER", "COLLABORATOR"] 
 def clean: gsub("\r"; "") | gsub("^\\s+|\\s+$"; "");
 def attrs: split("\n")[0] | [scan("([a-z]+)=([^ ]+)") | {key: .[0], value: .[1]}] | from_entries;
 def rest: gsub("\r"; "") | split("\n")[1:] | join("\n") | clean;
-def field_names: "Context|Question|Recommend|Options|Meanwhile|Links|For";
+def field_names: "Context|Question|Recommend|Options|Meanwhile|Look|Links|For";
 # fields: "Name: text" blocks -> an object with lower-case names
 def fields:
   reduce (gsub("\r"; "") | split("\n"))[] as $l ({o: {}, k: null};

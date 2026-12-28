@@ -19,6 +19,20 @@
 #   scripts/questions collected <code> <last ordinal> [<record>]    that part of the interview is recorded up to
 #       there; name the record when the same code was pasted into two chats
 #
+#   scripts/questions file    writes QUESTIONS.md in the root of this home and prints the count line: the active
+#       questions (to answer; to look at on a screen; put off) and the archive (answered). The file is a copy
+#       of the comments: never edited, ignored by git, made again at session start, after ask and answer and by
+#       check. When GitHub cannot be read the old file stays.
+#   scripts/questions check [--days N] [--model M]    finds open questions the owner answered in some chat, with a
+#       small model (scripts/lib/question-check says how). It prints and marks them and closes none; the mark
+#       shows in the list and in the file. No open question or no new words: no model call. --days N reads the
+#       last N days again: what it finds then is what the hourly check missed.
+#   scripts/questions dismiss <id>    the marked words were no answer: the mark goes and does not come back
+#   scripts/questions said <session> <UTC time> <words>    exit 0 when the owner said that there (home-log uses it)
+# Settings of check: questions.check=hourly|off, questions.check_model (haiku), questions.check_command (another
+# model: a command that reads the prompt on stdin), questions.check_folders (globs of the folders whose sessions
+# belong to this home; default: this home's folder), transcripts.paths, transcripts.exclude.
+#
 # Order: questions that stop work, then those never heard, one-line ones after them, then the skipped ones;
 # the oldest first, questions of one issue together.
 # questions.me=<login> in .local/config: whose list opens here, in a home with several owners. A question
@@ -32,11 +46,11 @@ HERE=$(cd "$(dirname "$0")" && pwd -P)
 . "$HERE/lib/config"
 die() { local c=$1; shift; echo "questions: $*" >&2; exit "$c"; }
 VERB=${1:-list}; [ $# -eq 0 ] || shift
-FOR=""; ISSUE_N=""; JSON=0; ALL=0; COPY=0; REVIEWED=0; CHILD=""; ARGS=()
+FOR=""; ISSUE_N=""; DAYS=""; MODEL=""; JSON=0; ALL=0; COPY=0; REVIEWED=0; CHILD=""; ARGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --for|--issue|--home) [ $# -ge 2 ] || die 2 "$1 needs a value"
-      case "$1" in --for) FOR=$2 ;; --issue) ISSUE_N=$2 ;; *) CHILD=$2 ;; esac; shift 2 ;;
+    --for|--issue|--home|--days|--model) [ $# -ge 2 ] || die 2 "$1 needs a value"
+      case "$1" in --for) FOR=$2 ;; --issue) ISSUE_N=$2 ;; --days) DAYS=$2 ;; --model) MODEL=$2 ;; *) CHILD=$2 ;; esac; shift 2 ;;
     --json) JSON=1; shift ;; --all) ALL=1; shift ;; --copy) COPY=1; shift ;; --reviewed) REVIEWED=1; shift ;;
     -*) die 2 "unknown option '$1' (see the header of this script)" ;;
     *) ARGS+=("$1"); shift ;;
@@ -45,14 +59,16 @@ done
 used() { # used <verb> <options it takes>: another option is an error, never ignored
   local v=$1 o; shift
   [ "$VERB" = "$v" ] || return 0
-  for o in "for:$FOR" "issue:$ISSUE_N" "home:$CHILD" "json:${JSON#0}" "all:${ALL#0}" "copy:${COPY#0}" "reviewed:${REVIEWED#0}"; do
+  for o in "for:$FOR" "issue:$ISSUE_N" "home:$CHILD" "days:$DAYS" "model:$MODEL" "json:${JSON#0}" "all:${ALL#0}" "copy:${COPY#0}" "reviewed:${REVIEWED#0}"; do
     [ -z "${o#*:}" ] || case " $* " in *" ${o%%:*} "*) ;; *) die 2 "'$v' does not take --${o%%:*}" ;; esac
   done
-  [ "$v" = collected ] || [ ${#ARGS[@]} -eq 0 ] || die 2 "'$v' takes no '${ARGS[0]}'"
+  case "$v" in collected|dismiss|said) return 0 ;; esac
+  [ ${#ARGS[@]} -eq 0 ] || die 2 "'$v' takes no '${ARGS[0]}'"
 }
-used list for issue json all; used count for issue; used children; used prompt copy reviewed for issue home; used pending all; used collected
+used list for issue json all; used count for issue; used children; used prompt copy reviewed for issue home; used pending all; used collected; used file; used check days model; used dismiss; used said
 [ "$JSON$ALL" != 11 ] || die 2 "--json shows this home only; leave out --all"
 case "$ISSUE_N" in *[!0-9]*) die 2 "--issue takes a number" ;; esac
+case "$DAYS" in *[!0-9]*|0) die 2 "--days takes a number" ;; esac
 [ -n "$HOME_REPO" ] || die 2 "no repo: set repo=<owner>/<name> in home.config"
 NAME=$(printf '%s' "${HOME_REPO#*/}" | tr 'A-Z' 'a-z')
 TODAY=${HOME_LOG_TODAY:-$(date +%Y-%m-%d)}
@@ -66,8 +82,22 @@ QUERY='query($owner: String!, $name: String!, $label: String!, $after: String) {
 fragment i on Issue { number title state body closedAt labels(first: 30) { nodes { name } }
   comments(last: 50) { totalCount nodes { databaseId body createdAt updatedAt authorAssociation author { login } } } }'
 
-read_questions() { # -> a JSON array of every question on the labelled and the recently updated issues, plus {empty: N} for labelled issues without one
-  local needs after="" page all="[]" n long i c
+ASKED='query($q: String!, $after: String) { search(query: $q, type: ISSUE, first: 50, after: $after) { pageInfo { hasNextPage endCursor } nodes { ...i } } }'
+shape='map(select(.number != null)) | unique_by(.number) | map({number, title, state: (.state | ascii_downcase), body, closed_at: .closedAt, labels: [.labels.nodes[].name],
+    total: .comments.totalCount, comments: [.comments.nodes[] | {id: .databaseId, body, created_at: .createdAt, updated_at: .updatedAt, author_association: .authorAssociation, user: {login: (.author.login // "ghost")}}]})'
+older() { # older <issues>: with every issue that holds an answer, for the archive; what was read already wins
+  local after="" page more="[]"
+  while :; do
+    page=$(gh api graphql -f "query=$ASKED fragment${QUERY#*fragment}" -f "q=repo:$HOME_REPO is:issue in:comments \"home-log answer\"" ${after:+-f "after=$after"}) || return 6
+    more=$(printf '%s\n%s' "$more" "$page" | jq -sc '.[0] + (.[1].data.search.nodes // error("no data"))') || return 6
+    after=$(printf '%s' "$page" | jq -r '.data.search.pageInfo | if .hasNextPage then .endCursor else empty end')
+    [ -n "$after" ] || break
+  done
+  printf '%s\n%s' "$1" "$more" | jq -sc '.[0] as $have | $have + (.[1] | '"$shape"' | map(select(.number as $n | any($have[]; .number == $n) | not)))'
+}
+
+read_issues() { # -> the labelled and the recently updated issues with all their comments
+  local needs after="" page all="[]"
   needs=$(cfg labels.needs_owner needs-owner)
   while :; do   # the same query for each page of labelled issues
     page=$(gh api graphql -f "query=$QUERY" -f "owner=${HOME_REPO%%/*}" -f "name=${HOME_REPO#*/}" -f "label=$needs" ${after:+-f "after=$after"}) || return 6
@@ -75,14 +105,20 @@ read_questions() { # -> a JSON array of every question on the labelled and the r
     after=$(printf '%s' "$page" | jq -r '.data.repository.labelled.pageInfo | if .hasNextPage then .endCursor else empty end')
     [ -n "$after" ] || break
   done
-  all=$(printf '%s' "$all" | jq -c 'unique_by(.number) | map({number, title, state: (.state | ascii_downcase), body, closed_at: .closedAt, labels: [.labels.nodes[].name],
-    total: .comments.totalCount, comments: [.comments.nodes[] | {id: .databaseId, body, created_at: .createdAt, updated_at: .updatedAt, author_association: .authorAssociation, user: {login: (.author.login // "ghost")}}]})') || return 6
-  long=$(printf '%s' "$all" | jq -r '.[] | select(.total > (.comments | length)) | .number')
-  for i in $long; do   # more comments than one page: read them all
+  all=$(printf '%s' "$all" | jq -c "$shape") || return 6
+  whole "$all"
+}
+whole() { # whole <issues>: an issue with more comments than one page gets all of them
+  local all=$1 i c
+  for i in $(printf '%s' "$all" | jq -r '.[] | select(.total > (.comments | length)) | .number'); do
     c=$(gh api --paginate "repos/$HOME_REPO/issues/$i/comments?per_page=100" | jq -sc 'add // []') || return 6
     all=$(printf '%s\n%s' "$all" "$c" | jq -sc --argjson n "$i" '.[1] as $c | .[0] | map(if .number == $n then .comments = $c else . end)') || return 6
   done
-  printf '%s' "$all" | jq -c -L "$HERE/lib" --arg needs "$needs" --arg today "$TODAY" --arg me "$PERSON" --arg n "$ISSUE_N" 'include "questions";
+  printf '%s' "$all"
+}
+to_questions() { # stdin: issues -> every question on them, plus {empty: N} for labelled issues without one
+  local needs; needs=$(cfg labels.needs_owner needs-owner)
+  jq -c -L "$HERE/lib" --arg needs "$needs" --arg today "$TODAY" --arg me "$PERSON" --arg n "$ISSUE_N" 'include "questions";
     [.[] | select($n == "" or (.number | tostring) == $n) | . as $i | (.comments | questions($i; $i.labels; $needs; $today)) as $q |
       ($q[] | . + {missing_label: ($i.labels | index([$needs]) == null), issue_body: $i.body}),
       (if ($q | length) == 0 and ($i.labels | index([$needs])) != null then {empty: $i.number} else empty end)]
@@ -92,7 +128,13 @@ read_questions() { # -> a JSON array of every question on the labelled and the r
         | $q | map(. as $x | .first = ([$q[] | select(.open and .class == $x.class and .issue == $x.issue) | .asked] | min)) | sort_by([.class, .first, .issue, .id]))
     | .others = [.questions[] | select(.other and .open)] | .questions |= map(select(.other | not))'
 }
-load() { DATA=$(read_questions) || die 6 "cannot read the questions of $HOME_REPO on GitHub; this is not an empty list"; }
+load() { # load [<issues read already>]
+  local m='{}'
+  if [ $# -gt 0 ]; then ISSUES=$1; else ISSUES=$(read_issues) || die 6 "cannot read the questions of $HOME_REPO on GitHub; this is not an empty list"; fi
+  DATA=$(printf '%s' "$ISSUES" | to_questions) || die 6 "cannot read the questions of $HOME_REPO on GitHub; this is not an empty list"
+  [ ! -s "$HOME_ROOT/.local/questions/marks.jsonl" ] || m=$("$HERE/lib/question-check" marks) || m='{}'
+  DATA=$(printf '%s\n%s' "$DATA" "$m" | jq -sc '.[1] as $m | def mark: .maybe = (if .open then ($m[.short] // $m[.full] // [] | max_by(.at)) else null end); .[0] | .questions |= map(mark) | .others |= map(mark)') || die 6 "cannot read the marks in .local/questions/marks.jsonl"
+}
 unsent() { ls "$HOME_ROOT/.local/unsent/"*.retry 2>/dev/null | grep -c .; }
 get() { printf '%s' "$DATA" | jq -r "$@"; }
 others() { get '.others | if length > 0 then "\(length) for another login (\(map(.f.for | ascii_downcase) | unique | join(", ")))" else empty end'; }
@@ -100,6 +142,8 @@ others() { get '.others | if length > 0 then "\(length) for another login (\(map
 count_line() {
   get --arg u "$(unsent)" --arg others "$(others)" '.empty as $e | .questions as $q | ([$q[] | select(.open and (.held | not))]) as $o |
     ["Questions: \($o | length) open" + (([$o[] | select(.stops)] | length) as $s | if $s > 0 then " (\($s) stop work)" else "" end),
+     (([$o[] | select(.f.look)] | length) | if . > 0 then "\(.) of them to look at on a screen" else empty end),
+     (([$q[] | select(.maybe)] | length) | if . > 0 then "\(.) maybe answered already" else empty end),
      (([$q[] | select(.held)] | length) | if . > 0 then "\(.) put off" else empty end),
      (([$q[] | select(.waiting)] | length) | if . > 0 then "\(.) answered and not picked up" else empty end),
      (if $others != "" then $others else empty end),
@@ -109,12 +153,13 @@ count_line() {
 
 list() {
   load
-  if [ "$JSON" = 1 ]; then get --arg for "$FOR" '.questions + (if $for == "" then .others else [] end) | map(select(.open) | {id: .short, issue, title, asked, stops, held, flags: {no_context, newer: (.newer.login // false), closed_after, missing_label, for_other: (if .other then .f.for else false end)}, fields: .f, last: .last.text})'; return 0; fi
+  if [ "$JSON" = 1 ]; then get --arg for "$FOR" '.questions + (if $for == "" then .others else [] end) | map(select(.open) | {id: .short, issue, title, asked, stops, held, flags: {no_context, newer: (.newer.login // false), closed_after, missing_label, look: (.f.look != null), maybe_answered: .maybe, for_other: (if .other then .f.for else false end)}, fields: .f, last: .last.text})'; return 0; fi
   get --arg for "$FOR" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" 'def age: ((($now | fromdateiso8601) - (.asked | fromdateiso8601)) / 86400 | floor) as $d | "\($d)d";
     def one: gsub("\\s+"; " ") | if length > 200 then .[:199] + "…" else . end;
     def flags: [(if .stops then "stops work" else empty end), (if .no_context then "no context" else empty end),
       (if .newer then "newer comment by \(.newer.login)" else empty end),
       (if .closed_after then "issue closed after it" else empty end), (if .missing_label then "label missing" else empty end),
+      (if .f.look then "to look at" else empty end), (if .maybe then "maybe answered \(.maybe.at[:10]): \"\(.maybe.quote | one)\"" else empty end),
       (if .heard then "skipped before" else empty end)] | if length > 0 then "  [" + join("; ") + "]" else "" end;
     (.questions[] | select(.open and (.held | not)) | "\(.short)  \(age)  \(.f.question // .text | one)\(flags)"),
     ([.questions[] | select(.held)] | if length > 0 then "Put off:", (.[] | "\(.short)  \(if .last.until then "until \(.last.until)" else "waits: \(.last.text | one)" end)  \(.f.question // .text | one)") else empty end),
@@ -143,6 +188,56 @@ children_counts() { # one count line per child, read at the same time; no text o
   rm -rf "$d"; return $rc
 }
 
+FILE="$HOME_ROOT/QUESTIONS.md"; FILE_MARK="<!-- made by scripts/questions file"
+file() {
+  local start=$(date -u +%Y-%m-%dT%H:%M:%SZ) tmp ex older
+  load; count_line   # the count first: the start report has a time limit
+  [ ! -e "$FILE" ] || head -1 "$FILE" | grep -qF -- "$FILE_MARK" || die 5 "QUESTIONS.md of this home was not made by this script; rename it, then run 'scripts/questions file' again"
+  # git ignores it here also in a home whose .gitignore does not name it
+  if ex=$(git -C "$HOME_ROOT" rev-parse --path-format=absolute --git-path info/exclude 2>/dev/null) && ! git -C "$HOME_ROOT" check-ignore -q --no-index QUESTIONS.md; then
+    mkdir -p "${ex%/*}" && printf '/QUESTIONS.md\n' >> "$ex"; fi
+  older=$(older "$ISSUES") && older=$(whole "$older") || die 6 "cannot read the archive of $HOME_REPO on GitHub; the old file stays"
+  load "$older"
+  tmp=$(mktemp "$HOME_ROOT/.local/questions-file.XXXXXX") || die 5 "cannot write in .local/"
+  get --arg at "$start" --arg mark "$FILE_MARK" --arg repo "$HOME_REPO" --arg name "$NAME" '
+    def flat: gsub("\\s+"; " ");
+    def url: "https://github.com/\($repo)/issues/\(.issue)#issuecomment-\(.id)";
+    def flags: [(if .stops then "**stops work**" else empty end), (if .f.for then "for \(.f.for)" else empty end), (if .no_context then "no context stored" else empty end),
+      (if .last.until and .held then "put off until \(.last.until)" elif .held then "waits for: \(.last.text | flat)" else empty end),
+      (if .maybe then "**maybe answered** \(.maybe.at[:10]): \"\(.maybe.quote | flat)\"" else empty end)] | map(" · " + .) | join("");
+    def one: "### \(.f.question // .text | flat)\n`\(.short)` · asked \(.asked[:10])\(flags)\n\n"
+      + (if .f.context then "\(.f.context)\n\n" else "" end)
+      + (if .f.options then "- **Options:** \(.f.options | flat)\n" else "" end)
+      + (if .f.recommend then "- **Recommended:** \(.f.recommend | flat)\n" else "" end)
+      + (if .f.meanwhile then "- **Meanwhile:** \(.f.meanwhile | flat)\n" else "" end)
+      + (if .f.look then "- **Look at:** \(.f.look | flat)\n" else "" end)
+      + "- **References:** \(if .f.links then (.f.links | flat) + " · " else "" end)[\(.title | gsub("[\\[\\]]"; ""))](\(url))\n";
+    def part($t; $none): "## \($t) (\(length))\n\n" + (if length == 0 then "\($none)\n" else map(one) | join("\n") end);
+    ([.questions[], .others[]]) as $q | [$q[] | select(.open)] as $o |
+    "\($mark) at \($at) -->\n# Questions of \($name)\n\n"
+    + "Every question to the owner of this home: first the active ones, then the archive of answered ones. This is a copy of the question comments on GitHub, made \($at). Do not edit it: it is written again at every session start, question and answer. "
+    + "Make it new: `scripts/questions file`. Ask: `scripts/home-log ask`. Answer: tell any session of this home the answer; it records it with `scripts/home-log answer <id>`. For an interview: `scripts/questions prompt`.\n\n"
+    + ([$o[] | select((.held | not) and .f.look == null)] | part("Active: to answer"; "None.")) + "\n"
+    + ([$o[] | select((.held | not) and .f.look != null)] | part("Active: to look at on a screen"; "None.")) + "\n"
+    + ([$o[] | select(.held)] | part("Active: put off"; "None.")) + "\n"
+    + ([$q[] | select(.last.kind == "answered")] | sort_by(.last.said) | reverse | "## Archive: answered (\(length))\n\n"
+       + (map("- **\(.f.question // .text | flat)** `\(.short)`\n  \(.last.said[:10]): \(.last.text | flat) ([source](\(url)))\(if .waiting then " · not picked up yet" else "" end)\n") | join("")))' > "$tmp" || { rm -f "$tmp"; die 5 "cannot write QUESTIONS.md"; }
+  # two writers at the same time: the one that read GitHub later wins
+  if [ -e "$FILE" ] && [[ "$(sed -n '1s/.* at \([0-9TZ:-]*\) -->.*/\1/p' "$FILE")" > "$start" ]]; then rm -f "$tmp"; else mv "$tmp" "$FILE"; fi
+}
+
+chat_check() { # chat_check <verb and arguments of lib/question-check>
+  QC_FOLDERS=$(cfg questions.check_folders "$HOME_ROOT") QC_PATHS=$(cfg transcripts.paths "~/.claude/projects,~/.codex/sessions") QC_EXCLUDE=$(cfg transcripts.exclude) \
+    QC_MODEL=$(cfg questions.check_model haiku) QC_COMMAND=$(cfg questions.check_command) QC_LAUNCH=$(cfg launch.command claude) "$HERE/lib/question-check" "$@"
+}
+check() {
+  local rc open
+  case "$("$HERE/limits" 2>/dev/null)" in hard*) echo "not checked: the usage limit of this home is reached"; return 0 ;; esac
+  JSON=1; open=$(list) || exit $?
+  printf '%s' "$open" | chat_check run ${DAYS:+--days "$DAYS"} ${MODEL:+--model "$MODEL"}; rc=$?
+  JSON=0; file >/dev/null; return $rc
+}
+
 clip() { local c
   for c in pbcopy wl-copy "xclip -selection clipboard" clip.exe; do command -v "${c%% *}" >/dev/null 2>&1 && { $c >/dev/null 2>&1; return; }; done; return 1; }
 
@@ -158,13 +253,13 @@ prompt() {
   [ -r "$rules" ] || die 2 "templates/interview-prompt.md is missing; take the base release again"
   load
   [ -n "$PERSON" ] || [ "$(get '.people | length')" = 0 ] || die 2 "some questions name a person ($(get '.people | join(", ")')): add --for <login>, or set questions.me in .local/config"
-  n=$(get '[.questions[] | select(.open and (.held | not))] | length')
-  left=$(others)
+  n=$(get '[.questions[] | select(.open and (.held | not) and .f.look == null)] | length')
+  left=$(get '[.questions[] | select(.open and (.held | not) and .f.look != null)] | length | if . > 0 then "\(.) to look at on a screen" else empty end')$(others | sed 's/^/, /'); left=${left#, }
   if [ "$n" = 0 ]; then echo "No open question in $NAME${left:+; $left}."; return 0; fi
   code="Q-$NAME-$(date +%y%m%d)-$(LC_ALL=C tr -dc 'a-z0-9' < /dev/urandom 2>/dev/null | head -c 4)"
   text=$(printf '%s · interview, %s question(s)\n\n' "$code" "$n"; cat "$rules"; printf '\n# Questions\n'
     get --arg rev "$REVIEWED" 'def quoted: split("\n") | map("> " + .) | join("\n");
-      [.questions[] | select(.open and (.held | not))] | . as $r | to_entries[] | .key as $k | .value | . as $x |
+      [.questions[] | select(.open and (.held | not) and .f.look == null)] | . as $r | to_entries[] | .key as $k | .value | . as $x |
       "\n## Question \($k + 1) of '"$n"' [\(.short)]\n" + ((.text
         + (if .no_context then "\n\nNo context was stored. The task: \(.title)\n\((.issue_body // "") | split("\n") | map(select(test("\\S"))) | .[:6] | join("\n") | .[:600])" else "" end)
         + (if .note and $rev == "0" and ([$r[:$k][] | select(.issue == $x.issue and .note == $x.note)] | length) == 0 then "\n\nNewer note by \(.note.login): \(.note.body | gsub("\\s+"; " ") | .[:300])" else "" end)) | gsub("\r"; "") | quoted)')
@@ -215,5 +310,9 @@ case "$VERB" in
   prompt) prompt ;;
   pending) pending ;;
   collected) collected ;;
-  *) die 2 "usage: questions list|count|children|prompt|pending|collected (see the header of this script)" ;;
+  file) file ;;
+  check) check ;;
+  dismiss) [ ${#ARGS[@]} = 1 ] || die 2 "dismiss takes one question id"; chat_check dismiss "${ARGS[0]}" ;;
+  said) [ ${#ARGS[@]} = 3 ] || die 2 "said takes a session, a UTC time and the words"; chat_check quote "${ARGS[0]}" "${ARGS[1]}" --quote "${ARGS[2]}" ;;
+  *) die 2 "usage: questions list|count|children|prompt|pending|collected|file|check|dismiss|said (see the header of this script)" ;;
 esac

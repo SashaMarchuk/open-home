@@ -1,0 +1,4 @@
+- [x] `scripts/questions file`, `check`, `dismiss`, `said`; `scripts/lib/question-check`
+- [x] `Look` in the parser, `ask`, the list and the interview; `--source chat:`
+- [x] Start report, repo check, `questions`, `orchestrate` and `dreams` skills, templates, README
+- [x] Tests in `scripts/tests/question-file.test.sh`

@@ -1,0 +1,3 @@
+- [x] `scripts/service`: `plan`, `brief`, `started`, the start report and the guard
+- [x] `orchestrate` skill, README, `templates/home.config`
+- [x] Tests in `scripts/tests/service.test.sh`

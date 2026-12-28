@@ -1667,6 +1667,13 @@ EOF
   tmux_pane "$tab" >/dev/null || [ "${ORDER_AT_END:-0}" = 1 ] || order_window "$tty"
   echo "$sid $tty $pid"
 }
+new_window_note() { # new_window_note <session id> <window it was sent to>: say that its place had no open window and got a
+  # new one. Called after the verb printed its result, so that stays the first line for a caller that reads both
+  # streams. A tab without a place has its own note (cmd_open)
+  local p
+  [ "$2" = new ] || return 0
+  p=$(entry_place "$1"); [ -z "$p" ] || note "no window of '$p' was open: its tab opened a new one"
+}
 
 record_profile() { # record_profile <sid> <pid> <role> <dir>: the resume line names the profile the session really runs under
   # Only with a profile flag and no launch.profile.<role>: the machine picked the profile itself, and the session
@@ -1797,6 +1804,7 @@ EOF
   fi
   echo "$out"
   # last, so the first line stays the result for a caller that reads both streams
+  new_window_note "$sid" "$win"
   [ -n "$place" ] || case "$win" in tmux:*) ;; *) note "no window group is set for this tab (term.groups): it opened in this home's own window '$(home_title)'" ;; esac
 }
 
@@ -2579,7 +2587,9 @@ cmd_resume() {
     'map(if .session_id == $s then . + {closed: null, parked: false, opened: $o, pid: null, tty: null, tab: null, match: $s} else . end)' ||
     { reg_unlock; die 3 "registry write failed"; }
   reg_unlock
-  if [ "$T_KIND" = codex ]; then launch_tab "$sid" "$line" "$sid" "$rwin" codex "$prompt"; else launch_tab "$sid" "$line" "$sid" "$rwin" "" "$prompt"; fi
+  out=""; [ "$T_KIND" != codex ] || out=codex
+  launch_tab "$sid" "$line" "$sid" "$rwin" "$out" "$prompt" || return
+  new_window_note "$sid" "$rwin"
 }
 
 cmd_survey() {

@@ -34,7 +34,7 @@ A session with no group and no role window SHALL open in a window of its home's 
 - **THEN** it opens in that window: a title never decides
 
 ### Requirement: HOME-612 The window is shown before and checked after a launch
-`term.sh open ... --where` SHALL print the place, the window the tab would open in and why, and open nothing. After each launch (`open`, `resume`, `reopen`, `thaw`) `term.sh` SHALL read the tabs again and write one line with `WRONG WINDOW`, the tab, its window and the right window to stderr when they differ. It SHALL move nothing.
+`term.sh open ... --where` SHALL print the place, the window the tab would open in and why, and open nothing. After each launch (`open`, `resume`, `reopen`, `thaw`) `term.sh` SHALL read the tabs again and write one line with `WRONG WINDOW`, the tab, its window and the right window to stderr when they differ. It SHALL move nothing. When no window of the tab's place was open and a new one was made, it SHALL say so on stderr, after the result line.
 
 #### Scenario: A tab in the wrong window
 - **WHEN** a launched tab is in another window than the one its place belongs to

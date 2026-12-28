@@ -323,6 +323,9 @@ n=$(launched_n)
 check "--where: names the window" [ "$(at "$HF" open "$HF" --where 2>/dev/null | cut -d' ' -f1-3)" = "WHERE place=brands window=$w" ]
 check "--where: a place with no window" [ "$(at "$HT" open "$WX" --where 2>/dev/null | cut -d' ' -f1-3)" = "WHERE place=x window=new" ]
 check "--where: opens nothing" [ "$(launched_n)" = "$n" ]
+r=$(at "$HT" open "$WX" --issue 7 2>&1)
+check "a new window for a known place: open says so, after the result" [ "$(printf '%s\n' "$r" | head -1 | awk '{ print NF }') $(printf '%s\n' "$r" | grep -c "no window of 'x' was open: its tab opened a new one")" = "3 1" ]
+check "a window that is there: nothing to say" not grep -q "no window of" <<<"$(at "$HT" open "$WX" --issue 8 2>&1)"
 : > "$T/open.err"; opened "$HF" "$HF" --issue 3 >/dev/null
 check "the check after a launch: silent when the window is right" not grep -q "WRONG WINDOW" "$T/open.err"
 hand_tab ttyh9 990 "$WX" w50 x explicit:x

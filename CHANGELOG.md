@@ -4,6 +4,11 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.31.0] - 2026-12-28
+
+### Added
+- `launch.env`: variables exported in every tab `term.sh` opens or resumes, set once for all homes in `~/.config/open-home/term.conf` or per home in `.local/config`. For example `CLAUDE_CODE_ARTIFACT_AUTO_OPEN=0` keeps Claude Code from opening the browser when a session publishes an artifact (HOME-613).
+
 ## [1.30.0] - 2026-12-28
 
 ### Added

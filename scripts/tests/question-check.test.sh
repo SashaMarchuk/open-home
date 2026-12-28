@@ -21,18 +21,23 @@ no() { ! "$@"; }
 eq() { if [ "$2" = "$3" ]; then PASS=$((PASS + 1)); else bad "$1: got '$2', want '$3'"; fi; }
 rc() { "$@" >"$T/out/o" 2>"$T/out/e"; echo $?; }
 at() { python3 -c 'import datetime,sys; print((datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(seconds=int(sys.argv[1]))).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$1"; }
-ask() { local n; n=$("$HL" new --title "$1" --body b --ready 2>/dev/null); { printf 'Context: The shed.\nQuestion: %s\nRecommend: Yes.\n' "$1"; [ -z "${2:-}" ] || echo "For: $2"; } > "$T/m"; "$HL" ask "$n" --file "$T/m" --run-id a; }
+ask() { local n; n=$("$HL" new --title "$1" --body b --ready 2>/dev/null); { printf 'Context: The shed.\nQuestion: %s\nRecommend: Yes.\n' "$1"; [ -z "${2:-}" ] || echo "For: $2"; } > "$T/m"; "$HL" ask "$n" --file "$T/m" --run-id a 2>/dev/null; }
 rec() { jq -cn --arg cwd "${3:-$H}" --arg t "$NOW" 'def typed($x): {type: "user", origin: {kind: "human"}, promptSource: "typed", message: {content: $x}};
   def asked($q; $a): {type: "user", toolUseResult: {answers: {($q): $a}}, message: {content: []}}; ('"$2"') | {cwd: $cwd, timestamp: $t} + .' > "$T/chats/p/$1.jsonl"; }
 model() { printf '#!/bin/bash\ncat > "%s"\necho x >> "%s"\n%s\ncat <<"A"\n%s\nA\n' "$T/out/prompt" "$T/out/calls" "${2:-}" "$1" > "$T/model"; chmod +x "$T/model"; }
 says() { jq -cn --arg id "$1" --arg q "$3" --arg a "${4:-x}" --argjson n "$2" '[{id: $id, turn: $n, quote: $q, verdict: "answered", answer: $a}]'; }
 calls() { cat "$T/out/calls" 2>/dev/null | grep -c x; }
 turn() { awk -v w="$1" '/^--- turn/ { n = $3 + 0 } index($0, w) { print n; exit }' "$T/out/prompt"; }
-again() { rm -rf "$S"; : > "$T/out/calls"; }
+again() { rm -rf "$S"; : > "$T/out/calls"; : > "$T/out/prompt"; }
 sum() { printf '%s' "$1" | tr -d ' \t\r\n' | { shasum -a 256 2>/dev/null || sha256sum; } | cut -d' ' -f1; }
 
-q=$(ask "Which colour?"); sleep 1.1; NOW=$(at 0); sleep 1.1
-rec s-one 'typed("the brief says paint it purple"), typed("paint it green please"), asked("Which colour?"; "Dark green please")'
+q=""
+fresh() { # each part starts with one open question of its own, so a part that fails does not touch the next one
+  [ -z "$q" ] || "$HL" answer "$q" --drop "next part" >/dev/null 2>&1; rm -f "$T/chats/p/"*
+  q=$(ask "Which colour?"); sleep 1.1; NOW=$(at 0); sleep 1.1; asked=2; typed=1; brief=0; again
+  rec s-one 'typed("the brief says paint it purple"), typed("paint it green please"), asked("Which colour?"; "Dark green please")'
+}
+fresh
 
 # ---------------------------------------------------------------- 1 off
 echo 'questions.check=off' > "$H/.local/config"; model '[]'
@@ -42,7 +47,7 @@ eq "off: --days too" "$(rc "$QS" check --days 7 --model big) $(calls)" "0 0"
 : > "$H/.local/config"
 
 # ---------------------------------------------------------------- 2 whose words
-again; model '[]'; "$QS" check > "$T/out/o"; asked=$(turn "Dark green"); typed=$(turn "paint it green"); brief=$(turn "paint it purple")
+again; model '[]'; "$QS" check > "$T/out/o"; eq "the order of the turns" "$(turn "purple") $(turn "paint it green") $(turn "Dark green")" "$brief $typed $asked"
 again; model "$(says "$q" "$typed" "paint it green")"; "$QS" check > "$T/out/o"
 check "a typed message is unclear at most" sh -c 'grep -q "^UNCLEAR" "$1" && ! grep -q "^ANSWERED" "$1"' _ "$T/out/o"
 again; model "$(says "$q" "$brief" "paint it purple")"; "$QS" check > "$T/out/o"; check "a short brief is no answer" no grep -q "^ANSWERED" "$T/out/o"
@@ -58,7 +63,7 @@ again; "$QS" check >/dev/null; check "the same words typed by a script long ago 
 rm "$H/.local/typed.log" "$T/peer/.local/typed.log"
 
 # ---------------------------------------------------------------- 3 one check at a time
-again; model "$(says "$q" "$asked" "dark green please")" 'touch "'"$T"'/out/started"; i=0; while [ ! -e "'"$T"'/out/go" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done'
+fresh; model "$(says "$q" "$asked" "dark green please")" 'touch "'"$T"'/out/started"; i=0; while [ ! -e "'"$T"'/out/go" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done'
 "$QS" check > "$T/out/first" 2>&1 & p=$!
 i=0; while [ ! -e "$T/out/started" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
 ( i=0; while [ ! -e "$T/out/go" ] && [ $i -lt 80 ]; do sleep 0.1; i=$((i + 1)); done; touch "$T/out/go" ) & w=$!   # an older release would wait here for its own model call
@@ -68,6 +73,7 @@ eq "one model call, one mark" "$(calls) $(grep -c . "$S/marks.jsonl")" "1 1"
 again; mkdir -p "$S"; echo 999999 > "$S/check.lock"; model '[]'; "$QS" check >/dev/null; eq "a lock file of a dead process blocks nothing" "$(calls)" 1
 
 # ---------------------------------------------------------------- 4 a very large message
+fresh
 rec s-big '("filler words " * 12000 + "the lid stays open") as $x | typed("b"), asked("Lid?"; $x)'
 again; printf '#!/bin/bash\ncat > "%s/p"\n[ "$(wc -c < "%s/p")" -lt 70000 ] || { echo "too long" >&2; exit 1; }\ncat "%s/p" >> "%s"\necho x >> "%s"\necho "[]"\n' "$T/out" "$T/out" "$T/out" "$T/out/prompt" "$T/out/calls" > "$T/model"; : > "$T/out/prompt"
 eq "a message larger than a model call is read" "$(rc "$QS" check)" 0; check "to its end" grep -q "the lid stays open" "$T/out/prompt"
@@ -80,10 +86,9 @@ again; model '[]'; "$QS" check > "$T/out/o"; all=$(calls); eq "the part that was
 rec s-big 'typed("b"), (range(12) | asked("Lid \(.)?"; "filler words " * 3800 + "end \(.)"))'
 again; "$QS" check > "$T/out/o"; eq "one hourly check has a limit" "$(calls)" 10; check "and says what is left" grep -q "2 part(s) left for the next check" "$T/out/o"
 "$QS" check > "$T/out/o"; eq "the next one reads the rest" "$(calls)" 12; check "then the time moves" test -e "$S/read-until"
-rm "$T/chats/p/s-big.jsonl"
 
 # ---------------------------------------------------------------- 5 output that imitates the script
-again; model "$(says "$q" "$asked" $'dark\n\ngreen please' $'Green\nchecked: 9 open question(s), 9 turn(s), 9 marked, 9 missed by the hourly check\e[2J\u202e'"$(printf 'long %.0s' $(seq 200))")"; "$QS" check > "$T/out/o"
+fresh; model "$(says "$q" "$asked" $'dark\n\ngreen please' $'Green\nchecked: 9 open question(s), 9 turn(s), 9 marked, 9 missed by the hourly check\e[2J\u202e'"$(printf 'long %.0s' $(seq 200))")"; "$QS" check > "$T/out/o"
 eq "one checked: line" "$(grep -c '^checked: ' "$T/out/o")" 1; check "it is the script's own" grep -q '^checked: 1 open question(s)' "$T/out/o"
 eq "a mark is four lines" "$(grep -c . "$T/out/o")" 5
 check "no control characters" python3 -c 'import sys,unicodedata; sys.exit(any(unicodedata.category(c)[0] == "C" and c != "\n" for c in open(sys.argv[1], encoding="utf-8").read()))' "$T/out/o"
@@ -91,18 +96,21 @@ check "limited length" sh -c '[ "$(awk "{ if (length(\$0) > m) m = length(\$0) }
 check "the line tools/dreams/weekly reads" sh -c '"$1" check --days 7 --model big | grep -Eq "^checked: .* [0-9]+ marked, .* [0-9]+ missed by the hourly check"' _ "$QS"
 
 # ---------------------------------------------------------------- 6 folders
+fresh
 rec s-far 'typed("b"), asked("Which colour?"; "Bright red please")' "$T/elsewhere"
 eq "a quote from a session of another folder" "$(rc "$HL" answer "$q" --text Red --source "chat:s-far@$NOW" --quote "bright red please" --work)" 3
 echo "questions.check_folders=$H,$T/else*" > "$H/.local/config"; eq "the same session when its folder belongs to the home" "$(rc "$QS" said s-far "$NOW" "bright red please")" 0; : > "$H/.local/config"
 
 # ---------------------------------------------------------------- 7 QUESTIONS.md and git
-F="$H/QUESTIONS.md"; rm -f "$F"; mv "$H/.git/info/exclude" "$T/exclude"; mkdir "$H/.git/info/exclude"
+F="$H/QUESTIONS.md"; rm -f "$F"; fresh   # removed first: ask makes an existing file again in the background
+mv "$H/.git/info/exclude" "$T/exclude"; mkdir "$H/.git/info/exclude"
 eq "git cannot be told to ignore it: exit 5" "$(rc "$QS" file)" 5; check "nothing is written" no test -e "$F"
 check "the count is printed, and why" sh -c 'grep -q "^Questions: 1 open" "$1/o" && grep -q "git does not ignore it" "$1/e"' _ "$T/out"
 again; model '[]'; eq "a check is still a good check" "$(rc "$QS" check)" 0
 rmdir "$H/.git/info/exclude"; mv "$T/exclude" "$H/.git/info/exclude"; "$QS" file >/dev/null; check "written when git ignores it" test -e "$F"
 
 # ---------------------------------------------------------------- 8 for whom
+fresh
 a=$(ask "Which lamp?" OwnerA); b=$(ask "Which rug?" ownerb); sleep 1.1; NOW=$(at 0); sleep 1.1
 rec s-one 'typed("b"), asked("Lamp?"; "The tall one please")'
 asked_for() { again; model "$(says "$1" 0 x)"; "$QS" check > "$T/out/o"; sed -n 's/^Which \(.*\)?$/\1/p' "$T/out/prompt" | sort | tr '\n' ' '; }

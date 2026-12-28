@@ -363,7 +363,7 @@ def run(argv):
     new, thrown = [], 0
     for c in chunks:
         for g in ask_model(f"# Open questions\n\n{listed}\n\n# What the owner said\n\n" + "\n\n".join(b for b, _ in c), model):
-            q, n, quote = questions.get(g.get("id")), g.get("turn"), g.get("quote")
+            q, n, quote = questions.get(str(g.get("id"))), g.get("turn"), g.get("quote")
             t = uniq[n] if type(n) is int and 0 <= n < len(uniq) else None
             why = ("unknown question" if not q else "unknown turn" if not t else "older than the question" if t["at"] <= q["asked"]
                    else "" if isinstance(quote, str) and holds(t, quote) else "quote not in that turn")
@@ -379,12 +379,12 @@ def run(argv):
                 old.add((mark["id"], mark["session"], mark["end"]))
                 new.append(mark)
                 append(MARKS, json.dumps(mark, ensure_ascii=False))
+                # printed now: a later call that fails does not hide it
+                print(f"{'ANSWERED?' if mark['verdict'] == 'answered' else 'UNCLEAR'} {mark['id']}  {one_line(questions[mark['id']]['fields'].get('question', ''))}\n"
+                      f"  said {mark['at']} in session {mark['session']}: \"{mark['quote']}\"\n  meaning: {mark['answer']}\n"
+                      f"  source: chat:{mark['session']}@{mark['at']}", flush=True)
         for _, piece in c:   # paid for: a later call that fails does not bring this one back
             append(parts, piece)
-    for m in new:
-        print(f"{'ANSWERED?' if m['verdict'] == 'answered' else 'UNCLEAR'} {m['id']}  {one_line(questions[m['id']]['fields'].get('question', ''))}\n"
-              f"  said {m['at']} in session {m['session']}: \"{m['quote']}\"\n  meaning: {m['answer']}\n"
-              f"  source: chat:{m['session']}@{m['at']}")
     # a question the hourly check had marked from another turn was not missed
     missed = len({m["id"] for m in new if m["end"] <= read} - {i for i, _, _ in before}) if days else 0
     line = f"{len(questions)} open question(s), {len(uniq)} turn(s) since {since}, {len(chunks)} model call(s), {len(new)} marked, {thrown} thrown away"

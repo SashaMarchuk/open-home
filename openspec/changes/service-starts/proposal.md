@@ -9,8 +9,8 @@ A home had service sessions of one kind: a terminal that the orchestrator opens 
 ## Settled points
 - One mechanism: the declaration files, the registry and the messages of HOME-572 to HOME-575 stay. A declaration without the new lines works as before.
 - No daemon. A schedule holds while the orchestrator runs; what it missed gives one start.
-- Messages and reserved tools need a process on this machine to tell one session from another. A subagent shares its parent's process and a cloud session has none here, so both take their work in the brief and report back.
-- A service nobody may ever open must not block a tool for good, so only one that starts with the home reserves its tools while it is down.
+- Messages and reserved tools need a process on this machine to tell one session from another. A subagent shares its parent's process and a cloud session has none here, so both take their work in the brief and report back, and a declaration that reserves tools for one is refused.
+- A reserved tool stays reserved while its service is closed, in every start mode. Else any session could use a tool the owner gave to one service only, just because that service was not started. The refusal says how to get it started.
 
 ## Impact
 - None for a home that declares nothing, or whose declarations have no new line.

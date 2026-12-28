@@ -71,12 +71,16 @@ done
   || echo "gh: cannot read the issues of ${HOME_REPO:-?} (not logged in, no access or offline; run gh auth status): the questions and the sweep below are empty"
 if QD=$(mktemp -d "${TMPDIR:-/tmp}/home-questions.XXXXXX"); then
   trap 'rm -rf "$QD"' EXIT
-  ( "$HERE/lib/limited" 25 "$HERE/questions" count > "$QD/1" 2>/dev/null || echo "question check not finished (scripts/questions list)" >> "$QD/1" ) &
+  ( "$HERE/lib/limited" 25 "$HERE/questions" file > "$QD/1" 2>/dev/null || echo "question check not finished (scripts/questions list)" >> "$QD/1" ) &
   ( "$HERE/lib/limited" 25 "$HERE/questions" children > "$QD/2" 2>/dev/null || echo "question check of the child homes not finished (scripts/questions children)" >> "$QD/2" ) &
   ( "$HERE/lib/limited" 25 "$HERE/questions" pending --all > "$QD/3" 2>/dev/null || echo "interview check not finished (scripts/questions pending --all)" >> "$QD/3" ) &
   wait
   sed -e 's/^PENDING \([^ ]*\) \([^ ]*\) .*/Interview not collected in \1: \2 (questions skill)/' \
     -e 's/^LIVE \([^ ]*\) \([^ ]*\) .*/Interview still going on in \1: \2/' "$QD/1" "$QD/2" "$QD/3" | sed -n '1,30p'
+fi
+[ ! -f QUESTIONS.md ] || echo "Every question of this home, with its context and the archive: QUESTIONS.md (made by scripts/questions, never edited; the questions skill says how to ask and answer)."
+if [ "$(cfg questions.check hourly)" = hourly ] && [ -z "$(find .local/questions/read-until -mmin -120 2>/dev/null)" ]; then
+  echo "Question check: not run in the last 2 hours. The orchestrator runs scripts/questions check now and every hour (questions skill)."
 fi
 for f in .local/unsent/*.retry; do [ ! -f "$f" ] || echo "Question not sent to GitHub: $(cat "$f")"; done
 # TODOs whose date has come: report only (the orchestrator's queue step and the daily workflow move them).

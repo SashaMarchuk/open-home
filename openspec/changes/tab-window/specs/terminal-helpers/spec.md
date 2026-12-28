@@ -40,6 +40,13 @@ A session with no group and no role window SHALL open in a window of its home's 
 - **WHEN** a launched tab is in another window than the one its place belongs to
 - **THEN** stderr names the tab and both windows
 
+### Requirement: HOME-613 A tab that was made is never reported as not opened
+When a tab was created but cannot be read back, `term.sh` SHALL look for it by the session id in its command line and go on with it. When it is not found, the launch SHALL exit 5 and say that a tab may exist and must be looked for first. A read of a terminal that does not answer SHALL end at its first timeout, and every AppleScript SHALL be stopped after `TERM_SH_OSA_WAIT` seconds (default 120). `open --where` SHALL run no command that may ask a model.
+
+#### Scenario: The tab list stays unstable after the tab was made
+- **WHEN** the tab was created and every read after it fails for a while
+- **THEN** one tab exists, the registry names it, and no message asks to run the launch again
+
 ## MODIFIED Requirements
 
 ### Requirement: HOME-305 The window of a group

@@ -62,5 +62,13 @@ if never_activates "$T/act.applescript"; then FAIL=$((FAIL + 1)); echo "FAIL a b
 # must fail: a reserved word used as a variable name (the bug that broke "open" on a real tab)
 printf 'on run argv\n  set where to item 1 of argv\nend run\n' > "$T/bad.applescript"
 if compiles "$T/bad.applescript"; then FAIL=$((FAIL + 1)); echo "FAIL a reserved-word variable compiled"; else PASS=$((PASS + 1)); fi
+# a terminal that hangs: the script is stopped from outside, and a timeout error ends the read at once (no terminal is used)
+mkdir -p "$T/bin" "$T/home/.local"; printf 'repo=test/x\n' > "$T/home/home.config"; printf '#!/bin/bash\nexec sleep 60\n' > "$T/bin/osascript"; chmod +x "$T/bin/osascript"
+lib() { HOME_ROOT="$T/home" TERM_SH_LIB=1 /bin/bash -c '. "$0"; eval "$1"' "$SRC/scripts/term/term.sh" "$1"; }
+s=$SECONDS; PATH="$T/bin:$PATH" TERM_SH_OSA_WAIT=1 lib 'echo "return 1" | osa_run' >/dev/null 2>&1; rc=$?
+if [ "$rc" = 142 ] && [ $((SECONDS - s)) -lt 20 ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "FAIL a hanging script is stopped (rc $rc after $((SECONDS - s)) s)"; fi
+s=$SECONDS; out=$(lib 'OSA_LIB=$(printf "%s\n" "$OSA_LIB" | sed "s/set w1 to id of every window/error \"x\" number -1712/"); echo "return everySession()" | osa_run' 2>&1)
+case "$out" in *"does not answer"*-1712*) [ $((SECONDS - s)) -lt 5 ] ;; *) false ;; esac &&
+  PASS=$((PASS + 1)) || { FAIL=$((FAIL + 1)); echo "FAIL a timeout error ends the read at once ($((SECONDS - s)) s: $out)"; }
 echo "applescript.test: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

@@ -45,7 +45,7 @@ for i in $(seq 51); do new "Filler $i" >/dev/null; done
 jq '.updated_at = "2020-01-01T00:00:00Z" | .labels = []' "$GH_STUB_DIR/test__home/issues/$n.json" > "$T/j" && cp "$T/j" "$GH_STUB_DIR/test__home/issues/$n.json"
 "$QS" file >/dev/null; check "an old answer stays in the archive" sh -c 'printf "%s" "$1" | grep -q "Which door"' _ "$(section Archive)"
 jq '.labels = ["needs-test"]' "$T/j" > "$GH_STUB_DIR/test__home/issues/$n.json"
-cp "$F" "$T/before"; eq "GitHub not readable: exit 6" "$(GH_STUB_FAIL_MATCH=graphql rc "$QS" file)" 6; check "then the old file stays" cmp "$F" "$T/before"
+cp "$F" "$T/before"; eq "GitHub not readable: exit 6" "$(GH_STUB_FAIL_MATCH=graphql rc "$QS" file)" 6; eq "only the archive not readable: the count is printed, exit 6" "$(GH_STUB_FAIL_MATCH="search.query:" rc "$QS" file) $(grep -c "^Questions:" "$T/out/o")" "6 1"; check "then the old file stays" cmp "$F" "$T/before"
 sed '1s/ at [^ ]* -->/ at 2999-01-01T00:00:00Z -->/' "$F" > "$T/newer"; cp "$T/newer" "$F"; "$QS" file >/dev/null; check "a file made from a later read is not overwritten" cmp "$F" "$T/newer"
 echo mine > "$F"; eq "a file of the owner's own: refused" "$(rc "$QS" file)" 5; eq "and unchanged" "$(cat "$F")" mine; rm "$F"
 cp "$SRC/CLAUDE.md" "$H/"; touch "$F"; git -C "$H" add -f QUESTIONS.md; "$H/scripts/checks/run" > "$T/out/c" 2>&1; check "the repo check refuses it in git" grep -q "QUESTIONS.md is a made file" "$T/out/c"
@@ -63,15 +63,16 @@ model '[]'; eq "no new words: no model call" "$(rc "$QS" check) $(calls)" "0 0";
 NOW=$(at 0); sleep 1.1
 typed='{type: "user", origin: {kind: "human"}, message: {content: $x}}'
 chat s-mine "$H" '("Paint it green, please" as $x | '"$typed"'), {type: "user", message: {content: "TOOL OUTPUT blue"}}, {type: "user", origin: {kind: "task-notification"}, message: {content: "NOTICE blue"}},
-  {type: "user", isSidechain: true, origin: {kind: "human"}, message: {content: "SUBAGENT blue"}}, {type: "assistant", message: {content: "ASSISTANT blue"}},
+  {type: "user", isSidechain: true, origin: {kind: "human"}, message: {content: "SUBAGENT blue"}}, {type: "user", origin: {kind: "human"}, message: {content: "<cross-session-message>PEER blue"}}, {type: "assistant", message: {content: "ASSISTANT blue"}},
   {type: "attachment", attachment: {type: "queued_command", origin: {kind: "human"}, prompt: "typed while busy"}},
   {type: "user", toolUseResult: {answers: {"Flat or round brush?": "Round"}}, message: {content: []}}'
+jq -cn --arg cwd "$H" --arg t "$NOW" '{cwd: $cwd, timestamp: $t, type: "user", origin: {kind: "human"}, message: {content: ("brief " * 100 + "the owner wants purple paint")}}' > "$T/chats/p/s-brief.jsonl"
 chat s-other "$T/elsewhere" '"SECRET of another home" as $x | '"$typed"
 model "[{\"id\": \"$q\", \"turn\": 0, \"quote\": \"paint it red\", \"verdict\": \"answered\", \"answer\": \"Red\"}]"
 c=$(calls); QUESTIONS_CHECK_LAG=60 "$QS" check > "$T/out/o"; eq "a message of the last minute waits for the next check" "$(calls)" "$c"
 eq "check runs, and reads it" "$(rc "$QS" check)" 0
 check "the owner's words reach the model: typed, typed while busy, the ask tool" sh -c 'grep -q "Paint it green" "$1" && grep -q "typed while busy" "$1" && grep -q "ANSWER: Round" "$1"' _ "$T/out/prompt"
-check "nobody else's words do" no grep -qE "TOOL OUTPUT|NOTICE|SUBAGENT|ASSISTANT" "$T/out/prompt"
+check "nobody else's words do" no grep -qE "purple|PEER|TOOL OUTPUT|NOTICE|SUBAGENT|ASSISTANT" "$T/out/prompt"
 check "a folder outside this home is not read" no grep -q SECRET "$T/out/prompt"
 check "a quote that is not there marks nothing" sh -c 'grep -q "0 marked, 1 thrown away" "$1" && grep -q "quote not in that turn" "$2"' _ "$T/out/o" "$H/.local/questions/check.log"
 c=$(calls); "$QS" check >/dev/null; eq "read once: the next check calls no model" "$(calls)" "$c"
@@ -96,6 +97,7 @@ rm "$H/.local/questions/read-until"; model "[{\"id\": \"$q2\", \"turn\": $w, \"q
 # ---------------------------------------------------------------- an answer with its chat turn
 eq "chat: needs a quote" "$(rc "$HL" answer "$q" --text Green --source "chat:s-mine@$NOW" --work)" 2
 eq "chat: words that were not said" "$(rc "$HL" answer "$q" --text Red --source "chat:s-mine@$NOW" --quote "paint it red" --work)" 3
+eq "chat: words deep in a brief that opened the session" "$(rc "$HL" answer "$q" --text Purple --source "chat:s-brief@$NOW" --quote "wants purple paint" --work)" 3
 eq "chat: another time" "$(rc "$HL" answer "$q" --text Green --source "chat:s-mine@2020-01-01T00:00:00Z" --quote "paint it green" --work)" 3
 eq "chat: an agent's words" "$(rc "$HL" answer "$q" --text Blue --source "chat:s-mine@$NOW" --quote "ASSISTANT blue" --work)" 3
 eq "chat: the owner's words" "$(rc "$HL" answer "$q" --text Green --source "chat:s-mine@$NOW" --quote "paint it green" --work)" 0
@@ -107,6 +109,10 @@ mkdir -p "$T/chats/2026"; rm -f "$T/chats/p/"*; rm "$H/.local/questions/read-unt
 jq -cn --arg t "$NOW" --arg cwd "$H" '{type: "session_meta", payload: {cwd: $cwd}}, {type: "response_item", payload: {type: "message", role: "user", content: [{type: "input_text", text: "typed in codex"}]}},
   ({type: "frame", channels: {voice_transcript: {role: "user", text: "A flat "}}}, {type: "frame", channels: {voice_transcript: {role: "user", text: "brush."}}}, {type: "frame", channels: {voice_transcript: {role: "assistant", text: "Noted."}}} | {type: "realtime_item", payload: .}) | {timestamp: $t} + .' > "$T/chats/2026/rollout-x.jsonl"
 "$QS" check >/dev/null; check "Codex: typed words and a voice turn in pieces, joined" sh -c 'grep -q "typed in codex" "$1" && grep -q "A flat brush\." "$1" && ! grep -q Noted "$1"' _ "$T/out/prompt"
+piece() { jq -cn --arg t "$1" --arg x "$2" '{timestamp: $t, type: "realtime_item", payload: {type: "frame", channels: {voice_transcript: {role: "user", text: $x}}}}'; }
+{ jq -cn --arg t "$NOW" --arg cwd "$H" '{timestamp: $t, type: "session_meta", payload: {cwd: $cwd}}'; piece "$NOW" "I think about it, "; } > "$T/chats/2026/rollout-y.jsonl"
+"$QS" check >/dev/null; sleep 1.1; piece "$(at 0)" "make it round." >> "$T/chats/2026/rollout-y.jsonl"; sleep 1.1; "$QS" check >/dev/null
+check "a voice turn that went on after a check is read again, whole" grep -q "I think about it, make it round\." "$T/out/prompt"
 check "the start report names the file" sh -c 'echo "{}" | "$1/scripts/hooks/session-start" 2>/dev/null | grep -q "QUESTIONS.md"' _ "$H"
 touch -t 202601010000 "$H/.local/questions/read-until"; check "and a check that is overdue" sh -c 'echo "{}" | "$1/scripts/hooks/session-start" 2>/dev/null | grep -q "Question check: not run"' _ "$H"
 

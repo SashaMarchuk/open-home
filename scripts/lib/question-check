@@ -29,7 +29,7 @@ FIRST = 500      # characters of a session's first message: in a launched sessio
 FIRST_DAYS = 14  # how far back the first check reads
 LAG = int(E("QUESTIONS_CHECK_LAG") or 60)  # seconds: a check reads up to this long ago, so a message still being written waits for the next one
 NOT_OWNER = ("<task-notification>", "<system-reminder>", "<local-command", "<command-", "<cross-session-message",
-             "[Request interrupted", "Caveat:", "# AGENTS.md", "<environment_context>", "<realtime_delegation>",
+             "Another Claude session sent",             "[Request interrupted", "Caveat:", "# AGENTS.md", "<environment_context>", "<realtime_delegation>",
              "<user_instructions>")
 WORD = re.compile(r"[^\W_]+")
 SYSTEM = """You compare the open questions of a task list with what their owner said in chats, and report which questions the owner has already answered there. You only report.
@@ -96,7 +96,7 @@ def owners(t):
 
 
 def turns(path, every=False):
-    """The owner's turns of one record: {at, kind, text[, asked]}. every: whatever its folder is."""
+    """The owner's turns of one record: {at, kind, text[, asked][, end]}. every: whatever its folder is."""
     out, folder, handed, voice = [], None, [], None
     for d in rows(path):
         p = d.get("payload") if isinstance(d.get("payload"), dict) else {}
@@ -130,6 +130,7 @@ def turns(path, every=False):
             if role == "user" and piece:
                 if voice:
                     voice["text"] += piece
+                    voice["end"] = at
                 else:
                     voice = {"at": at, "kind": "voice", "text": piece}
                     out.append(voice)
@@ -141,7 +142,14 @@ def turns(path, every=False):
             handed.append({"at": at, "kind": "typed", "text": text_of(p["item"].get("content"))})
     typed = [t["text"].strip() for t in out]   # Codex writes a typed message in one of two forms, or in both
     out += [t for t in handed if t["text"].strip() not in typed]
-    return sorted((t for t in out if owners(t["text"])), key=lambda t: t["at"])
+    out = sorted((t for t in out if owners(t["text"])), key=lambda t: t["at"])
+    if out and out[0]["kind"] == "typed":   # a brief proves nothing the owner said, here and in quote
+        out[0]["text"] = out[0]["text"][:FIRST]
+    return out
+
+
+def end(t):   # a voice turn goes on after its first words: read again when it has grown since the last check
+    return t.get("end", t["at"])
 
 
 def records(since=None, name=""):
@@ -257,10 +265,8 @@ def run(argv):
     found, broken = [], 0
     for path in records(since) if questions else []:
         try:
-            for i, t in enumerate(turns(path)):
-                if since < t["at"] <= now:
-                    if i == 0 and t["kind"] == "typed" and len(t["text"]) > FIRST:
-                        t["text"] = t["text"][:FIRST]
+            for t in turns(path):
+                if since < end(t) <= now:
                     found.append(dict(t, session=session(path)))
         except OSError as e:
             broken += 1
@@ -281,7 +287,7 @@ def run(argv):
             size = 0
         chunks[-1].append(block)
         size += len(block)
-    old = {(e["id"], e["session"], e["at"]) for e in events() if "id" in e}
+    old = {(e["id"], e["session"], end(e)) for e in events() if "id" in e}
     before = set(old)
     new, thrown = [], 0
     for c in chunks:
@@ -296,9 +302,9 @@ def run(argv):
                 continue
             sure = g.get("verdict") == "answered" and (t["kind"] == "ask" or len(WORD.findall(quote)) > 1)
             mark = {"id": q["id"], "verdict": "answered" if sure else "unclear", "session": t["session"], "at": t["at"],
-                    "quote": quote.strip(), "answer": str(g.get("answer") or "").strip(), "by": "weekly" if days else "hourly"}
-            if (mark["id"], mark["session"], mark["at"]) not in old:
-                old.add((mark["id"], mark["session"], mark["at"]))
+                    "quote": quote.strip(), "answer": str(g.get("answer") or "").strip(), "by": "weekly" if days else "hourly", "end": end(t)}
+            if (mark["id"], mark["session"], mark["end"]) not in old:
+                old.add((mark["id"], mark["session"], mark["end"]))
                 new.append(mark)
                 append(MARKS, json.dumps(mark, ensure_ascii=False))
     for m in new:
@@ -306,7 +312,7 @@ def run(argv):
               f"  said {m['at']} in session {m['session']}: \"{m['quote']}\"\n  meaning: {m['answer']}\n"
               f"  source: chat:{m['session']}@{m['at']}")
     # a question the hourly check had marked from another turn was not missed
-    missed = len({m["id"] for m in new if m["at"] <= read} - {i for i, _, _ in before}) if days else 0
+    missed = len({m["id"] for m in new if m["end"] <= read} - {i for i, _, _ in before}) if days else 0
     line = f"{len(questions)} open question(s), {len(uniq)} turn(s) since {since}, {len(chunks)} model call(s), {len(new)} marked, {thrown} thrown away"
     line += f", {missed} missed by the hourly check" if days else ""
     line += f", {broken} record(s) not readable" if broken else ""

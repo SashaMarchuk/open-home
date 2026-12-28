@@ -171,7 +171,7 @@ be_open() { # mirrors the real launch: the tab starts with "<shell> -lic '<wrapp
   # A command of another shape opens nothing. The wrapper's own decode pipeline is run to get the launch line
   # "cd '<dir>' && <command>". The focus: the new tab is in front for a moment, then the old front tab is again
   # (logged to $TERM_FAKE_DIR/focus; $TERM_FAKE_DIR/front-tab holds the front tab).
-  # Fixtures: open-fail (the create fails), wrapper-holds-line (the shell's command line holds the launch line
+  # Fixtures: open-fail (the create fails), open-lost (the tab is made but cannot be read back: rc 5), wrapper-holds-line (the shell's command line holds the launch line
   # and gets a higher pid), no-agent (only the shell starts), on-open (a script run with the tty, the pid and
   # the launch line once the session's process exists: stands in for the session writing its session file).
   local n=1 tty pid cmd cwd d w=${2:-current} m=1 dec line front itab="" ptty x cnt
@@ -233,6 +233,7 @@ be_open() { # mirrors the real launch: the tab starts with "<shell> -lic '<wrapp
     printf '%s' "$cwd" > "$TERM_FAKE_DIR/proc/$pid/cwd"
   fi
   [ -f "$TERM_FAKE_DIR/on-open" ] && /bin/bash "$TERM_FAKE_DIR/on-open" "$tty" "$pid" "$line" >/dev/null 2>&1
+  [ ! -f "$TERM_FAKE_DIR/open-lost" ] || return 5
   echo "$(cat "$d/tab") $tty $w"
 }
 

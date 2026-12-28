@@ -475,6 +475,7 @@ EOF
     fi
     reopened=$((reopened + 1))
     echo "REOPENED $sid $(printf '%s' "$out" | awk '{ print $2 }') (group $g)"
+    new_window_note "$sid" "$win"
   done <<EOF
 $(printf '%s\n' "$cands" | with_order_keys | jq -sc --argjson order "$(groups_list | jq -R . | jq -sc .)" 'sort_by([.okey, (.group as $x | ($order | index($x)) // 999)]) | .[]')
 EOF

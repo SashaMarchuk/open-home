@@ -313,6 +313,26 @@ done
 check "busy terminal: no tab in a wrong window (good $good, wrong $wrong)" [ "$wrong" = 0 ]
 check "busy terminal: all five open" [ "$good" = 5 ]
 
+# ---------------------------------------------------------------- a tab that was made but could not be read back
+tabs_n() { ls "$TERM_FAKE_DIR/tabs" 2>/dev/null | grep -c .; }
+reset; machine; : > "$TERM_FAKE_DIR/open-lost"
+check "made, not read back: open finds the tab by its session id" [ "$(rc_of at "$HF" open "$HF" --issue 1)" = 0 ]
+read -r s t p < "$T/out"
+check "made, not read back: one tab, recorded as open" [ "$(tabs_n) $(jq -r --arg s "$s" '.[] | select(.session_id == $s) | "\(.tty) \(.closed) \(.window)"' "$HF/.local/registry.json")" = "1 $t null $(win_of "$t")" ]
+: > "$TERM_FAKE_DIR/no-agent"
+check "made, not found: exit 5, so reopen does not start it again" [ "$(rc_of at "$HF" open "$HF" --issue 2)" = 5 ]
+check "made, not found: it never says that nothing was opened" grep -q "look for session .* before you run this again" "$T/err"
+check "made, not found: it does not say 'run it again'" not grep -q "nothing was opened" "$T/err"
+rm -f "$TERM_FAKE_DIR/open-lost" "$TERM_FAKE_DIR/no-agent"
+# --where only reads: it never starts the command that classifies a folder
+printf '#!/bin/bash\necho run >> "%s"\necho x\n' "$T/cls.ran" > "$T/cls"; chmod +x "$T/cls"; rm -f "$T/cls.ran"
+local_config "$HF" "term.classify=$T/cls"
+at "$HF" open "$WO" --where >"$T/out" 2>"$T/err"
+check "--where: term.classify is not run" [ ! -f "$T/cls.ran" ]
+check "--where: it says that a real open asks it" grep -q "a real open asks term.classify first" "$T/err"
+opened "$HF" "$WO" --issue 3 >/dev/null
+check "a real open does run it" [ -f "$T/cls.ran" ]
+
 # ---------------------------------------------------------------- titles, --where, the check after a launch, a home with no groups
 reset; machine
 a=$(opened "$HF" "$HF" --issue 1); w=$(win_of "$a")
@@ -323,6 +343,9 @@ n=$(launched_n)
 check "--where: names the window" [ "$(at "$HF" open "$HF" --where 2>/dev/null | cut -d' ' -f1-3)" = "WHERE place=brands window=$w" ]
 check "--where: a place with no window" [ "$(at "$HT" open "$WX" --where 2>/dev/null | cut -d' ' -f1-3)" = "WHERE place=x window=new" ]
 check "--where: opens nothing" [ "$(launched_n)" = "$n" ]
+r=$(at "$HT" open "$WX" --issue 7 2>&1)
+check "a new window for a known place: open says so, after the result" [ "$(printf '%s\n' "$r" | head -1 | awk '{ print NF }') $(printf '%s\n' "$r" | grep -c "no window of 'x' was open: its tab opened a new one")" = "3 1" ]
+check "a window that is there: nothing to say" not grep -q "no window of" <<<"$(at "$HT" open "$WX" --issue 8 2>&1)"
 : > "$T/open.err"; opened "$HF" "$HF" --issue 3 >/dev/null
 check "the check after a launch: silent when the window is right" not grep -q "WRONG WINDOW" "$T/open.err"
 hand_tab ttyh9 990 "$WX" w50 x explicit:x

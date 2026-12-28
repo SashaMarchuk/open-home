@@ -989,7 +989,7 @@ i=0; while [ $i -lt $N ]; do
 done
 check "session ids unique" [ "$(jq '[.[].session_id] | unique | length' "$REG")" = $N ]
 check "issues all recorded" [ "$(jq '[.[].issue] | unique | length' "$REG")" = $N ]
-check "no lock or temp file left" [ -z "$(ls "$HOME_ROOT/.local" | grep -v -e '^registry.json$' -e '^config$' -e '^box-log.jsonl$' -e '^drafts$')" ]
+check "no lock or temp file left" [ -z "$(ls "$HOME_ROOT/.local" | grep -v -e '^registry.json$' -e '^config$' -e '^box-log.jsonl$' -e '^drafts$' -e '^typed.log$')" ]
 export TERM_SH_LOCK_TIMEOUT=1
 cp "$REG" "$T/reg.before"
 mkdir "$HOME_ROOT/.local/registry.lock"; echo $$ > "$HOME_ROOT/.local/registry.lock/pid"

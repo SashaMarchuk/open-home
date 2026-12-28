@@ -147,7 +147,7 @@ as other "" "'$SVC' send timeline --text 'A fact'"; check "send: to a down servi
 
 # ---------------------------------------------------------------- when and how a service starts
 decl() { local n=$1; shift; { printf 'function: %s work\n' "$n"; printf '%s\n' "$@"; printf '\nDo the %s work.\n\nTwice.\n' "$n"; } > "$H/services/$n.md"; }
-plan() { as other "" "TZ=UTC SERVICE_NOW=${2:-} '$SVC' plan"; LINE=$(printf '%s\n' "$OUT" | grep -E "^[A-Z]+ $1( |:)"); }
+plan() { as other "" "TZ=UTC SERVICE_NOW=${2:-} '$SVC' plan"; LINE=$(printf '%s\n' "$OUT" | grep -E "^[A-Z]+ $1( |:|\$)"); }
 at() { date -u -d "$1" +%s 2>/dev/null || date -u -j -f '%Y-%m-%d %H:%M:%S' "$1" +%s; }
 ran() { mkdir -p "$BOX/$1"; printf '%s %s\n' "$2" "${3:-x}" > "$BOX/$1/started"; }
 reg "[$(rec $A "$(pid holder)" questions)]"
@@ -177,7 +177,7 @@ check "brief: no header lines" not has "$OUT" "run: subagent"
 as other "" "'$SVC' send sub --text x"; check "send: a subagent has no inbox" [ "$RC" = 3 ]
 tool other $B mcp__far__x; check "guard: a cloud session reserves nothing here" [ "$RC" = 0 ]
 start other $B; check "start: one without a terminal is listed apart" has "$OUT" "- sub (subagent; starts with the home): sub work"
-conf terminal_helpers=off
+rm -f "$BOX/sub/started"; conf terminal_helpers=off
 plan sender; check "no terminal helpers: a terminal one is skipped" has "$LINE" "SKIP sender: a terminal session cannot run here"
 plan sub; check "no terminal helpers: a subagent starts" has "$LINE" "START sub: "
 start other $B; check "no terminal helpers: the start report names both" [ "$(has "$OUT" "do not run here" && has "$OUT" "- sub (subagent" && echo y)" = y ]
@@ -200,7 +200,9 @@ ran daily "$(at '2026-03-08 10:00:00')"; plan daily "$(at '2026-03-10 08:00:00')
 ran daily "$(at '2026-03-09 09:31:00')"; plan daily "$(at '2026-03-10 08:00:00')"; check "daily: yesterday's was done: today" [ "$LINE" = "NEXT daily: 2026-03-10 09:30 (daily 09:30)" ]
 ran daily "$(at '2026-10-25 08:30:00')"
 as other "" "TZ=Europe/Berlin SERVICE_NOW=$(at '2026-10-25 09:00:00') '$SVC' plan"; check "daily: the day the clocks go back" has "$OUT" "NEXT daily: 2026-10-26 09:30"
-decl timed 'start: every 1h'; reg "[$(rec $A 999999 timed)]"
+decl daily 'start: daily 23:30' 'run: subagent'; ran daily "$(at '2026-03-28 22:30:00')"
+as other "" "TZ=Europe/Berlin SERVICE_NOW=$(at '2026-03-28 22:45:00') '$SVC' plan"; check "daily: the night before the clocks go forward" has "$OUT" "NEXT daily: 2026-03-29 23:30"
+decl timed 'start: every 1h'; reg "[$(rec abcdefab-cdef-4abc-8def-abcdefabcd05 999999 timed)]"
 plan timed "$(at '2026-01-01 00:30:00')"; check "scheduled terminal: its last opening counts" [ "$LINE" = "NEXT timed: 2026-01-01 01:00 (every 1h)" ]
 plan timed "$(at '2026-01-01 01:00:00')"; check "scheduled terminal: due: open it" has "$LINE" "term.sh open $H --role service --name timed"
 reg "[$(rec $A "$(pid holder)" timed)]"

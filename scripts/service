@@ -131,16 +131,15 @@ last_start() { # last_start <name>: LAST = epoch of its last known start (0: non
   case "$r" in ''|*[!0-9]*) ;; *) [ "$r" -le "$LAST" ] || LAST=$r ;; esac
 }
 next_start() { # next_start <schedule>: NEXT = epoch of the next start; not after NOW means it is due. Uses LAST.
-  local n at
+  local n at noon
   case "$1" in
     every*) n=${1#every }; case "$n" in *m) n=$((${n%m} * 60)) ;; *h) n=$((${n%h} * 3600)) ;; *) n=$((${n%d} * 86400)) ;; esac
       NEXT=$((LAST + n)); [ "$LAST" != 0 ] || NEXT=$NOW ;;
-    *) at="${1#daily }:00"; NEXT=$(epoch_of "$(local_time "$NOW" +%Y-%m-%d) $at")
+    *) at="${1#daily }:00"; noon=$(epoch_of "$(local_time "$NOW" +%Y-%m-%d) 12:00:00")   # from noon, a day more or less is the next date, also when the clocks change
+      NEXT=$(epoch_of "$(local_time "$NOW" +%Y-%m-%d) $at")
       if [ "$NEXT" -gt "$NOW" ]; then   # today's time is still to come: yesterday's counts when it was missed
-        n=$(epoch_of "$(local_time $((NEXT - 86400)) +%Y-%m-%d) $at"); [ "$LAST" = 0 ] || [ "$LAST" -ge "$n" ] || NEXT=$n
-      elif [ "$LAST" -ge "$NEXT" ]; then n=$(local_time $((NEXT + 86400)) +%Y-%m-%d)
-        [ "$n" != "$(local_time "$NEXT" +%Y-%m-%d)" ] || n=$(local_time $((NEXT + 90000)) +%Y-%m-%d)   # a day of 25 hours
-        NEXT=$(epoch_of "$n $at")
+        n=$(epoch_of "$(local_time $((noon - 86400)) +%Y-%m-%d) $at"); [ "$LAST" = 0 ] || [ "$LAST" -ge "$n" ] || NEXT=$n
+      elif [ "$LAST" -ge "$NEXT" ]; then NEXT=$(epoch_of "$(local_time $((noon + 86400)) +%Y-%m-%d) $at")
       fi ;;
   esac
 }

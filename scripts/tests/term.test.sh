@@ -181,6 +181,8 @@ check "r2 no stray temp files left in .local" [ -z "$(ls "$HOME_ROOT/.local" | g
 # ---------------------------------------------------------------- rule 3: wait for no dialog / empty box
 reset; new_tab
 check "r3 empty box -> sent" ts send "$TTY" "look at issue 7" --timeout 2
+check "what is typed is on record as a hash" grep -qE "^[0-9TZ:-]+ $(printf 'lookatissue7' | { shasum -a 256 2>/dev/null || sha256sum; } | cut -d' ' -f1)\$" "$HOME_ROOT/.local/typed.log"
+check "and not as text" not grep -q "issue" "$HOME_ROOT/.local/typed.log"
 check "r3 text submitted" [ "$(sent)" = "look at issue 7" ]
 reset; new_tab; dialog 1
 check "r3 dialog open -> timeout" [ "$(rc_of ts send "$TTY" "look at issue 7" --timeout 1)" = 5 ]

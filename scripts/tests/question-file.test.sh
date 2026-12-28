@@ -62,10 +62,10 @@ n=$(new Paint); item "Which colour?" > "$T/m"; q=$("$HL" ask "$n" --file "$T/m" 
 model '[]'; eq "no new words: no model call" "$(rc "$QS" check) $(calls)" "0 0"; sleep 1.1
 NOW=$(at 0); sleep 1.1
 typed='{type: "user", origin: {kind: "human"}, message: {content: $x}}'
-chat s-mine "$H" '("Paint it green, please" as $x | '"$typed"'), {type: "user", message: {content: "TOOL OUTPUT blue"}}, {type: "user", origin: {kind: "task-notification"}, message: {content: "NOTICE blue"}},
+chat s-mine "$H" '("the words that opened the session" as $x | '"$typed"'), ("Paint it green, please" as $x | '"$typed"'), {type: "user", message: {content: "TOOL OUTPUT blue"}}, {type: "user", origin: {kind: "task-notification"}, message: {content: "NOTICE blue"}},
   {type: "user", isSidechain: true, origin: {kind: "human"}, message: {content: "SUBAGENT blue"}}, {type: "user", origin: {kind: "human"}, message: {content: "<cross-session-message>PEER blue"}}, {type: "assistant", message: {content: "ASSISTANT blue"}},
   {type: "attachment", attachment: {type: "queued_command", origin: {kind: "human"}, prompt: "typed while busy"}},
-  {type: "user", toolUseResult: {answers: {"Flat or round brush?": "Round", "A round lid?": "Round"}}, message: {content: []}}'
+  {type: "user", toolUseResult: {answers: {"Flat or round brush?": "Round", "A round lid?": "Round", "Which paint?": "A green one, please"}}, message: {content: []}}'
 jq -cn --arg cwd "$H" --arg t "$NOW" '{cwd: $cwd, timestamp: $t, type: "user", origin: {kind: "human"}, message: {content: ("brief " * 100 + "the owner wants purple paint")}}' > "$T/chats/p/s-brief.jsonl"
 chat s-other "$T/elsewhere" '"SECRET of another home" as $x | '"$typed"
 model "[{\"id\": \"$q\", \"turn\": 0, \"quote\": \"paint it red\", \"verdict\": \"answered\", \"answer\": \"Red\"}]"
@@ -77,18 +77,18 @@ check "nobody else's words do" no grep -qE "purple|PEER|TOOL OUTPUT|NOTICE|SUBAG
 check "a folder outside this home is not read" no grep -q SECRET "$T/out/prompt"
 check "a quote that is not there marks nothing" sh -c 'grep -q "0 marked, 1 thrown away" "$1" && grep -q "quote not in that turn" "$2"' _ "$T/out/o" "$H/.local/questions/check.log"
 c=$(calls); "$QS" check >/dev/null; eq "read once: the next check calls no model" "$(calls)" "$c"
-green=$(turn "Paint it green"); round=$(turn "ANSWER: Round")
+green=$(turn "A green one"); round=$(turn "ANSWER: Round")
 rm "$H/.local/questions/read-until"; model 'I cannot help'; eq "no list from the model: exit 3" "$(rc "$QS" check)" 3; check "then the time does not move" no test -e "$H/.local/questions/read-until"
-model "Here: [{\"id\": \"$q\", \"turn\": $green, \"quote\": \"Paint it GREEN\", \"verdict\": \"answered\", \"answer\": \"Green\"}, {\"id\": \"$q2\", \"turn\": $round, \"quote\": \"brush\", \"verdict\": \"answered\", \"answer\": \"Round\"}, {\"id\": \"1-2\", \"turn\": 0, \"quote\": \"green\"}]"
+model "Here: [{\"id\": \"$q\", \"turn\": $green, \"quote\": \"A GREEN one\", \"verdict\": \"answered\", \"answer\": \"Green\"}, {\"id\": \"$q2\", \"turn\": $round, \"quote\": \"brush\", \"verdict\": \"answered\", \"answer\": \"Round\"}, {\"id\": \"1-2\", \"turn\": 0, \"quote\": \"green\"}]"
 "$QS" check > "$T/out/o"; check "a proven quote is marked" grep -q "^ANSWERED? $q " "$T/out/o"; check "with its source" grep -q "source: chat:s-mine@$NOW" "$T/out/o"
 check "words of the asked question are no answer" no grep -q "$q2" "$T/out/o"
 check "the question stays open, with the mark" sh -c '"$1" list | grep "^$2 " | grep -q "maybe answered"' _ "$QS" "$q"
-check "the mark stands in the file" grep -q 'maybe answered\*\*.*Paint it GREEN' "$F"
+check "the mark stands in the file" grep -q 'maybe answered\*\*.*A GREEN one' "$F"
 check "the count line says so" sh -c '"$1" count | grep -q "1 maybe answered already"' _ "$QS"
 model "[{\"id\": \"$q2\", \"turn\": $round, \"quote\": \"Round\", \"verdict\": \"answered\", \"answer\": \"Round\"}, {\"id\": \"$q\", \"turn\": $green, \"quote\": \"green\", \"verdict\": \"answered\", \"answer\": \"Green\"}]"
 "$QS" check --days 7 --model big > "$T/out/o"; check "the weekly look counts what the hourly one missed" grep -q "1 marked, 0 thrown away, 1 missed by the hourly check" "$T/out/o"
 jq -c --arg q "$q" 'select(.id == $q) | .at = "2026-01-01T00:00:00Z" | .quote = "an older word"' "$H/.local/questions/marks.jsonl" | head -1 > "$T/older"; cat "$T/older" >> "$H/.local/questions/marks.jsonl"
-check "an older turn found later does not hide the newer one" sh -c '"$1" list | grep "^$2 " | grep -q "Paint it GREEN"' _ "$QS" "$q"
+check "an older turn found later does not hide the newer one" sh -c '"$1" list | grep "^$2 " | grep -q "A GREEN one"' _ "$QS" "$q"
 "$QS" dismiss "$q2" >/dev/null; check "dismiss takes the mark off" sh -c '! "$1" list | grep "^$2 " | grep -q "maybe answered"' _ "$QS" "$q2"
 "$QS" check --days 7 > "$T/out/o"; check "and it does not come back" grep -q " 0 marked" "$T/out/o"
 eq "dismiss without a mark" "$(rc "$QS" dismiss "$q2")" 2
@@ -99,9 +99,9 @@ rm "$H/.local/questions/read-until"; model "[{\"id\": \"$q2\", \"turn\": $w, \"q
 eq "chat: needs a quote" "$(rc "$HL" answer "$q" --text Green --source "chat:s-mine@$NOW" --work)" 2
 eq "chat: words that were not said" "$(rc "$HL" answer "$q" --text Red --source "chat:s-mine@$NOW" --quote "paint it red" --work)" 3
 eq "chat: words deep in a brief that opened the session" "$(rc "$HL" answer "$q" --text Purple --source "chat:s-brief@$NOW" --quote "wants purple paint" --work)" 3
-eq "chat: another time" "$(rc "$HL" answer "$q" --text Green --source "chat:s-mine@2020-01-01T00:00:00Z" --quote "paint it green" --work)" 3
+eq "chat: another time" "$(rc "$HL" answer "$q" --text Green --source "chat:s-mine@2020-01-01T00:00:00Z" --quote "a green one" --work)" 3
 eq "chat: an agent's words" "$(rc "$HL" answer "$q" --text Blue --source "chat:s-mine@$NOW" --quote "ASSISTANT blue" --work)" 3
-eq "chat: the owner's words" "$(rc "$HL" answer "$q" --text Green --source "chat:s-mine@$NOW" --quote "paint it green" --work)" 0
+eq "chat: the owner's words" "$(rc "$HL" answer "$q" --text Green --source "chat:s-mine@$NOW" --quote "a green one" --work)" 0
 eq "the answer has the time of that turn" "$(gh api "$R/issues/$n/comments" --jq '[.[] | select(.body | test("kind=answered"))][0].body | capture("said=(?<s>[^ ]+)").s')" "$NOW"
 check "an answered question has no mark" sh -c '! "$1" list | grep "^$2 " | grep -q "maybe answered"' _ "$QS" "$q"
 

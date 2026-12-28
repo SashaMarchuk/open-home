@@ -26,9 +26,12 @@
 #   scripts/questions check [--days N] [--model M]    finds open questions the owner answered in some chat, with a
 #       small model (scripts/lib/question-check says how). It prints and marks them and closes none; the mark
 #       shows in the list and in the file. No open question or no new words: no model call. --days N reads the
-#       last N days again: what it finds then is what the hourly check missed.
+#       last N days again: what it finds then is what the hourly check missed. With questions.check=off it calls no
+#       model, --days included. It reads the questions of questions.me and those without For; when questions.me is
+#       not set, only those without For. One check at a time: a second one says so and stops.
 #   scripts/questions dismiss <id>    the marked words were no answer: the mark goes and does not come back
-#   scripts/questions said <session> <UTC time> <words>    exit 0 when the owner said that there (home-log uses it)
+#   scripts/questions said <session> <UTC time> <words>    exit 0 when the owner said that there (home-log uses it);
+#       4 when the words were typed: an agent's typing looks the same, so they prove nothing
 # Settings of check: questions.check=hourly|off, questions.check_model (haiku), questions.check_command (another
 # model: a command that reads the prompt on stdin), questions.check_folders (globs of the folders whose sessions
 # belong to this home; default: this home's folder), transcripts.paths, transcripts.exclude.
@@ -193,9 +196,12 @@ file() {
   local start=$(date -u +%Y-%m-%dT%H:%M:%SZ) tmp ex older
   load; count_line   # the count first: the start report has a time limit
   [ ! -e "$FILE" ] || head -1 "$FILE" | grep -qF -- "$FILE_MARK" || die 5 "QUESTIONS.md of this home was not made by this script; rename it, then run 'scripts/questions file' again"
-  # git ignores it here also in a home whose .gitignore does not name it
-  if ex=$(git -C "$HOME_ROOT" rev-parse --path-format=absolute --git-path info/exclude 2>/dev/null) && ! git -C "$HOME_ROOT" check-ignore -q --no-index QUESTIONS.md; then
-    mkdir -p "${ex%/*}" && printf '/QUESTIONS.md\n' >> "$ex"; fi
+  # git ignores it here also in a home whose .gitignore does not name it; not ignored, it is not written
+  if ex=$(git -C "$HOME_ROOT" rev-parse --path-format=absolute --git-path info/exclude 2>/dev/null); then
+    git -C "$HOME_ROOT" check-ignore -q --no-index QUESTIONS.md || grep -qxF /QUESTIONS.md "$ex" 2>/dev/null ||
+      { mkdir -p "${ex%/*}" && printf '/QUESTIONS.md\n' >> "$ex"; } 2>/dev/null
+    git -C "$HOME_ROOT" check-ignore -q QUESTIONS.md || die 5 "QUESTIONS.md is not written: git does not ignore it (it is tracked, a .gitignore line brings it back, or $ex cannot be written)"
+  fi
   older=$(older "$ISSUES") && older=$(whole "$older") || die 6 "cannot read the archive of $HOME_REPO on GitHub; the old file stays"
   load "$older"
   tmp=$(mktemp "$HOME_ROOT/.local/questions-file.XXXXXX") || die 5 "cannot write in .local/"
@@ -226,16 +232,25 @@ file() {
   if [ -e "$FILE" ] && [[ "$(sed -n '1s/.* at \([0-9TZ:-]*\) -->.*/\1/p' "$FILE")" > "$start" ]]; then rm -f "$tmp"; else mv "$tmp" "$FILE"; fi
 }
 
+typed_files() { # what term.sh typed: the record of this home and of every home it names that is on this computer
+  local c p; printf '%s' "$HOME_ROOT/.local/typed.log"
+  for c in $(grep -hoE '^homes\.[A-Za-z0-9_-]+\.path' "$HOME_ROOT/home.config" "$HOME_ROOT/.local/config" 2>/dev/null | cut -d. -f2 | sort -u); do
+    p=$(cfg "homes.$c.path"); [ -z "$p" ] || printf ',%s/.local/typed.log' "$p"; done; }
 chat_check() { # chat_check <verb and arguments of lib/question-check>
   QC_FOLDERS=$(cfg questions.check_folders "$HOME_ROOT") QC_PATHS=$(cfg transcripts.paths "~/.claude/projects,~/.codex/sessions") QC_EXCLUDE=$(cfg transcripts.exclude) \
-    QC_MODEL=$(cfg questions.check_model haiku) QC_COMMAND=$(cfg questions.check_command) QC_LAUNCH=$(cfg launch.command claude) "$HERE/lib/question-check" "$@"
+    QC_MODEL=$(cfg questions.check_model haiku) QC_COMMAND=$(cfg questions.check_command) QC_LAUNCH=$(cfg launch.command claude) QC_TYPED=$(typed_files) "$HERE/lib/question-check" "$@"
 }
 check() {
-  local rc open
+  local rc open n
+  [ "$(cfg questions.check hourly)" != off ] || { echo "not checked: questions.check=off in this home"; return 0; }
   case "$("$HERE/limits" 2>/dev/null)" in hard*) echo "not checked: the usage limit of this home is reached"; return 0 ;; esac
   JSON=1; open=$(list) || exit $?
+  # the words on this computer are one person's: only that person's questions, and without a name only those for everybody
+  n=$(printf '%s' "$open" | jq --arg me "$PERSON" '[.[] | select(.flags.for_other or ($me == "" and .fields.for != null))] | length')
+  open=$(printf '%s' "$open" | jq -c --arg me "$PERSON" 'map(select((.flags.for_other or ($me == "" and .fields.for != null)) | not))')
+  [ "$n" = 0 ] || echo "left out: $n question(s) $([ -n "$PERSON" ] && echo "for another login than $PERSON" || echo "that name a person; set questions.me in .local/config to check yours")"
   printf '%s' "$open" | chat_check run ${DAYS:+--days "$DAYS"} ${MODEL:+--model "$MODEL"}; rc=$?
-  JSON=0; file >/dev/null; return $rc
+  JSON=0; ( file >/dev/null ); return $rc   # why the file is not made goes to stderr; the check itself is done
 }
 
 clip() { local c

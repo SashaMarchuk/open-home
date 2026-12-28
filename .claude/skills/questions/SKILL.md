@@ -33,9 +33,9 @@ Record it in the same turn, wherever it was given: `scripts/home-log answer <id>
 - A private value is never written: "answered, value kept outside git" and where.
 
 ## Check the chats (hourly)
-An answer given in another chat must not stay open here. Unless `questions.check=off`, the orchestrator runs `scripts/questions check` when it starts and then every hour with the session's own scheduler. A small model compares the open questions with what the owner said since the last check; without new words it costs nothing. It marks and never closes. For each line it prints, and each `maybe answered` in the list:
+An answer given in another chat must not stay open here. Unless `questions.check=off`, the orchestrator runs `scripts/questions check` when it starts and then every hour with the session's own scheduler. A small model compares the open questions with what the owner said since the last check; without new words it costs nothing. It marks and never closes. It reads the questions of `questions.me` and those without `For`; without `questions.me`, only the latter. For each line it prints, and each `maybe answered` in the list:
 1. Read that turn in its session, with what stands before it.
-2. It decides this question: `scripts/home-log answer <id> --text "<the decision>" --source chat:<session>@<UTC time> --quote "<deciding words>"`, then its `NEXT` line.
+2. It decides this question and came by the ask tool or by voice: `scripts/home-log answer <id> --text "<the decision>" --source chat:<session>@<UTC time> --quote "<deciding words>"`, then its `NEXT` line. Typed words are no proof (what an agent typed into a tab looks the same in the record), so `UNCLEAR` is the most they get and `chat:` refuses them: show the owner the words, ask with the ask tool whether that is the answer, and record it with `--source ask-tool`.
 3. It is something else: `scripts/questions dismiss <id>`.
 4. Still unclear: leave the mark. The next time questions are asked, say what the owner said and ask whether that is the answer.
 

@@ -183,6 +183,8 @@
 #   launch.profile_flag=           flag put before the profile value; empty = no profile is passed
 #   launch.profile.orchestrator / launch.profile.worker / launch.profile.service   the profile value per role
 #   launch.model                   passed as "--model <alias>" when set
+#   launch.env                     NAME=value[,NAME=value...] exported in each new tab before its command; no secrets.
+#                                  Not in .local/config: read from the machine's layout file, so one line serves every home
 #   term.sessions_dirs             where Claude Code writes <pid>.json per live session (see sessions.sh)
 # close reads the issue with gh (repo: --repo, else repo in home.config).
 # Test seams: TERM_SH_BACKEND=fake (sources ../tests/stubs/term-fake), TERM_SH_POLL,
@@ -1450,7 +1452,8 @@ exit_session() { # exit_session <exit word> <seconds> [stop 0|1]: type it, verif
 
 # The machine's layout file: one answer for every home on this machine (which window each kind of tab goes to).
 # When it exists, the placement keys (placement_key) come from it only; a home's own copies are ignored, so every home
-# places every tab the same way. It holds nothing else: every other key stays in each home's .local/config.
+# places every tab the same way. It may also hold launch.env, for the homes whose .local/config does not set it.
+# It holds nothing else: every other key stays in each home's .local/config.
 MACHINE_CONF=${TERM_SH_MACHINE_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/open-home/term.conf}
 machine_on() { [ -f "$MACHINE_CONF" ]; }
 placement_key() { case "$1" in term.groups|term.group.*|term.layout|term.role.*.window|term.role.*.layout|term.role.*.first) return 0 ;; esac; return 1; }
@@ -1573,6 +1576,15 @@ login_shell() { # the shell a new tab runs its launch line in: $SHELL when it is
   printf '%s\n' "$sh"
 }
 
+env_line() { # env_line <launch line> -> the line with the variables of launch.env exported first; rc 1 with a note when the key is malformed
+  local v p='[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_./:@%+-]*'
+  v=$(cfg_read_file "$LOCAL_DIR/config" launch.env) || v=$(cfg_read_file "$MACHINE_CONF" launch.env) || v=""
+  [ -n "$v" ] || { printf '%s\n' "$1"; return 0; }
+  printf '%s\n' "$v" | grep -Eq "^$p(,$p)*\$" ||
+    { note "launch.env must be NAME=value pairs separated by commas, with plain values"; return 1; }
+  printf 'export %s; %s\n' "$(printf '%s' "$v" | tr ',' ' ')" "$1"
+}
+
 launch_command() { # launch_command <launch line> -> the command a new tab starts with
   # The login shell loads the user's environment (-l -i), runs the line and then becomes a plain login shell, so
   # the tab keeps a shell when the session ends. The line travels as hex: the terminal splits a tab's command
@@ -1637,7 +1649,7 @@ launch_tab() { # launch_tab <sid> <command line> <match> [<window id>|new|split:
   [ "$name" = codex ] || line=$(named_line "$line" "$sid")
   [ "$name" = codex ] || line="$line$(close_signal_settings "$sid")"
   [ -z "${6:-}" ] || line="$line $6"
-  tabcmd=$(launch_command "$line") || { reg_set "$sid" '{closed: $c}' --arg c "$(now_utc)"; die 3 "no tab was opened"; }
+  tabcmd=$(line=$(env_line "$line") && launch_command "$line") || { reg_set "$sid" '{closed: $c}' --arg c "$(now_utc)"; die 3 "no tab was opened"; }
   out=$(be_open "$tabcmd" "${4:-new}") || { reg_set "$sid" '{closed: $c}' --arg c "$(now_utc)"; die 4 "could not open a tab (window: ${4:-new}); nothing was opened elsewhere, run it again"; }
   read -r tab tty win <<EOF
 $out

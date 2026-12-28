@@ -941,6 +941,24 @@ MODEL_ID="claude-opus-4""-1-2025""0805"
 reset "launch.model=$MODEL_ID"
 check "r14 pinned model id -> refused" [ "$(rc_of ts open "$WORK")" = 3 ]
 check "r14 nothing launched with a pinned id" [ ! -f "$TERM_FAKE_DIR/launches" ]
+reset launch.env=TAB_A=0,TAB_B=x/y
+new_tab
+check "r14 launch.env is exported before the command" grep -q "^export TAB_A=0 TAB_B=x/y; cd '$WORK' && claude --session-id $SID" "$TERM_FAKE_DIR/launches"
+check "r14 the session gets the variables" [ "$(claude() { sh -c 'printf "%s %s" "$TAB_A" "$TAB_B"'; }; eval "$(cat "$TERM_FAKE_DIR/launches")")" = "0 x/y" ]
+check "r14 launch.env is not in the recorded resume line" not grep -q TAB_A "$REG"
+mkdir -p "$XDG_CONFIG_HOME/open-home"; echo launch.env=TAB_A=1 > "$XDG_CONFIG_HOME/open-home/term.conf"
+reset; new_tab
+check "r14 launch.env from the machine's layout file" grep -q "^export TAB_A=1; cd " "$TERM_FAKE_DIR/launches"
+reset launch.env=TAB_A=2; new_tab
+check "r14 .local/config wins over the machine's file" grep -q "^export TAB_A=2; cd " "$TERM_FAKE_DIR/launches"
+reset launch.env=; new_tab
+check "r14 an empty launch.env in .local/config sets nothing" not grep -q "export" "$TERM_FAKE_DIR/launches"
+rm -f "$XDG_CONFIG_HOME/open-home/term.conf"
+for bad in 'TAB_A=$(id)' 'TAB_A' '1A=0' 'TAB_A=0,' 'TAB_A=0;id'; do
+  reset "launch.env=$bad"
+  check "r14 launch.env '$bad' -> refused" [ "$(rc_of ts open "$WORK")" = 3 ]
+  check "r14 nothing launched with launch.env '$bad'" [ ! -f "$TERM_FAKE_DIR/launches" ]
+done
 reset "launch.command=claude --model $MODEL_ID"
 check "r14 launch command with extra words -> refused" [ "$(rc_of ts open "$WORK")" = 3 ]
 check "r14 nothing launched with extra words in the command" [ ! -f "$TERM_FAKE_DIR/launches" ]

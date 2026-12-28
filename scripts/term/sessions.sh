@@ -773,7 +773,7 @@ live_entry() { # live_entry <tty> <tab id> <pid> -> the open registry entry that
 
 tab_json() { # tab_json <tab id> <tty> <window> <procs> [title] [tag] [tag mark]: one JSON object for a live tab
   # [tag]: the place another home's term.sh gave the tab (user.home_place); it speaks for a tab this home did not open.
-  # With the machine's layout file it speaks only when it names a role's window or its mark is "explicit:<that place>"
+  # An unmarked "general" never speaks (the other home knew no place). With the machine's layout file a tag speaks only when it names a role's window or its mark is "explicit:<that place>"
   # (its home knew the place): a tag without the mark may come from an older term.sh or an earlier session of the tab.
   local tab=$1 tty=$2 win=$3 procs=$4 title=${5:-} tag=${6:-} tagby=${7:-} place="" name pids n=0 pid="" kind=shell cmd="" cwd="" sid="" src=none sure=false hg="" tagok=false
   local sf="" status="" prof="" pdir="" sname="" entry="" reg=false issue="" role="" adopted=false resume="" caller=false
@@ -862,7 +862,8 @@ EOF
   is_caller "$tty" && caller=true
   place=$(role_window "$role")
   if [ "$kind" != shell ] && [ -n "$tag" ] && { [ "$reg" = false ] || [ "$stale" = true ]; }; then
-    if ! machine_on || [ "$tagby" = "explicit:$tag" ] || role_windows | grep -qxF -- "$tag"; then place=$tag; sure=true; tagok=true; fi
+    # "general" without the mark is another home's tab without a place: that home's own window, not a shared group
+    if { ! machine_on && [ "$tag" != general ]; } || [ "$tagby" = "explicit:$tag" ] || role_windows | grep -qxF -- "$tag"; then place=$tag; sure=true; tagok=true; fi
   fi
   # sure: this home's live entry, a tag that speaks (above), or a group a folder, --group, classify or the home names;
   # a tab that is general only because nothing names its folder is not sure (another home may know it)

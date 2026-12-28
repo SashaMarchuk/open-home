@@ -25,6 +25,10 @@ A session with no group and no role window SHALL open in a window of its home's 
 - **WHEN** a home without `term.groups` opens two workers and another window is in front
 - **THEN** the first opens a new window named after the home, the second joins it, and the window in front is not used
 
+#### Scenario: Two homes with no groups
+- **WHEN** two homes without `term.groups` open workers on one machine
+- **THEN** each home's workers are in a window of that home
+
 #### Scenario: A window renamed by hand
 - **WHEN** the owner renames a group's window and a tab of that group opens
 - **THEN** it opens in that window: a title never decides

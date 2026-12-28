@@ -337,6 +337,13 @@ check "no groups: the next tab joins the home's own window" [ "$(win_of "$b")" =
 check "no groups: open says so" grep -q "no window group is set for this tab .*own window 'fam'" "$T/open.err"
 check "no groups: the result stays the first line when both streams are read" [ "$(at "$HF" open "$HF" --issue 3 2>&1 | head -1 | awk '{ print NF, ($2 ~ /^ttyf/) }')" = "3 1" ]
 check "no groups: that window is named after the home" [ "$(cat "$TERM_FAKE_DIR/wtitle/$(win_of "$a")")" = fam ]
+# two homes without groups never share a window, though both tag their tabs "general"
+: > "$T/open.err"; c=$(opened "$HA" "$HA" --issue 1); d=$(opened "$HA" "$HA" --issue 2); e=$(opened "$HF" "$HF" --issue 4)
+check "no groups: another home gets a window of its own" [ "$(win_of "$c")" != "$(win_of "$a")" ]
+check "no groups: and its next tab joins that one" [ "$(win_of "$d")" = "$(win_of "$c")" ]
+check "no groups: the first home stays in its own" [ "$(win_of "$e")" = "$(win_of "$a")" ]
+check "no groups: each window keeps its home's name" [ "$(cat "$TERM_FAKE_DIR/wtitle/$(win_of "$a")") $(cat "$TERM_FAKE_DIR/wtitle/$(win_of "$c")")" = "fam art" ]
+check "no groups: no false alarm about the window" not grep -q "WRONG WINDOW" "$T/open.err"
 # the pane to split closed meanwhile: a tab in the window it was in, never in the one in front
 raw() { /bin/bash -c 'TERM_SH_LIB=1; . "$0"; c=$(launch_command "cd /tmp && claude"); be_open "$c" "$1"' "$TERM_SH" "$1"; }
 check "a split pane that is gone: its window takes the tab" [ "$(HOME_ROOT=$HF raw "split:gone:v:8:$(win_of "$a")" | awk '{ print $3 }')" = "$(win_of "$a")" ]

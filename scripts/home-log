@@ -679,8 +679,14 @@ answer)
       SAID=$("$HERE/voice-collect" --check "$code" "$range" --quote "$QUOTE") || die 3 "the quote is not in the owner's turns $range of $code on this computer" ;;
     chat:*@*Z)
       [ -n "$QUOTE" ] || die 2 "--source chat: needs --quote with the owner's deciding words"
-      s=${SOURCE#chat:}; SAID=${s##*@}
-      "$HERE/questions" said "${s%@*}" "$SAID" "$QUOTE" 2>/dev/null || die 3 "the quote is not in the owner's words of session ${s%@*} at $SAID on this computer" ;;
+      s=${SOURCE#chat:}; SAID=${s##*@}; want=$(q '.f.for // empty'); who=$(cfg questions.me)
+      # the chats of this computer are the words of its owner (questions.me)
+      [ -z "$want" ] || [ "$(printf '%s' "$who" | tr A-Z a-z)" = "$(printf '%s' "$want" | tr A-Z a-z)" ] ||
+        die 3 "this question is for $want; the chats of this computer are ${who:-of an unnamed person (set questions.me in .local/config)}"
+      "$HERE/questions" said "${s%@*}" "$SAID" "$QUOTE" 2>/dev/null; case $? in
+        0) ;;
+        4) die 3 "these words were typed, and the record cannot tell the owner's typing from an agent's; show the owner the words, ask with the ask tool whether that is the answer, and record it with --source ask-tool" ;;
+        *) die 3 "the quote is not in the owner's words of session ${s%@*} at $SAID in this home's folders on this computer" ;; esac ;;
     *) die 2 "--source is ask-tool, comment:<id>, voice:<code>#<a>[-<b>], chat:<session>@<UTC time>, page:<link> or pasted" ;;
   esac
   LAST=$(q '.last.kind // empty'); LASTSAID=$(q '.last.said // empty')

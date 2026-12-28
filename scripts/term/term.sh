@@ -1155,8 +1155,16 @@ settle() { be_sleep "$SETTLE"; }
 
 # ------------------------------------------------------------------ typing
 
+typed_note() { # typed_note <text>: a script writes this into a session. Its record will look like the owner's typing,
+  # so the question check leaves out what stands here: a time and a hash, never the text (.local/typed.log)
+  local sum
+  sum=$(printf '%s' "$1" | LC_ALL=C sed "s/$NBSP//g" | tr -d ' \t\r\n' | { shasum -a 256 2>/dev/null || sha256sum; }) &&
+    mkdir -p "$LOCAL_DIR" && printf '%s %s\n' "$(now_utc)" "${sum%% *}" >> "$LOCAL_DIR/typed.log" || note "not written to .local/typed.log"
+}
+
 type_text() { # type_text <text>: in chunks, never a newline
   local rest=$1 chunk
+  typed_note "$1"
   while [ -n "$rest" ]; do
     chunk=${rest:0:$CHUNK}; rest=${rest:$CHUNK}
     be_type "$T_TTY" "$T_TAB" "$chunk" || die 4 "tab on $T_TTY is gone"
@@ -1839,7 +1847,8 @@ EOF
   resume="cd $(shq "$dir") && $prefix --resume $sid"
   line="cd $(shq "$dir") && $prefix --session-id $sid"
   prompt=""
-  [ -n "$brief" ] && prompt=$(shq "$brief")
+  [ -z "$brief" ] || { prompt=$(shq "$brief"); typed_note "$brief"; }
+  [ -z "$brief_file" ] || typed_note "$(cat "$brief_file")"
   [ -n "$brief_file" ] && prompt="\"\$(cat $(shq "$(cd "$(dirname "$brief_file")" && pwd -P)/$(basename "$brief_file")"))\""
   match=$sid
   entry=$(jq -nc --arg sid "$sid" --arg cwd "$dir" --arg issue "$issue" --arg resume "$resume" \
@@ -2612,7 +2621,7 @@ cmd_resume() {
       esac
     fi
   fi
-  [ "$silent" = 1 ] || prompt=$(shq "$msg")
+  [ "$silent" = 1 ] || { prompt=$(shq "$msg"); typed_note "$msg"; }
   # a session that was opened in a group comes back in that group's window, as open places it
   rgroup=$(reg_read -r --arg s "$sid" '.[] | select(.session_id == $s) | .group // empty')
   # a role with a window of its own comes back there

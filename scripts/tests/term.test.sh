@@ -176,11 +176,13 @@ printf 'X=/%s/%s/x\n' "$TMPWORD" foo > "$T/bad-paths"
 check "r2 lint catches a temp path" not lint_paths "$T/bad-paths"
 reset; new_tab
 check "r2 registry lives under the home .local" [ -f "$REG" ]
-check "r2 no stray temp files left in .local" [ -z "$(ls "$HOME_ROOT/.local" | grep -v -e '^registry.json$' -e '^config$' -e '^box-log.jsonl$' -e '^drafts$')" ]
+check "r2 no stray temp files left in .local" [ -z "$(ls "$HOME_ROOT/.local" | grep -v -e '^registry.json$' -e '^config$' -e '^box-log.jsonl$' -e '^drafts$' -e '^typed.log$')" ]
 
 # ---------------------------------------------------------------- rule 3: wait for no dialog / empty box
 reset; new_tab
 check "r3 empty box -> sent" ts send "$TTY" "look at issue 7" --timeout 2
+check "what is typed is on record as a hash" grep -qE "^[0-9TZ:-]+ $(printf 'lookatissue7' | { shasum -a 256 2>/dev/null || sha256sum; } | cut -d' ' -f1)\$" "$HOME_ROOT/.local/typed.log"
+check "and not as text" not grep -q "issue" "$HOME_ROOT/.local/typed.log"
 check "r3 text submitted" [ "$(sent)" = "look at issue 7" ]
 reset; new_tab; dialog 1
 check "r3 dialog open -> timeout" [ "$(rc_of ts send "$TTY" "look at issue 7" --timeout 1)" = 5 ]
@@ -987,7 +989,7 @@ i=0; while [ $i -lt $N ]; do
 done
 check "session ids unique" [ "$(jq '[.[].session_id] | unique | length' "$REG")" = $N ]
 check "issues all recorded" [ "$(jq '[.[].issue] | unique | length' "$REG")" = $N ]
-check "no lock or temp file left" [ -z "$(ls "$HOME_ROOT/.local" | grep -v -e '^registry.json$' -e '^config$' -e '^box-log.jsonl$' -e '^drafts$')" ]
+check "no lock or temp file left" [ -z "$(ls "$HOME_ROOT/.local" | grep -v -e '^registry.json$' -e '^config$' -e '^box-log.jsonl$' -e '^drafts$' -e '^typed.log$')" ]
 export TERM_SH_LOCK_TIMEOUT=1
 cp "$REG" "$T/reg.before"
 mkdir "$HOME_ROOT/.local/registry.lock"; echo $$ > "$HOME_ROOT/.local/registry.lock/pid"

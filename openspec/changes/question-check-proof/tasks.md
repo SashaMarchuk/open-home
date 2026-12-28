@@ -1,0 +1,4 @@
+- [x] The eight fixes in `scripts/questions`, `scripts/lib/question-check`, `scripts/home-log`
+- [x] `.local/typed.log` written by `scripts/term/term.sh`
+- [x] Tests in `scripts/tests/question-check.test.sh`, each finding fails on 1.30.0
+- [x] Questions skill, `templates/home.config`, release note

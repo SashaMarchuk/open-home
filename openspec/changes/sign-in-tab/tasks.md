@@ -1,0 +1,2 @@
+- [x] `scripts/sign-in-tab`, tests in `scripts/tests/sign-in-tab.test.sh`
+- [x] `orchestrate` skill (section 10, the worker brief), README, `templates/home.config`

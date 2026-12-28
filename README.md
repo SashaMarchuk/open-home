@@ -216,6 +216,13 @@ A worker that `term.sh open` starts in a code repository gets a git worktree of 
 - `scripts/worktree add <folder> <name>` makes one by hand; `scripts/worktree remove <folder>` takes it away when nothing uncommitted is left. The branch stays.
 - Turn it off with `worktree.workers=off` in `home.config` or `.local/config`, or for one worker with `term.sh open ... --no-worktree`.
 
+## Pages you must sign in to
+
+When an agent needs you to sign in somewhere, it first checks that the page really opened and tries to sign in itself. What is left for you waits in a tab named after the account to use (the email, user name or phone), so you still know which one it is an hour later. After the sign-in the page gets its own title back.
+
+- It works in any browser whose tool can run JavaScript in a page; elsewhere the step is skipped and the question names the account. The site can read the title.
+- Your own text: `sign_in_tab.title=Sign in as {account}` in `home.config`, in your language. Off: `sign_in_tab=off`. A home made before this release has neither line, and it is on.
+
 ## Units (optional)
 
 A home can split its work into units: parts of its domain, one folder each. It is off until `home.config` holds `units.dir=units`; without that line nothing changes.
@@ -290,7 +297,7 @@ Run `scripts/doctor` first (or say "doctor"): it checks this home on this machin
 |---|---|
 | `CLAUDE.md` | base block (rules, where things live), a fixed four-line buffer, then your home section |
 | `.claude/skills/` | `orchestrate`, `task`, `status`, `wiki`, `decide`, `repo-hygiene`, `configure`, `dreams`, `questions`, `base-update` (`.agents/skills` is the same folder, for Codex) |
-| `scripts/` | `doctor`, `home-log`, `home-sweep`, `home-due`, `home-status`, `labels`, `limits`, `configure`, `base-update`, `unit`, `worktree`, `service`, `voice-collect`, `questions`, `checks/run`, `hooks/`, `term/term.sh`, `tests/` |
+| `scripts/` | `doctor`, `home-log`, `home-sweep`, `home-due`, `home-status`, `labels`, `limits`, `configure`, `base-update`, `unit`, `worktree`, `service`, `sign-in-tab`, `voice-collect`, `questions`, `checks/run`, `hooks/`, `term/term.sh`, `tests/` |
 | `.codex/` | `hooks.json`: the same hooks for Codex (the home's own `config.toml` sits beside it) |
 | `templates/` | the files `configure` writes into a home |
 | `base.manifest` | which paths the base owns and which stay in the base only |

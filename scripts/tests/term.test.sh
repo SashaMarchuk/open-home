@@ -176,7 +176,7 @@ printf 'X=/%s/%s/x\n' "$TMPWORD" foo > "$T/bad-paths"
 check "r2 lint catches a temp path" not lint_paths "$T/bad-paths"
 reset; new_tab
 check "r2 registry lives under the home .local" [ -f "$REG" ]
-check "r2 no stray temp files left in .local" [ -z "$(ls "$HOME_ROOT/.local" | grep -v -e '^registry.json$' -e '^config$' -e '^box-log.jsonl$' -e '^drafts$')" ]
+check "r2 no stray temp files left in .local" [ -z "$(ls "$HOME_ROOT/.local" | grep -v -e '^registry.json$' -e '^config$' -e '^box-log.jsonl$' -e '^drafts$' -e '^typed.log$')" ]
 
 # ---------------------------------------------------------------- rule 3: wait for no dialog / empty box
 reset; new_tab

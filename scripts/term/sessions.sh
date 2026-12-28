@@ -857,7 +857,9 @@ EOF
     read -r fgroup fgfrom <<EOF
 $(group_of_cwd "$cwd")
 EOF
-    [ "$fgfrom" = cwd ] || fgroup=""
+    if [ "$fgfrom" != cwd ]; then   # this home's own tab: its home's group, else "general", as for a Claude tab
+      if [ "$reg" = true ] && [ "$stale" = false ]; then fgroup=$(home_group) || fgroup=general; else fgroup=""; fi
+    fi
   fi
   is_caller "$tty" && caller=true
   place=$(role_window "$role")

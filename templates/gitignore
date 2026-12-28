@@ -1,6 +1,7 @@
 .local/
 CLAUDE.local.md
 AGENTS.local.md
+QUESTIONS.md
 scratch/
 .env*
 .DS_Store

@@ -31,7 +31,7 @@
 #     Stores each question of F as its own comment on issue n, open or closed; no claim is needed. stdout: one
 #     id per question. F holds "Name: text" fields; a line "---" alone separates two questions. Required:
 #     Context, Question (one line, at most 200 characters), Recommend. Optional: Options, Meanwhile, Links,
-#     For (a GitHub login). The same text still open on the issue gives its id back, so a retry is safe.
+#     Look (the link of a page the owner must see on a screen first), For (a GitHub login). The same text still open on the issue gives its id back, so a retry is safe.
 #     --park: this run stops until it is answered (needs this run's claim). --replaces: the new text is
 #     posted first, then the old question is dropped; a file with several questions splits the old one.
 #     Exit: 2 a field or the claim is missing, 3 the issue is another home's, 4 sensitive text, 6 GitHub not
@@ -41,8 +41,9 @@
 #   home-log answer <id> --later (end | YYYY-MM-DD | "what it waits for") [--source S --quote Q]
 #     Records the owner's decision, closes the question without one, or puts it off: "end" only moves it to
 #     the end of the order, a date or a condition also keeps it out of the interview until then.
-#     S: ask-tool | comment:<comment id> | voice:<code>#<a>[-<b>] | page:<link> | pasted. comment: needs the
-#     question id in that comment or --quote words from it; voice: needs --quote, found in the owner's own turns.
+#     S: ask-tool | comment:<comment id> | voice:<code>#<a>[-<b>] | chat:<session>@<UTC time> |
+#     page:<link> | pasted. comment: needs the
+#     question id in that comment or --quote words from it; voice: and chat: need --quote, found in the owner's own turns.
 #     A quote is only checked, never posted. An issue nobody works on needs --work (it becomes ready) or
 #     --no-work (it is closed). The last line, NEXT, says how the answer goes back to the work.
 #     Exit: 2 unknown or ambiguous id, or --work/--no-work missing, 3 the source does not hold, 4 sensitive
@@ -305,6 +306,9 @@ post_comment() { gh_api -X POST "repos/$REPO/issues/$N/comments" -f "body=$1" --
 patch_comment() { gh_api -X PATCH "repos/$REPO/issues/comments/$1" -f "body=$2" >/dev/null; }
 save_run() { mkdir -p "$(dirname "$RUNFILE")"; printf 'run=%s\nrepo=%s\n' "$RUN" "$REPO" > "$RUNFILE"; }
 drop_run() { [ "$(stored_run)" = "$RUN" ] && rm -f "$RUNFILE"; return 0; }
+
+# QUESTIONS.md, when this home has it, follows a question and an answer; in the background, a failure leaves the old one
+refresh_file() { [ ! -f "$HOME_ROOT/QUESTIONS.md" ] || ( "$HERE/questions" file >/dev/null 2>&1 </dev/null & ); }
 
 [ "$TEXT_SET" = 1 ] && scan_text "$TEXT"
 [ -n "$QUESTION" ] && scan_text "$QUESTION"
@@ -573,7 +577,7 @@ ask)
         elif .f.recommend == null then "Recommend is missing (one option with its reason, or: your choice)"
         elif (.f.question | test("\n")) then "Question must be one line" elif (.f.question | length) > 200 then "Question is longer than 200 characters"
         elif (.f.for != null and (.f.for | test("^[A-Za-z0-9-]+$") | not)) then "For takes one GitHub login" else null end)
-     | .text = (. as $i | [["Context","Question","Recommend","Options","Meanwhile","Links","For"][] | . as $k | $i.f[$k | ascii_downcase] // empty | if startswith("- ") then "\($k):\n\(.)" else "\($k): \(.)" end] | join("\n\n"))]') || die 2 "cannot read the fields of $QFILE"
+     | .text = (. as $i | [["Context","Question","Recommend","Options","Meanwhile","Look","Links","For"][] | . as $k | $i.f[$k | ascii_downcase] // empty | if startswith("- ") then "\($k):\n\(.)" else "\($k): \(.)" end] | join("\n\n"))]') || die 2 "cannot read the fields of $QFILE"
   COUNT=$(printf '%s' "$ITEMS" | jq length)
   [ "$COUNT" != 0 ] || die 2 "$QFILE holds no question"
   BAD=$(printf '%s' "$ITEMS" | jq -r 'to_entries[] | select(.value.bad) | "question \(.key + 1): \(.value.bad)"')
@@ -635,6 +639,7 @@ ask)
   fi
   sync_label
   rm -f "$KEPT" "$KEPT.retry"
+  refresh_file
   printf '%s' "$IDS"
   ;;
 
@@ -672,7 +677,11 @@ answer)
       [ -n "$QUOTE" ] || die 2 "--source voice: needs --quote with the owner's deciding words"
       s=${SOURCE#voice:}; code=${s%%#*}; range=${s#*#}
       SAID=$("$HERE/voice-collect" --check "$code" "$range" --quote "$QUOTE") || die 3 "the quote is not in the owner's turns $range of $code on this computer" ;;
-    *) die 2 "--source is ask-tool, comment:<id>, voice:<code>#<a>[-<b>], page:<link> or pasted" ;;
+    chat:*@*Z)
+      [ -n "$QUOTE" ] || die 2 "--source chat: needs --quote with the owner's deciding words"
+      s=${SOURCE#chat:}; SAID=${s##*@}
+      "$HERE/questions" said "${s%@*}" "$SAID" "$QUOTE" 2>/dev/null || die 3 "the quote is not in the owner's words of session ${s%@*} at $SAID on this computer" ;;
+    *) die 2 "--source is ask-tool, comment:<id>, voice:<code>#<a>[-<b>], chat:<session>@<UTC time>, page:<link> or pasted" ;;
   esac
   LAST=$(q '.last.kind // empty'); LASTSAID=$(q '.last.said // empty')
   [ "$(q '.unlabelled // false')" = false ] || die 5 "$QID was answered earlier (its owner label was taken off)"
@@ -699,7 +708,7 @@ answer)
   if [ "$KIND" = dropped ] && [ "$LAST" = dropped ]; then AGAIN=1
   elif [ "$LAST" = "$KIND" ] && [ "$(q .last.source)" = "$SRC" ]; then
     case "$SRC" in
-      voice:*|comment:*) [ "$KIND" != later ] || [ "$(q .last.text)" = "$BODY" ] && AGAIN=1 ;;
+      voice:*|comment:*|chat:*) [ "$KIND" != later ] || [ "$(q .last.text)" = "$BODY" ] && AGAIN=1 ;;
       *) [ "$(q .last.text)" = "$(printf '%s' "$BODY" | jq -Rsr -L "$HERE/lib" 'include "questions"; clean')" ] && AGAIN=1 ;;
     esac
   fi
@@ -722,6 +731,7 @@ answer)
   elif [ "$KIND" = dropped ] && [ -z "$LIVE" ] && [ "$(q .stops)" = true ]; then MODE=parked; fi
   [ "$AGAIN" = 1 ] || post_answer "$CID" "$KIND" "$SAID" "$SRC" "$EXTRA" "$BODY"
   sync_label
+  refresh_file
   id=$(q .short)
   if [ "$AGAIN" = 1 ]; then echo "home-log: $id is recorded already"; else echo "home-log: $id $KIND"; fi
   CHANGED=""; [ "$LAST" != answered ] || [ "$AGAIN" = 1 ] || CHANGED=" (answer changed)"

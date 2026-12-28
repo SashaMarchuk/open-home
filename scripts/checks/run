@@ -107,6 +107,11 @@ if [ -f "$DEC" ]; then
   [ -n "$d" ] && fail "DECISIONS.md has duplicate ids: $(echo $d)"
 fi
 
+# 7a. QUESTIONS.md is a copy of the questions on GitHub: never in git.
+if cfg_has_home && [ -n "$(git ls-files -- QUESTIONS.md)" ]; then
+  fail "QUESTIONS.md is a made file and never goes into git: git rm --cached QUESTIONS.md"
+fi
+
 # 8. In a home: no base-only path.
 if cfg_has_home && [ -f base.manifest ]; then
   while read -r kind path; do

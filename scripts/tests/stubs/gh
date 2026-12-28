@@ -301,10 +301,13 @@ def route(st, method, path, q, body):
 
 
 def graphql(st, body):
-    """The one query scripts/questions sends: variables owner, name, label; labelled issues (all pages in one)
+    """The two queries scripts/questions sends. The list: variables owner, name, label; labelled issues (all pages in one)
     and the 50 most recently updated ones, each with its newest 50 comments."""
     query, owner, repo = body.get("query", ""), body.get("owner"), body.get("name")
-    if "labelled:" not in query or "recent:" not in query:
+    asked = re.match(r'repo:([^/ ]+)/([^/ ]+) is:issue in:comments "home-log answer"$', body.get("q", ""))
+    if "search(query:" in query and asked:   # scripts/questions file: every issue that holds an answer
+        owner, repo = asked.groups()
+    elif "labelled:" not in query or "recent:" not in query:
         die("gh stub: unknown GraphQL query")
 
     def node(i):
@@ -315,6 +318,9 @@ def graphql(st, body):
                     {"databaseId": c["id"], "body": c["body"], "createdAt": c["created_at"], "updatedAt": c["updated_at"],
                      "authorAssociation": c["author_association"], "author": c["user"]} for c in cs[-50:]]}}
     allof = sorted(st.issues(owner, repo), key=lambda x: x["updated_at"], reverse=True)
+    if asked:
+        hits = [node(i) for i in allof if any("home-log answer" in c["body"] for c in i["comments"])]
+        return {"data": {"search": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": hits}}}
     lab = [node(i) for i in allof if body.get("label") in i["labels"]]
     return {"data": {"repository": {"labelled": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": lab},
                                     "recent": {"nodes": [node(i) for i in allof[:50]]}}}}

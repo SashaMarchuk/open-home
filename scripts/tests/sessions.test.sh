@@ -424,9 +424,10 @@ jq --arg q "$QU" '.comments += [{id: 99, body: ("open question: " + $q)}]' "$f" 
 check "boundary: the check fails when an unmapped question is in this home's issue" not no_leak test/leak "$QU"
 check "freeze: adopted tabs recorded, closed and frozen" [ "$(jq -r '[.[] | select(.adopted and .closed != null and .frozen != null)] | length' "$REG")" = 3 ]
 check "freeze: the lock is released" [ ! -d "$HOME_ROOT/.local/freeze.lock" ]
-written_outside() { # every file the freeze wrote outside this home's .local (the fake, the gh stub and the test's own logs aside)
+written_outside() { # every file the freeze wrote outside this home's .local (the computer's typed.log, the fake, the gh stub and the
+  # test's own logs aside)
   find "$T" -newer "$T/marker" -type f ! -path "$HOME_ROOT/.local/*" ! -path "$TERM_FAKE_DIR/*" ! -path "$GH_STUB_DIR/*" \
-    ! -path "$T/check.log" ! -path "$T/out" ! -path "$T/err"
+    ! -path "$T/check.log" ! -path "$T/out" ! -path "$T/err" ! -path "$XDG_CONFIG_HOME/open-home/typed.log"
 }
 check "freeze: every file it wrote is under this home's .local" [ -z "$(written_outside)" ]
 : > "$T/stray"
@@ -1108,6 +1109,14 @@ check "codex: resume reopens it" [ -n "$NT" ]
 check "codex: resume reopens it (second half)" [ "$(printf '%s' "$out" | awk '{ print $1 }')" = "$C1" ]
 check "codex: resume starts codex resume <id> with one message" \
   [ "$(tail -1 "$TERM_FAKE_DIR/launches")" = "cd '$W1' && codex resume $C1 'You were resumed. Continue where you stopped.'" ]
+# a second copy is never started: the id after an option, and a tab started without an id (its thread record names it)
+cp "$REG" "$T/reg.open"; jq 'map(.closed = "2026-01-02T00:00:00Z")' "$T/reg.open" > "$REG"; cp "$TERM_FAKE_DIR/proc/$NP/cmd" "$T/cmd.open"
+printf 'codex resume --yolo %s' "$C1" > "$TERM_FAKE_DIR/proc/$NP/cmd"
+check "codex: resume of a thread that runs with an option before its id -> exit 3" [ "$(rc_of ts resume "$C1")" = 3 ]
+printf 'codex' > "$TERM_FAKE_DIR/proc/$NP/cmd"
+check "codex: resume of a thread whose tab was started without its id -> exit 3" [ "$(rc_of ts resume "$C1")" = 3 ]
+check "codex: it names the tab" grep -q "runs already (PID $NP on $NT)" "$T/err"
+cp "$T/reg.open" "$REG"; cp "$T/cmd.open" "$TERM_FAKE_DIR/proc/$NP/cmd"
 REC="$HOME_ROOT/.local/codex-threads/$NT"
 check "codex: resume writes the thread record of the tab it opened" [ "$(jq -r '"\(.id) \(.pid) \(.cwd)"' "$REC")" = "$C1 $NP $W1" ]
 check "codex: the reopened tab is mapped at once" [ "$(sj "$NT" | jq -r '.session_id + " " + (.registered | tostring)')" = "$C1 true" ]

@@ -39,7 +39,7 @@ An answer given in another chat must not stay open here. Unless `questions.check
 3. It is something else: `scripts/questions dismiss <id>`.
 4. Still unclear: leave the mark. The next time questions are asked, say what the owner said and ask whether that is the answer.
 
-Words from a voice interview of this home that is not collected yet are left to Collect. When it is collected already, Collect missed them: record them here, with `--source voice:...`. Exit 3 or 5: nothing is lost, the next check reads the same time again; twice in a row: tell the owner.
+Words from a voice interview of this home that is not collected yet are left to Collect. When it is collected already, Collect missed them: record them here, with `--source voice:...`. Exit 3 or 5: nothing is lost, the next check reads the rest again; three times in a row: tell the owner. A line `LEFT OUT` names a turn the model could not read in 3 tries: read that turn yourself, as in step 1.
 
 ## Open the list
 "Questions" said to you: review, then ask which way: here, one at a time with the ask tool (record each at once), or by voice.

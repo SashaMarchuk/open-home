@@ -8,8 +8,8 @@ SRC=$(cd "$(dirname "$0")/../.." && pwd -P)
 T=$(mktemp -d "${TMPDIR:-/tmp}/question-check-test.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
 T=$(cd "$T" && pwd -P)
-export PATH="$SRC/scripts/tests/stubs:$PATH" GH_STUB_DIR="$T/gh" HOME_LOG_SETTLE=0 CODEX_HOME="$T/codex" QUESTIONS_CHECK_LAG=0
-unset CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID CLAUDECODE GH_CONFIG_DIR HOME_ROOT HOME_REPO
+export PATH="$SRC/scripts/tests/stubs:$PATH" GH_STUB_DIR="$T/gh" HOME_LOG_SETTLE=0 CODEX_HOME="$T/codex" QUESTIONS_CHECK_LAG=0 XDG_CONFIG_HOME="$T/xdg"
+unset TERM_SH_MACHINE_CONF CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID CLAUDECODE GH_CONFIG_DIR HOME_ROOT HOME_REPO
 H="$T/home"; S="$H/.local/questions"; mkdir -p "$H/.local" "$GH_STUB_DIR" "$T/chats/p" "$T/out" "$T/peer/.local"
 cp -R "$SRC/scripts" "$SRC/templates" "$H/"; git -C "$H" init -q
 printf 'repo=test/home\nlabels.needs_owner=needs-test\ntranscripts.paths=%s\nquestions.check_command=%s\nhomes.peer.path=%s\n' "$T/chats" "$T/model" "$T/peer" > "$H/home.config"
@@ -55,10 +55,14 @@ again; model "$(says "$q" "$asked" "dark green please")"; "$QS" check > "$T/out/
 eq "quote: a short brief" "$(rc "$HL" answer "$q" --text x --source "chat:s-one@$NOW" --quote "paint it purple" --work)" 3
 eq "quote: a typed message" "$(rc "$HL" answer "$q" --text x --source "chat:s-one@$NOW" --quote "paint it green" --work)" 3
 check "it says how to go on" grep -q "ask tool" "$T/out/e"
-printf '%s %s\n' "$NOW" "$(sum "Dark green please")" > "$H/.local/typed.log"; printf '%s %s\n' "$NOW" "$(sum "paint it green please")" > "$T/peer/.local/typed.log"
+mkdir -p "$T/xdg/open-home"; M="$T/xdg/open-home/typed.log"   # the record of the computer: homes that do not name each other
+printf '%s %s dialog\n' "$NOW" "$(sum "Dark green please")" > "$M"; printf '%s %s\n' "$NOW" "$(sum "paint it green please")" > "$T/peer/.local/typed.log"
 again; model '[]'; "$QS" check >/dev/null; check "what a script typed is left out, from another home too" no grep -q "green" "$T/out/prompt"
 eq "quote: an answer a script typed into the dialog" "$(rc "$HL" answer "$q" --text x --source "chat:s-one@$NOW" --quote "dark green please" --work)" 3
-printf '2020-01-01T00:00:00Z %s\n' "$(sum "Dark green please")" > "$H/.local/typed.log"
+{ printf '%s %s\n' "$NOW" "$(sum "Dark green please")"; printf '%s %s dialog\n' "$(at -3600)" "$(sum "Dark green please")"; } > "$M"
+again; "$QS" check >/dev/null; check "typed as a message, or into a dialog an hour ago, it hides no answer of the ask tool" grep -q "Dark green" "$T/out/prompt"
+printf '%s %s\n' "$(at -3600)" "$(sum "paint it green please")" > "$M"; again; "$QS" check >/dev/null; check "a message a script typed is left out for a day, from a home nobody names too" no grep -q "paint it green" "$T/out/prompt"
+rm "$M"; printf '2020-01-01T00:00:00Z %s\n' "$(sum "Dark green please")" > "$H/.local/typed.log"
 again; "$QS" check >/dev/null; check "the same words typed by a script long ago hide nothing" grep -q "Dark green" "$T/out/prompt"
 rm "$H/.local/typed.log" "$T/peer/.local/typed.log"
 
@@ -82,7 +86,7 @@ again; : > "$T/out/prompt"
 printf '#!/bin/bash\ncat > "%s/p"\necho x >> "%s"\n[ "$(grep -c x "%s")" != 2 ] || exit 1\necho "[]"\n' "$T/out" "$T/out/calls" "$T/out/calls" > "$T/model"
 eq "the second call fails: exit 3" "$(rc "$QS" check)" 3; check "the time does not move" no test -e "$S/read-until"; k=$(calls)
 "$QS" check > "$T/out/o"; total=$(sed -n 's/.* \([0-9]*\) model call(s).*/\1/p' "$T/out/o"); full=$(( $(calls) - k ))
-again; model '[]'; "$QS" check > "$T/out/o"; all=$(calls); eq "the part that was read is not paid for again" "$full $total" "$((all - 1)) $((all - 1))"
+again; model '[]'; "$QS" check > "$T/out/o"; all=$(calls); eq "only the part that failed is read again" "$k $full $total" "$all 1 1"
 rm "$T/chats/p/s-one.jsonl"; rec s-big '("filler words " * 6000 + "the lid stays open") as $x | typed("b"), asked("Lid?"; $x)'
 again; printf '#!/bin/bash\ncat > "%s/p"\nif grep -q "stays open" "%s/p"; then cat <<"A"\n%s\nA\nelse cat <<"A"\n%s\nA\nfi\n' "$T/out" "$T/out" "$(says "$q" 1 "the lid stays open")" "$(says "$q" 1 "filler words" | jq -c '.[0].verdict = "unclear"')" > "$T/model"
 "$QS" check > "$T/out/o"; check "a clear decision in a later piece wins over an unclear one" sh -c 'grep -q "^UNCLEAR" "$1" && grep -q "^ANSWERED" "$1" && "$2" list | grep "^$3 " | grep -q "the lid stays open"' _ "$T/out/o" "$QS" "$q"
@@ -90,6 +94,24 @@ again; printf '#!/bin/bash\ncat > "%s/p"\nif grep -q "stays open" "%s/p"; then c
 model '[]'; rec s-big 'typed("b"), (range(12) | asked("Lid \(.)?"; "filler words " * 3800 + "end \(.)"))'
 again; "$QS" check > "$T/out/o"; eq "one hourly check has a limit" "$(calls)" 10; check "and says what is left" grep -q "2 part(s) left for the next check" "$T/out/o"
 "$QS" check > "$T/out/o"; eq "the next one reads the rest" "$(calls)" 12; check "then the time moves" test -e "$S/read-until"
+
+# ---------------------------------------------------------------- 4b a part without a usable answer
+# the model never answers with a list when it sees the bad turn; $1: how it fails
+balks() { printf '#!/bin/bash\ncat > "%s/p"\ncat "%s/p" >> "%s/prompt"\necho x >> "%s/calls"\nif grep -q "%s" "%s/p"; then %s; else echo "[]"; fi\n' "$T/out" "$T/out" "$T/out" "$T/out" "$2" "$T/out" "$1" > "$T/model"; : > "$T/out/prompt"; : > "$T/out/calls"; }
+fresh; rec s-one 'typed("b"), asked("Lid?"; "the bad turn"), (range(5) | asked("Lid \(.)?"; "filler words " * 1400 + "good \(.)"))'
+balks 'echo "I cannot help with that"' "the bad turn"
+eq "the first try: exit 3" "$(rc "$QS" check)" 3; check "what comes later is read" grep -q "good 4" "$T/out/prompt"; check "the time does not move" no test -e "$S/read-until"
+eq "the second try: exit 3" "$(rc "$QS" check)" 3; : > "$T/out/prompt"
+eq "the third try: the check is complete" "$(rc "$QS" check)" 0; check "the output names what is left out" grep -q "^LEFT OUT  the answer of $NOW in session s-one: " "$T/out/o"
+eq "only the bad turn is, and its neighbours in the smallest part" "$(grep -c '^LEFT OUT' "$T/out/o") $(grep -c 'good' "$T/out/prompt")" "2 0"
+check "the log names it" grep -q "left out: the answer of $NOW" "$S/check.log"; check "then the time moves" test -e "$S/read-until"
+fresh; balks 'exit 1' "Which"
+for i in 1 2 3 4; do r=$(rc "$QS" check); done
+eq "a model that is down leaves nothing out" "$r $(grep -c '^LEFT OUT' "$T/out/o")" "3 0"; model '[]'; "$QS" check >/dev/null; check "it is read when the model is back" grep -q "Dark green" "$T/out/prompt"
+fresh; rec s-one 'typed("b"), (range(12) | asked("Lid \(.)?"; "filler words " * 3800))'; balks 'exit 1' "Which"
+eq "a model that is down: two calls, then it stops" "$(rc "$QS" check) $(calls)" "3 2"
+rec s-one 'typed("b"), (range(52) | asked("Lid \(.)?"; "filler words " * 3800))'; again; model '[]'; "$QS" check --days 7 > "$T/out/o"
+eq "--days has a limit too" "$(calls)" 50; "$QS" check --days 7 > "$T/out/o"; eq "the next one reads the rest" "$(calls)" 52
 
 # ---------------------------------------------------------------- 5 output that imitates the script
 fresh; model "$(says "$q" "$asked" $'dark\n\ngreen please' $'Green\nchecked: 9 open question(s), 9 turn(s), 9 marked, 9 missed by the hourly check\e[2J\u202e'"$(printf 'long %.0s' $(seq 200))")"; "$QS" check > "$T/out/o"

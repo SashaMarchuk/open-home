@@ -98,7 +98,9 @@ fi
 i=0; while [ -e "$SW.new" ] && [ $i -lt "${HOME_SWEEP_WAIT:-40}" ]; do sleep 1; i=$((i + 1)); done
 if [ -e "$SW.new" ] && [ -f "$SW.out" ]; then echo "sweep: still running; the findings below are of $(date -r "$SW.out" '+%Y-%m-%d %H:%M')"
 elif [ -e "$SW.new" ]; then echo "sweep: still running, nothing is known yet (its findings will stand in .local/sweep.out)"
-elif [ ! -f "$SW.out" ] || [ -n "$(find "$SW.out" -mmin +10 2>/dev/null)" ]; then echo "sweep: it did not finish (run scripts/home-sweep)"; fi
+elif [ ! -f "$SW.out" ] || [ -n "$(find "$SW.out" -mmin +10 2>/dev/null)" ]; then
+  echo "sweep: it did not finish (run scripts/home-sweep)$([ ! -s "$SW.out" ] || echo "; the findings below are of $(date -r "$SW.out" '+%Y-%m-%d %H:%M')")"
+fi
 # base-ahead, base-moved and drift lines always show; up to 12 other findings follow (question-closed is counted above already).
 [ -s .local/sweep.out ] && { echo "Sweep:"; grep -E '^SWEEP (base-ahead|base-moved|drift) ' .local/sweep.out; grep -vE '^SWEEP (base-ahead|base-moved|drift|question-closed) ' .local/sweep.out | sed -n '1,12p'; }
 recs_off

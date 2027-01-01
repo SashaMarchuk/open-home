@@ -8,8 +8,10 @@ TERM_SH="$ROOT/scripts/term/term.sh"
 command -v tmux >/dev/null 2>&1 || { echo "tmux-real: skipped (no tmux)"; exit 0; }
 mkdir -p "$ROOT/.local"
 T=$(mktemp -d "$ROOT/.local/tmux-real-test.XXXXXX") || exit 1
-export TMUX_TMPDIR="$T/sock"; mkdir -p "$TMUX_TMPDIR"; unset TMUX
-trap 'tmux kill-server 2>/dev/null; rm -rf "$T"' EXIT
+# a socket's path may have about 100 characters, so it never lies under the repository's own path
+TMUX_TMPDIR=$(mktemp -d "$(cd /tmp && pwd -P)/tmux-real.XXXXXX") || exit 1
+export TMUX_TMPDIR; unset TMUX
+trap 'tmux kill-server 2>/dev/null; rm -rf "$T" "$TMUX_TMPDIR"' EXIT
 
 # the stand-in: a tiny program named claude that waits, as a Claude Code session does. A real binary, not a script:
 # a script's process shows its interpreter (/bin/sh .../claude), and term.sh finds the session by the name claude.

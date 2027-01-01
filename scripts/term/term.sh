@@ -1621,7 +1621,7 @@ env_line() { # env_line <launch line> -> the line with the variables of launch.e
   printf '%s\n' "$v" | grep -Eq "^$p(,$p)*\$" ||
     { note "launch.env must be NAME=value pairs separated by commas, with plain values"; return 1; }
   all=$(printf '%s\n' "$v" | tr ',' '\n')
-  bad=$({ printf '%s\n' "$all" | cut -d= -f1 | grep -iE '^(HOME_ROOT|HOME|PATH|SHELL|ENV|BASH_ENV|ZDOTDIR|NODE_OPTIONS|XDG_CONFIG_HOME|CLAUDE_CONFIG_DIR|CLAUDE_CODE_USE_(BEDROCK|VERTEX|FOUNDRY|MANTLE)|CODEX_HOME|(GH|ANTHROPIC|LD|DYLD)_.*)$'
+  bad=$({ printf '%s\n' "$all" | cut -d= -f1 | grep -iE '^(HOME_ROOT|HOME|PATH|SHELL|ENV|BASH_ENV|ZDOTDIR|NODE_OPTIONS|PROMPT_COMMAND|XDG_CONFIG_HOME|CLAUDE_CONFIG_DIR|CLAUDE_CODE_USE_(BEDROCK|VERTEX|FOUNDRY|MANTLE)|CODEX_HOME|(GH|ANTHROPIC|OPENAI|LD|DYLD)_.*)$'
     # a number of tokens is a limit, not a secret
     printf '%s\n' "$all" | grep -ivE '^[A-Z0-9_]*_TOKENS=[0-9]+$' | cut -d= -f1 | grep -iE 'TOKEN|KEY|SECRET'; } | sort -u | tr '\n' ' ')
   [ -z "$bad" ] || { note "launch.env may not set ${bad% }: it would change the home, the account or the program of every new session, run code at its start, or hold a secret"; return 1; }
@@ -1694,7 +1694,7 @@ running_as() { # running_as <session id> [process name] -> "<pid> <tty>" of the 
     base=$(first_base "$cmd")
     [ -z "${2:-}" ] || [ "$base" = "$2" ] || continue
     if [ "$base" = codex ]; then
-      [ "$(printf '%s\n' "$cmd" | awk '{ for (i = 2; i < NF; i++) if ($i == "resume") { while (++i <= NF) if ($i ~ /^[0-9a-f]+(-[0-9a-f]+)+$/) { print $i; exit } } }')" = "$1" ] || continue   # options may stand before the id
+      [ "$(printf '%s\n' "$cmd" | awk '{ for (i = 2; i < NF; i++) if ($i == "resume") { while (++i <= NF && $i != "--last") if (length($i) == 36 && $i ~ /^[0-9a-f]+(-[0-9a-f]+)+$/) { print $i; exit }; exit } }')" = "$1" ] || continue   # options may stand before the id
     else
       [ "$base" = claude ] || [ "$base" = "$(launch_name)" ] || continue
       [ "$(cmdline_sid "$cmd")" = "$1" ] || continue
@@ -1716,7 +1716,8 @@ EOF
     [ -n "$base" ] && { [ -z "${2:-}" ] || [ "$base" = "$2" ]; } || continue
     case "$f" in
       *.json) [ "$base" = claude ] || [ "$base" = "$(launch_name)" ] || continue; sf=$(session_of_pid "$pid") || continue ;;
-      *) [ "$base" = codex ] && [ "$(tty_key "$tty")" = "${f##*/}" ] && sf=$(codex_thread "$tty" "$pid") || continue ;;
+      # not codex_thread: what makes it unsure (a newer thread in that folder) must not start a second copy here
+      *) [ "$base" = codex ] && [ "$(tty_key "$tty")" = "${f##*/}" ] && sf=$(jq -r '.id // empty' "$f" 2>/dev/null) || continue ;;
     esac
     [ "${sf%%"$US"*}" != "$1" ] || { echo "$pid $tty"; return 0; }
   done <<EOF

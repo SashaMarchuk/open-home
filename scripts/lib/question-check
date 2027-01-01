@@ -22,9 +22,9 @@ Files (.local/questions/): read-until, marks.jsonl, check.log, check.lock (one c
 its process) and parts-hourly, parts-weekly (what a check that did not finish has read; the next one leaves it
 out). A check reads up to one minute ago; read-until moves there only after a complete read. One check makes at most
 10 model calls, one with --days at most 50; the next one goes on from there. A part without a usable answer does not
-stop the rest. The next checks read it again in smaller parts, and after 3 tries its turns are left out with a line in
-the output and in the log. A call that brought no answer at all counts as a try only when another call of the same
-check worked: a model that is down leaves nothing out.
+stop the rest. The next checks read it again in smaller parts, the last time each turn alone, and after 3 tries a turn
+is left out with a line in the output and in the log. A call that brought no answer at all counts as a try only when
+another call of the same check worked: a model that is down leaves nothing out. Until then the part is only read last.
 --days N reads the last N days again, moves nothing, and counts what the hourly check had read and not marked.
 Settings come from scripts/questions as QC_* variables.
 Exit: 0 ok (also when another check is running), 1 the quote is not there, 2 usage, 3 no model or no usable answer
@@ -140,9 +140,9 @@ def by_script():
 TYPED = by_script()
 
 
-def scripted(t):   # the same text soon after a script typed it
+def scripted(t):   # the same text soon after a script typed it; no script speaks
     ask = t["kind"] == "ask"
-    return any(shift(at, -5) <= t["at"] <= shift(at, 600 if ask else 86400)
+    return t["kind"] != "voice" and any(shift(at, -5) <= t["at"] <= shift(at, 600 if ask else 86400)
                for at, dialog in TYPED.get(digest(t["text"]), []) if dialog or not ask)
 
 
@@ -295,7 +295,7 @@ def ask_model(prompt, model):
     except ValueError:
         got = None
     if not isinstance(got, list):
-        return None, res.returncode == 0, f"no usable answer from the model (exit {res.returncode}): {(res.stderr or res.stdout).strip()[:200]}"
+        return None, res.returncode == 0 and bool(res.stdout.strip()), f"no usable answer from the model (exit {res.returncode}): {(res.stderr or res.stdout).strip()[:200]}"
     return [g for g in got if isinstance(g, dict)], True, ""
 
 
@@ -355,7 +355,7 @@ def run(argv):
     name = lambda t: hashlib.sha256("\0".join([model, t["session"], t["at"], end(t), t.get("asked") or "", t["text"]]).encode()).hexdigest()
     listed = "\n\n".join(f"[{q['id']}] asked {q['asked']}\n{q['fields'].get('question', '')}\nContext: {(q['fields'].get('context') or '')[:400]}"
                          + (f"\nOptions: {q['fields']['options'][:300]}" if q["fields"].get("options") else "") for q in questions.values())
-    groups = {}   # tries so far: its chunks; a chunk: [(text of a piece, its name, its turn), ...]
+    groups = {}   # (tries so far, read last): its chunks; a chunk: [(text of a piece, its name, its turn), ...]
     for n, t in enumerate(uniq):
         pieces = [t["text"][i:i + PIECE] for i in range(0, max(len(t["text"]) - OVERLAP, 1), PIECE - OVERLAP)]
         if len(pieces) > 1:
@@ -366,9 +366,10 @@ def run(argv):
                 continue
             block = f"--- turn {n}, {t['at']}, {t['kind']}" + (f", piece {i + 1} of {len(pieces)}" if len(pieces) > 1 else "") + "\n"
             block += f"ASKED: {t['asked'][:2000]}\nANSWER: {text}" if t["kind"] == "ask" else text
-            group = groups.setdefault(tried[piece], [])
-            # after each try a part is read in quarters, so only the turns that cause the failure are left out
-            if not group or sum(len(b) for b, _, _ in group[-1]) + len(block) > CHUNK >> 2 * tried[piece]:
+            group = groups.setdefault((tried[piece], "?" + piece in finished), [])
+            # after a try a part is read in quarters, the last time each piece alone: only what fails alone is left out
+            most = CHUNK >> 2 * tried[piece] if tried[piece] < TRIES - 1 else 0
+            if not group or sum(len(b) for b, _, _ in group[-1]) + len(block) > most:
                 group.append([])
             group[-1].append((block, piece, t))
     chunks = [c for n in sorted(groups) for c in groups[n]]   # what failed before comes last: new words are read first
@@ -417,6 +418,8 @@ def run(argv):
             if answered or calls > len(failed):
                 append(parts, "!" + piece)
                 tried[piece] += 1
+            elif "?" + piece not in finished:
+                append(parts, "?" + piece)   # no try, but it stands in nobody's way the next time
             if tried[piece] < TRIES:
                 again += 1
             else:

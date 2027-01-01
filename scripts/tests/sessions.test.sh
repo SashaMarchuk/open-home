@@ -1115,6 +1115,9 @@ printf 'codex resume --yolo %s' "$C1" > "$TERM_FAKE_DIR/proc/$NP/cmd"
 check "codex: resume of a thread that runs with an option before its id -> exit 3" [ "$(rc_of ts resume "$C1")" = 3 ]
 printf 'codex' > "$TERM_FAKE_DIR/proc/$NP/cmd"
 check "codex: resume of a thread whose tab was started without its id -> exit 3" [ "$(rc_of ts resume "$C1")" = 3 ]
+threads "$C1|900|0|cli|$W1" "$C2|99999999999|0|cli|$W1"
+check "codex: also when a newer thread of that folder exists" [ "$(rc_of ts resume "$C1")" = 3 ]
+threads "$C1|900|0|cli|$W1"
 check "codex: it names the tab" grep -q "runs already (PID $NP on $NT)" "$T/err"
 cp "$T/reg.open" "$REG"; cp "$T/cmd.open" "$TERM_FAKE_DIR/proc/$NP/cmd"
 REC="$HOME_ROOT/.local/codex-threads/$NT"

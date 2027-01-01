@@ -114,6 +114,9 @@ fresh; balks 'true' "Which"; for i in 1 2 3; do r=$(rc "$QS" check); done; eq "n
 # two bad parts in front, no answer for them: what comes after is read, then they are left out
 fresh; rec s-one 'typed("b"), (range(2) | asked("Lid \(.)?"; "filler words " * 3800 + "the bad turn")), asked("Zoo?"; "filler words " * 3800 + "the good one")'; balks 'exit 1' "the bad turn"
 "$QS" check >/dev/null 2>&1; "$QS" check >/dev/null 2>&1; check "two bad parts in front do not hide what comes after" grep -q "the good one" "$T/out/prompt"
+# the same after the model was down for a while
+again; balks 'exit 1' "."; "$QS" check >/dev/null 2>&1; "$QS" check >/dev/null 2>&1; balks 'exit 1' "the bad turn"
+"$QS" check >/dev/null 2>&1; "$QS" check >/dev/null 2>&1; check "nor after the model was down" grep -q "the good one" "$T/out/prompt"
 fresh; rec s-one 'typed("b"), (range(12) | asked("Lid \(.)?"; "filler words " * 3800))'; balks 'exit 1' "Which"
 eq "a model that is down: two calls, then it stops" "$(rc "$QS" check) $(calls)" "3 2"
 rec s-one 'typed("b"), (range(52) | asked("Lid \(.)?"; "filler words " * 3800))'; again; model '[]'; "$QS" check --days 7 > "$T/out/o"

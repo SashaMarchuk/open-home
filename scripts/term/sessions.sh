@@ -883,7 +883,7 @@ EOF
   [ "$kind" = shell ] && sure=false
   # a program's arguments have a size limit (Linux: 128 KB for one) and a brief on the command line can pass it; all that
   # is read from the command stands above, and a reader of the row needs its start only
-  cmd=${cmd:0:30000}
+  cmd=$(short_cmd "$cmd")
   jq -nc --arg tty "$tty" --arg win "$win" --arg tab "$tab" --arg pid "$pid" --arg kind "$kind" --argjson n "$n" \
     --arg cmd "$cmd" --arg sid "$sid" --arg src "$src" --arg prof "$prof" --arg pdir "$pdir" --arg status "$status" \
     --arg cwd "$cwd" --arg name "$sname" --argjson reg "$reg" --arg issue "$issue" --arg role "$role" \
@@ -899,6 +899,12 @@ EOF
       tag: (if $tag == "" then null else $tag end), tag_by: (if $tagby == "" then null else $tagby end),
       folder_group: (if $fgroup == "" then null else $fgroup end),
       registry_stale: $stale, moved_from: (if $moved == "" then null else $moved end), sure: $sure}'
+}
+
+short_cmd() { # short_cmd <command line> -> its first 30000 characters, cut at a space so that no letter is split
+  local c=${1:0:30000}
+  [ "$c" = "$1" ] || c=${c% *}
+  printf '%s\n' "$c"
 }
 
 tab_title() { # tab_title <tab id> <be_titles output> -> the title the owner sees, without the status glyph and " (claude)"
@@ -940,7 +946,7 @@ survey_json() { # one JSON line per live tab; rc 4, with no line, when the tabs 
   while read -r tab tty win; do
     [ -n "$tty" ] || continue
     tab_json "$tab" "$tty" "${win:-}" "$procs" "$(tab_title "$tab" "$titles")" "$(tab_tag "$tab" "$tags")" "$(tab_tag_by "$tab" "$tags")" ||
-      { note "the tab on $tty could not be read"; rc=4; }
+      { note "the tab on $tty could not be read (its entry in .local/registry.json may be broken)"; rc=4; }
   done <<EOF
 $tabs
 EOF

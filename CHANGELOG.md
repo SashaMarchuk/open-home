@@ -4,6 +4,25 @@ Every release of the base, newest first. The format follows [Keep a Changelog](h
 
 Take a release into your home with `scripts/base-update` (see "Take base updates" in the README).
 
+## [1.32.0] - 2027-01-01
+
+### Added
+- Before a question is stored or goes into a voice interview, a fresh reader plays the owner and names every open "which one, whose, who". What can be found is found and written in, so the owner is asked only what the owner alone knows (HOME-619).
+
+### Changed
+- `term.sh` keeps the times and hashes of what it types in one file for all homes of a computer (`typed.log` next to `term.conf`), so the question check also leaves out what a home typed that this one does not name (HOME-622).
+- `scripts/questions check --days N` makes at most 50 model calls; the next one goes on from there (HOME-622).
+
+### Fixed
+- `term.sh orchestrator` no longer prints "jq: Argument list too long" and no longer loses tabs when many or long command lines run: the process list is not passed on to every program any more, and a freeze hands its rows over on stdin (HOME-621).
+- A tab whose line cannot be made is an error, never left out of the survey without a word (HOME-621).
+- A part of the chats for which the model gives no usable answer no longer stops the question check for good. What comes after it is read at once; the part is read again in smaller pieces, and after 3 tries its turns are left out, with a line in the output and in the log (HOME-622).
+- The owner's own short answer in the ask tool is no longer ignored because a script typed the same word elsewhere that day (HOME-622).
+- `term.sh resume` also finds a running session that was started without its id on the command line, and a Codex one with an option before the id (HOME-620).
+- `launch.env` takes limits such as `CLAUDE_CODE_MAX_OUTPUT_TOKENS=64000`, and refuses names that run code at the start or change the provider, such as `BASH_ENV`, `ZDOTDIR` and `CLAUDE_CODE_USE_BEDROCK` (HOME-620).
+- After a failed sweep the start report says from when the findings it shows are (HOME-620).
+- The real tmux test passes in a repository with a long path (HOME-620).
+
 ## [1.31.3] - 2026-12-28
 
 ### Changed

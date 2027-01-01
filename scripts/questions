@@ -232,8 +232,10 @@ file() {
   if [ -e "$FILE" ] && [[ "$(sed -n '1s/.* at \([0-9TZ:-]*\) -->.*/\1/p' "$FILE")" > "$start" ]]; then rm -f "$tmp"; else mv "$tmp" "$FILE"; fi
 }
 
-typed_files() { # what term.sh typed: the record of this home and of every home it names that is on this computer
-  local c p; printf '%s' "$HOME_ROOT/.local/typed.log"
+typed_files() { # what term.sh typed: the record of this computer, which every home writes; and, from a release before
+  # 1.32.0 or where the first cannot be written, the one of this home and of every home it names that is on this computer
+  local c p; printf '%s' "${TERM_SH_MACHINE_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/open-home/term.conf}" | sed 's#[^/]*$#typed.log#'
+  printf ',%s' "$HOME_ROOT/.local/typed.log"
   for c in $(grep -hoE '^homes\.[A-Za-z0-9_-]+\.path' "$HOME_ROOT/home.config" "$HOME_ROOT/.local/config" 2>/dev/null | cut -d. -f2 | sort -u); do
     p=$(cfg "homes.$c.path"); [ -z "$p" ] || printf ',%s/.local/typed.log' "$p"; done; }
 chat_check() { # chat_check <verb and arguments of lib/question-check>

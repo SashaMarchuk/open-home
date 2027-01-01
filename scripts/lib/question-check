@@ -13,19 +13,24 @@ ask tool, and voice turns; never an agent's words and never a tool's output. Onl
 of QC_FOLDERS (globs) are opened past their first lines, so the content of another home stays out, in quote too.
 A typed message is never proof. The record of a brief, or of a text a script typed into the tab, looks the same as
 the owner's own typing. So a typed turn is marked "unclear" at most and quote refuses it; the ask tool and the voice
-are proof. What term.sh typed (QC_TYPED, files of "<time> <sha256>") is left out, in the ask tool's answers too.
+are proof. What term.sh typed (QC_TYPED, files of "<time> <sha256>", and " dialog" when it went into a dialog) is left
+out: a typed message that is the same as such a text of the last day, and an answer of the ask tool only when a script
+typed it into a dialog in the last 10 minutes, so the owner's own short answer is not lost to a text typed elsewhere.
 A small model names the turn and quotes it; this script checks that the quote stands in that turn and that the
 turn is newer than the question. A quote that is not there is thrown away.
 Files (.local/questions/): read-until, marks.jsonl, check.log, check.lock (one check at a time; the lock ends with
 its process) and parts-hourly, parts-weekly (what a check that did not finish has read; the next one leaves it
-out). A check reads up to one minute ago; read-until moves there only after a complete read. The hourly check makes
-at most 10 model calls; the next one goes on from there.
+out). A check reads up to one minute ago; read-until moves there only after a complete read. One check makes at most
+10 model calls, one with --days at most 50; the next one goes on from there. A part without a usable answer does not
+stop the rest. The next checks read it again in smaller parts, the last time each turn alone, and after 3 tries a turn
+is left out with a line in the output and in the log. A call that brought no answer at all counts as a try only when
+another call of the same check worked: a model that is down leaves nothing out. Until then the part is only read last.
 --days N reads the last N days again, moves nothing, and counts what the hourly check had read and not marked.
 Settings come from scripts/questions as QC_* variables.
 Exit: 0 ok (also when another check is running), 1 the quote is not there, 2 usage, 3 no model or no usable answer
 from it, 4 the words were typed, 5 a record not readable.
 """
-import datetime, fcntl, fnmatch, hashlib, io, json, os, re, subprocess, sys, tempfile, unicodedata
+import collections, datetime, fcntl, fnmatch, hashlib, io, json, os, re, subprocess, sys, tempfile, unicodedata
 
 E = os.environ.get
 HOME = os.path.expanduser("~")
@@ -35,7 +40,9 @@ LOCK = os.path.join(STATE, "check.lock")
 CHUNK = 60_000   # characters of turns in one model call
 PIECE = 50_000   # a longer turn is split into pieces of this length
 OVERLAP = 500    # characters that stand in two pieces, so a decision at the cut is read whole
-CALLS = 10       # model calls of one hourly check
+CALLS = 10       # model calls of one check
+DAYS_CALLS = 50  # model calls of one check with --days
+TRIES = 3        # a part without a usable answer this many times is left out
 LINE = 300       # characters of a quote or an answer that are kept and printed
 FIRST = 500      # characters of a session's first message: in a launched session it is an agent's brief
 FIRST_DAYS = 14  # how far back the first check reads
@@ -118,13 +125,13 @@ def digest(t):   # as typed_note in term.sh: without white space
 
 
 def by_script():
-    """{sha256: [time, ...]} of what term.sh typed, from this home and the homes it names."""
+    """{sha256: [(time, into a dialog), ...]} of what term.sh typed on this computer."""
     out = {}
     for path in split(E("QC_TYPED")):
         try:
             with open(path, encoding="utf-8") as f:
-                for at, sha in (l.split() for l in f if len(l.split()) == 2):
-                    out.setdefault(sha, []).append(at)
+                for at, sha, *where in (l.split() for l in f if len(l.split()) in (2, 3)):
+                    out.setdefault(sha, []).append((at, where == ["dialog"]))
         except FileNotFoundError:
             pass   # that home is not on this computer, or typed nothing yet
     return out
@@ -133,8 +140,10 @@ def by_script():
 TYPED = by_script()
 
 
-def scripted(t):   # the same text within a day after a script typed it
-    return any(shift(at, -5) <= t["at"] <= shift(at, 86400) for at in TYPED.get(digest(t["text"]), []))
+def scripted(t):   # the same text soon after a script typed it; no script speaks
+    ask = t["kind"] == "ask"
+    return t["kind"] != "voice" and any(shift(at, -5) <= t["at"] <= shift(at, 600 if ask else 86400)
+               for at, dialog in TYPED.get(digest(t["text"]), []) if dialog or not ask)
 
 
 def turns(path):
@@ -263,6 +272,7 @@ def append(path, line):
 
 
 def ask_model(prompt, model):
+    """(the list of the model or None, whether it answered at all, what went wrong)"""
     own = E("QC_COMMAND")
     if own:
         cmd = ["bash", "-c", own]
@@ -278,15 +288,15 @@ def ask_model(prompt, model):
         try:
             res = subprocess.run(cmd, input=prompt, capture_output=True, text=True, cwd=empty, env=env, timeout=300)
         except (OSError, subprocess.TimeoutExpired) as e:
-            die(3, f"the model did not answer: {e}")
+            return None, False, f"the model did not answer: {e}"
     found = re.search(r"\[.*\]", res.stdout, re.S)
     try:
         got = json.loads(found.group(0)) if found and res.returncode == 0 else None
     except ValueError:
         got = None
     if not isinstance(got, list):
-        die(3, f"no usable answer from the model (exit {res.returncode}): {(res.stderr or res.stdout).strip()[:200]}")
-    return [g for g in got if isinstance(g, dict)]
+        return None, res.returncode == 0 and bool(res.stdout.strip()), f"no usable answer from the model (exit {res.returncode}): {(res.stderr or res.stdout).strip()[:200]}"
+    return [g for g in got if isinstance(g, dict)], True, ""
 
 
 def run(argv):
@@ -336,14 +346,17 @@ def run(argv):
     parts = os.path.join(STATE, "parts-weekly" if days else "parts-hourly")
     try:
         with open(parts, encoding="utf-8") as f:
-            finished = set(f.read().split())
+            finished = f.read().split()
     except FileNotFoundError:
-        finished = set()
+        finished = []
+    tried = collections.Counter(p[1:] for p in finished if p.startswith("!"))   # "!<name>": a try without a usable answer
+    last = collections.Counter(p[1:] for p in finished if p.startswith("?"))    # "?<name>": a call that brought no answer at all
+    finished = set(finished)
     # a question asked after a finished turn cannot be answered by it, so the turn alone names what was read
     name = lambda t: hashlib.sha256("\0".join([model, t["session"], t["at"], end(t), t.get("asked") or "", t["text"]]).encode()).hexdigest()
     listed = "\n\n".join(f"[{q['id']}] asked {q['asked']}\n{q['fields'].get('question', '')}\nContext: {(q['fields'].get('context') or '')[:400]}"
                          + (f"\nOptions: {q['fields']['options'][:300]}" if q["fields"].get("options") else "") for q in questions.values())
-    chunks, size = [], CHUNK + 1   # a chunk: [(text of a piece, its name), ...]
+    groups = {}   # (tries so far, calls without any answer): its chunks; a chunk: [(text of a piece, its name, its turn), ...]
     for n, t in enumerate(uniq):
         pieces = [t["text"][i:i + PIECE] for i in range(0, max(len(t["text"]) - OVERLAP, 1), PIECE - OVERLAP)]
         if len(pieces) > 1:
@@ -354,19 +367,26 @@ def run(argv):
                 continue
             block = f"--- turn {n}, {t['at']}, {t['kind']}" + (f", piece {i + 1} of {len(pieces)}" if len(pieces) > 1 else "") + "\n"
             block += f"ASKED: {t['asked'][:2000]}\nANSWER: {text}" if t["kind"] == "ask" else text
-            if size + len(block) > CHUNK:
-                chunks.append([])
-                size = 0
-            chunks[-1].append((block, piece))
-            size += len(block)
-    left = 0 if days else max(len(chunks) - CALLS, 0)
-    chunks = chunks[:len(chunks) - left]
+            group = groups.setdefault((tried[piece], last[piece]), [])
+            # after a try a part is read in quarters, the last time each piece alone: only what fails alone is left out
+            most = CHUNK >> 2 * tried[piece] if tried[piece] < TRIES - 1 else 0
+            if not group or sum(len(b) for b, _, _ in group[-1]) + len(block) > most:
+                group.append([])
+            group[-1].append((block, piece, t))
+    chunks = [c for n in sorted(groups) for c in groups[n]]   # what failed before comes last: new words are read first
     old = {(e["id"], e["session"], end(e)) for e in events() if "id" in e}
     before = set(old)
     unclear = {(i, e["session"], end(e)) for i, es in in_force().items() for e in es if e["verdict"] == "unclear"}
-    new, thrown = [], 0
-    for c in chunks:
-        for g in ask_model(f"# Open questions\n\n{listed}\n\n# What the owner said\n\n" + "\n\n".join(b for b, _ in c), model):
+    new, thrown, calls, failed = [], 0, 0, []
+    for c in chunks[:DAYS_CALLS if days else CALLS]:
+        if len(failed) > 1 and failed[-1][0] is chunks[calls - 1] and failed[-2][0] is chunks[calls - 2]:
+            break   # two in a row: the model is probably down
+        calls += 1
+        got, answered, why = ask_model(f"# Open questions\n\n{listed}\n\n# What the owner said\n\n" + "\n\n".join(b for b, _, _ in c), model)
+        if got is None:
+            failed.append((c, answered, why))
+            continue
+        for g in got:
             q, n, quote = questions.get(str(g.get("id"))), g.get("turn"), g.get("quote")
             t = uniq[n] if type(n) is int and 0 <= n < len(uniq) else None
             why = ("unknown question" if not q else "unknown turn" if not t else "older than the question" if t["at"] <= q["asked"]
@@ -390,16 +410,38 @@ def run(argv):
                 print(f"{'ANSWERED?' if mark['verdict'] == 'answered' else 'UNCLEAR'} {mark['id']}  {one_line(questions[mark['id']]['fields'].get('question', ''))}\n"
                       f"  said {mark['at']} in session {mark['session']}: \"{mark['quote']}\"\n  meaning: {mark['answer']}\n"
                       f"  source: chat:{mark['session']}@{mark['at']}", flush=True)
-        for _, piece in c:   # paid for: a later call that fails does not bring this one back
+        for _, piece, _ in c:   # paid for: a later call that fails does not bring this one back
             append(parts, piece)
+    left, again, skipped = len(chunks) - calls, 0, []
+    for c, answered, why in failed:
+        append(LOG, f"{now} {one_line(why, 600)}")
+        for _, piece, t in c:
+            if answered or calls > len(failed):
+                append(parts, "!" + piece)
+                tried[piece] += 1
+            else:
+                append(parts, "?" + piece)   # no try, but it stands in nobody's way the next time
+            if tried[piece] < TRIES:
+                again += 1
+            else:
+                append(parts, piece)
+                if t not in skipped:
+                    skipped.append(t)
+    for t in skipped:
+        line = f"the {'answer' if t['kind'] == 'ask' else 'message'} of {t['at']} in session {one_line(t['session'])}: no usable answer from the model in {TRIES} tries"
+        append(LOG, f"{now} left out: {line}")
+        print(f"LEFT OUT  {line}", flush=True)
     # a question the hourly check had marked from another turn was not missed
     missed = len({m["id"] for m in new if m["end"] <= read} - {i for i, _, _ in before}) if days else 0
-    line = f"{len(questions)} open question(s), {len(uniq)} turn(s) since {since}, {len(chunks)} model call(s), {len(new)} marked, {thrown} thrown away"
+    line = f"{len(questions)} open question(s), {len(uniq)} turn(s) since {since}, {calls} model call(s), {len(new)} marked, {thrown} thrown away"
     line += f", {missed} missed by the hourly check" if days else ""
     line += f", {broken} record(s) not readable" if broken else ""
     line += f", {left} part(s) left for the next check" if left else ""
+    line += f", {len(skipped)} turn(s) left out" if skipped else ""
     append(LOG, f"{now} {'weekly' if days else 'hourly'} {model}: {line}")
     print("checked: " + line)
+    if again:
+        die(3, f"{again} piece(s) to read again in the next check; {failed[-1][2]}")
     if broken:
         sys.exit(5)
     if left:

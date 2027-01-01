@@ -335,14 +335,20 @@ check "resume of a session that runs in another tab: refused" [ "$(rc_of at "$HF
 check "it names that tab" grep -q "runs already (PID 12 on ttya2)" "$T/err"
 mkdir -p "$TERM_FAKE_DIR/profiles/p/sessions"; echo '{"pid": 12, "sessionId": "00000000-0000-4000-8000-000000000002", "cwd": "/x", "status": "idle"}' > "$TERM_FAKE_DIR/profiles/p/sessions/12.json"
 check "a process that went on under another id does not run it" [ "$(rc_of at "$HF" resume "$s")" = 0 ]
+read -r s t p < "$T/out"; ended; hand_tab ttya3 13 "$WO" w8; printf 'claude --model opus' > "$TERM_FAKE_DIR/proc/13/cmd"
+jq -n --arg s "$s" '{pid: 13, sessionId: $s, cwd: "/x", status: "idle"}' > "$TERM_FAKE_DIR/profiles/p/sessions/13.json"
+local_config "$HF" "term.sessions_dirs=$TERM_FAKE_DIR/profiles/*/sessions"
+check "a session started without an id on its command line: refused" [ "$(rc_of at "$HF" resume "$s")" = 3 ]
+check "it names that tab too" grep -q "runs already (PID 13 on ttya3)" "$T/err"
+rm -rf "$TERM_FAKE_DIR/proc/13"; check "its process gone: it is resumed" [ "$(rc_of at "$HF" resume "$s")" = 0 ]
 # launch.env: names that would move every new session are refused, before a worktree or an entry is made
 WG="$T/work/repo"; mkdir -p "$WG"; git -C "$WG" init -q; git -C "$WG" -c user.name=t -c user.email=t@localhost commit -q --allow-empty -m one
-for v in HOME_ROOT=x HOME=x PATH=/x SHELL=/x CLAUDE_CONFIG_DIR=x CODEX_HOME=x GH_TOKEN=x GH_CONFIG_DIR=x ANTHROPIC_MODEL=x MY_TOKEN=x api_key=x A_SECRET_B=x TAB_A=1,HOME_ROOT=x 'TAB_A=$(id)'; do
+for v in HOME_ROOT=x HOME=x PATH=/x SHELL=/x CLAUDE_CONFIG_DIR=x CODEX_HOME=x GH_TOKEN=x GH_CONFIG_DIR=x ANTHROPIC_MODEL=x MY_TOKEN=x api_key=x A_SECRET_B=x BASH_ENV=/x ZDOTDIR=/x PROMPT_COMMAND=x OPENAI_BASE_URL=x CLAUDE_CODE_USE_BEDROCK=1 DYLD_INSERT_LIBRARIES=/x MY_TOKENS=abc TAB_A=1,HOME_ROOT=x 'TAB_A=$(id)'; do
   machine "launch.env=$v"; n=$(jq length "$HF/.local/registry.json")
   check "launch.env=$v: refused, no worktree, no entry" [ "$(rc_of at "$HF" open "$WG" --issue 9) $(git -C "$WG" worktree list | grep -c .) $(jq length "$HF/.local/registry.json")" = "3 1 $n" ]
 done
 check "it names the variable" sh -c 'grep -q "NAME=value" "$1"' _ "$T/err"
-machine launch.env=TAB_A=1,HOMEPAGE=x; check "other names still work" [ "$(rc_of at "$HF" open "$WG" --issue 9)" = 0 ]
+machine launch.env=TAB_A=1,HOMEPAGE=x,CLAUDE_CODE_MAX_OUTPUT_TOKENS=64000; check "other names still work" [ "$(rc_of at "$HF" open "$WG" --issue 9)" = 0 ]
 machine
 # --where only reads: it never starts the command that classifies a folder
 printf '#!/bin/bash\necho run >> "%s"\necho x\n' "$T/cls.ran" > "$T/cls"; chmod +x "$T/cls"; rm -f "$T/cls.ran"

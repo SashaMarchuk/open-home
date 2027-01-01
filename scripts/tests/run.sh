@@ -404,6 +404,11 @@ if sel sweep; then
   printf '%s\n' "$ss" | grep -q '^sweep: still running, nothing is known yet' && ok || bad "session-start without an earlier sweep must say that nothing is known: $ss"
   i=0; while [ -e "$H/.local/sweep.new" ] && [ $i -lt 20 ]; do sleep 1; i=$((i + 1)); done
   printf '#!/bin/sh\ncat "%s"\n' "$T/sweep-lines" > "$H/scripts/home-sweep"
+  # A sweep that failed: the findings of an earlier one are shown with their time.
+  printf '#!/bin/sh\nexit 1\n' > "$H/scripts/home-sweep"; cp "$T/sweep-lines" "$H/.local/sweep.out"; touch -t 202601020304 "$H/.local/sweep.out"
+  ss=$(echo '{}' | "$H/scripts/hooks/session-start" 2>&1)
+  printf '%s\n' "$ss" | grep -q '^sweep: it did not finish .*the findings below are of 2026-01-02 03:04$' && ok || bad "session-start after a failed sweep must date the old findings: $ss"
+  printf '#!/bin/sh\ncat "%s"\n' "$T/sweep-lines" > "$H/scripts/home-sweep"
   # Owner questions: one count line; the sweep's question-closed lines are not repeated.
   gh api -X POST repos/test/ss/issues -f title="Open ask" -f body=x -f 'labels[]=needs-test' >/dev/null
   gh api -X POST repos/test/ss/issues -f title="Kept ask" -f body=x -f 'labels[]=needs-test' >/dev/null

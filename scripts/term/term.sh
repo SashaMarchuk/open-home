@@ -184,7 +184,8 @@
 #   launch.profile.orchestrator / launch.profile.worker / launch.profile.service   the profile value per role
 #   launch.model                   passed as "--model <alias>" when set
 #   launch.env                     NAME=value[,NAME=value...] exported in each new tab before its command; no secrets, and
-#                                  no name that picks the home, the account or the program (HOME_ROOT, PATH, GH_*, ...).
+#                                  no name that picks the home, the account or the program (HOME_ROOT, PATH, GH_*, ...)
+#                                  or runs code at the start (BASH_ENV, ZDOTDIR, ...).
 #                                  Not in .local/config: read from the machine's layout file, so one line serves every home
 #   term.sessions_dirs             where Claude Code writes <pid>.json per live session (see sessions.sh)
 # close reads the issue with gh (repo: --repo, else repo in home.config).
@@ -1075,7 +1076,7 @@ adopt_target() { # adopt_target <target>: after resolve; verify a tab the owner 
   if [ "$T_KIND" = codex ]; then
     ct=$(codex_thread "$T_TTY" "$pids") ||
       die 3 "the Codex tab on $T_TTY has no thread id (no record that matches the live tab); it is listed only and nothing is typed"
-    T_SID=${ct%%"$US"*}; T_MATCH=$cmd; T_PID=$pids; T_ALIVE=1; T_ADOPTED=1; ADOPT_NEW=1
+    T_SID=${ct%%"$US"*}; T_MATCH=$(short_cmd "$cmd"); T_PID=$pids; T_ALIVE=1; T_ADOPTED=1; ADOPT_NEW=1
     ADOPT_RESUME=$(codex_resume_line "${ct#*"$US"}" "$T_SID")
     return 0
   fi
@@ -1095,6 +1096,7 @@ EOF
   else
     sid=""; T_SID=$(be_uuid); T_MATCH=$cmd   # no session id: the exact command line is the match
   fi
+  T_MATCH=$(short_cmd "$T_MATCH")   # its start is enough, and an argument has a size limit (see tab_json)
   ADOPT_RESUME=$(resume_line "${cwd:-.}" "$cmd" "${prof:-}" "$sid") || ADOPT_RESUME=""
 }
 
@@ -1156,16 +1158,20 @@ settle() { be_sleep "$SETTLE"; }
 
 # ------------------------------------------------------------------ typing
 
-typed_note() { # typed_note <text>: a script writes this into a session. Its record will look like the owner's typing,
-  # so the question check leaves out what stands here: a time and a hash, never the text (.local/typed.log)
-  local sum
+typed_note() { # typed_note <text> [dialog]: a script writes this into a session. Its record will look like the owner's typing,
+  # so the question check leaves out what stands here: a time and a hash, never the text. One file for all homes of this
+  # computer, next to the machine's layout file (homes share windows without naming each other); else .local/typed.log
+  local sum f
   sum=$(printf '%s' "$1" | LC_ALL=C sed "s/$NBSP//g" | tr -d ' \t\r\n' | { shasum -a 256 2>/dev/null || sha256sum; }) &&
-    mkdir -p "$LOCAL_DIR" && printf '%s %s\n' "$(now_utc)" "${sum%% *}" >> "$LOCAL_DIR/typed.log" || note "not written to .local/typed.log"
+    for f in "${MACHINE_CONF%/*}" "$LOCAL_DIR"; do
+      { mkdir -p "$f" && printf '%s %s%s\n' "$(now_utc)" "${sum%% *}" "${2:+ $2}" >> "$f/typed.log"; } 2>/dev/null && return 0
+    done
+  note "what was typed is not on record (typed.log)"
 }
 
-type_text() { # type_text <text>: in chunks, never a newline
+type_text() { # type_text <text> [dialog]: in chunks, never a newline
   local rest=$1 chunk
-  typed_note "$1"
+  typed_note "$1" "${2:-}"
   while [ -n "$rest" ]; do
     chunk=${rest:0:$CHUNK}; rest=${rest:$CHUNK}
     be_type "$T_TTY" "$T_TAB" "$chunk" || die 4 "tab on $T_TTY is gone"
@@ -1343,7 +1349,7 @@ answer_freetext() { # answer_freetext <row fn> <row> <text>: type into the free-
   has_dialog "$scr" || die 3 "the dialog on $T_TTY closed before the answer was typed"
   want=$(norm "$3")
   before=$(count_in "$(norm "$scr")" "$want")
-  type_text "$3"
+  type_text "$3" dialog
   scr=$(screen_now)
   has_dialog "$scr" || die 3 "the dialog on $T_TTY closed while the answer was typed; Enter not pressed"
   [ "$(count_in "$(norm "$scr")" "$want")" -gt "$before" ] ||
@@ -1610,13 +1616,16 @@ login_shell() { # the shell a new tab runs its launch line in: $SHELL when it is
 
 env_line() { # env_line <launch line> -> the line with the variables of launch.env exported first; rc 1 with a note when
   # the key is malformed or names a variable that would send the new sessions to another home, account or program
-  local v bad p='[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_./:@%+-]*'
+  local v bad all p='[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_./:@%+-]*'
   v=$(cfg_read_file "$LOCAL_DIR/config" launch.env) || v=$(cfg_read_file "$MACHINE_CONF" launch.env) || v=""
   [ -n "$v" ] || { printf '%s\n' "$1"; return 0; }
   printf '%s\n' "$v" | grep -Eq "^$p(,$p)*\$" ||
     { note "launch.env must be NAME=value pairs separated by commas, with plain values"; return 1; }
-  bad=$(printf '%s\n' "$v" | tr ',' '\n' | cut -d= -f1 | grep -iE '^(HOME_ROOT|HOME|PATH|SHELL|CLAUDE_CONFIG_DIR|CODEX_HOME|GH_.*|ANTHROPIC_.*|.*(TOKEN|KEY|SECRET).*)$' | tr '\n' ' ')
-  [ -z "$bad" ] || { note "launch.env may not set ${bad% }: it would change the home, the account or the program of every new session, or hold a secret"; return 1; }
+  all=$(printf '%s\n' "$v" | tr ',' '\n')
+  bad=$({ printf '%s\n' "$all" | cut -d= -f1 | grep -iE '^(HOME_ROOT|HOME|PATH|SHELL|ENV|BASH_ENV|ZDOTDIR|NODE_OPTIONS|PROMPT_COMMAND|XDG_CONFIG_HOME|CLAUDE_CONFIG_DIR|CLAUDE_CODE_USE_(BEDROCK|VERTEX|FOUNDRY|MANTLE)|CODEX_HOME|(GH|ANTHROPIC|OPENAI|LD|DYLD)_.*)$'
+    # a number of tokens is a limit, not a secret
+    printf '%s\n' "$all" | grep -ivE '^[A-Z0-9_]*_TOKENS=[0-9]+$' | cut -d= -f1 | grep -iE 'TOKEN|KEY|SECRET'; } | sort -u | tr '\n' ' ')
+  [ -z "$bad" ] || { note "launch.env may not set ${bad% }: it would change the home, the account or the program of every new session, run code at its start, or hold a secret"; return 1; }
   printf 'export %s; %s\n' "$(printf '%s' "$v" | tr ',' ' ')" "$1"
 }
 
@@ -1677,14 +1686,16 @@ close_signal_settings() { # close_signal_settings [<session id>] -> " --settings
 }
 running_as() { # running_as <session id> [process name] -> "<pid> <tty>" of the process that runs that session; rc 1 when none does
   # Only the id the process was started with counts, never one inside a brief. A process whose session file names
-  # another id by now (as after /clear) does not run it.
-  local pid tty cmd base sf
+  # another id by now (as after /clear) does not run it. A process started without an id is found by its session file
+  # (Claude Code) or by its tab's thread record (Codex).
+  local pid tty cmd base sf procs f
+  procs=$(be_procs)
   while read -r pid tty cmd; do
     case "$cmd" in *"$1"*) ;; *) continue ;; esac
     base=$(first_base "$cmd")
     [ -z "${2:-}" ] || [ "$base" = "$2" ] || continue
     if [ "$base" = codex ]; then
-      [ "$(printf '%s\n' "$cmd" | awk '{ for (i = 2; i < NF; i++) if ($i == "resume") { print $(i + 1); exit } }')" = "$1" ] || continue
+      [ "$(printf '%s\n' "$cmd" | awk '{ for (i = 2; i < NF; i++) if ($i == "resume") { while (++i <= NF && $i != "--last") if (length($i) == 36 && $i ~ /^[0-9a-f]+(-[0-9a-f]+)+$/) { print $i; exit }; exit } }')" = "$1" ] || continue   # options may stand before the id
     else
       [ "$base" = claude ] || [ "$base" = "$(launch_name)" ] || continue
       [ "$(cmdline_sid "$cmd")" = "$1" ] || continue
@@ -1692,7 +1703,26 @@ running_as() { # running_as <session id> [process name] -> "<pid> <tty>" of the 
     fi
     echo "$pid $tty"; return 0
   done <<EOF
-$(be_procs)
+$procs
+EOF
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    case "$f" in
+      *.json) pid=${f##*/}; pid=${pid%.json} ;;
+      *) pid=$(jq -r '.pid // empty' "$f" 2>/dev/null) ;;
+    esac
+    read -r tty base <<EOF
+$(printf '%s\n' "$procs" | awk -v p="$pid" '$1 == p && !f { n = split($3, q, "/"); print $2, q[n]; f = 1 }')
+EOF
+    [ -n "$base" ] && { [ -z "${2:-}" ] || [ "$base" = "$2" ]; } || continue
+    case "$f" in
+      *.json) [ "$base" = claude ] || [ "$base" = "$(launch_name)" ] || continue; sf=$(session_of_pid "$pid") || continue ;;
+      # not codex_thread: what makes it unsure (a newer thread in that folder) must not start a second copy here
+      *) [ "$base" = codex ] && [ "$(tty_key "$tty")" = "${f##*/}" ] && sf=$(jq -r '.id // empty' "$f" 2>/dev/null) || continue ;;
+    esac
+    [ "${sf%%"$US"*}" != "$1" ] || { echo "$pid $tty"; return 0; }
+  done <<EOF
+$( { session_dirs; printf '%s\n' "$LOCAL_DIR/codex-threads"; } | while IFS= read -r f; do grep -lF -- "$1" "$f"/* 2>/dev/null; done)
 EOF
   return 1
 }

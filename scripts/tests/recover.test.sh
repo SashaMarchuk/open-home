@@ -286,6 +286,15 @@ check "orchestrator: a bad option -> exit 2" [ "$(rc_of ts orchestrator --what)"
 reset; live ttyo1 801 "$H" "$S6"; entry "$S1" ttyo1 hand-ttyo1 801 "$H" '{"role": "orchestrator"}'
 check "orchestrator: found after /clear changed its id -> exit 0" [ "$(rc_of ts orchestrator)" = 0 ]
 check "orchestrator: after /clear prints the tab and its new id" [ "$(cut -d' ' -f1-3 "$T/out")" = "ttyo1 801 $S6" ]
+# a process list larger than what one program may get as arguments and environment together (1 MB), and a brief larger
+# than one argument (128 KB on Linux): the survey stays complete
+reset; live ttyo1 801 "$H" "$S1"; live ttyo2 802 "$H" "$S2"; printf 801 > "$TERM_FAKE_DIR/self-pid"
+{ printf 'claude --model opus '; head -c 200000 /dev/zero | tr '\0' b; } > "$TERM_FAKE_DIR/proc/802/cmd"
+mkdir -p "$TERM_FAKE_DIR/proc/900"; printf '??' > "$TERM_FAKE_DIR/proc/900/tty"; head -c 1200000 /dev/zero | tr '\0' a > "$TERM_FAKE_DIR/proc/900/cmd"
+check "a large process list: orchestrator --claim -> exit 0" [ "$(rc_of ts orchestrator --claim)" = 0 ]
+check "a large process list: nothing went wrong on the way" [ ! -s "$T/err" ]
+check "a large process list: every tab is in the survey" [ "$(ts survey --json 2>/dev/null | jq -r .tty | sort | tr '\n' ' ')" = "ttyo1 ttyo2 " ]
+check "a long brief: the tab can be adopted" [ "$(rc_of ts adopt ttyo2)" = 0 ]
 # --claim: a session started by hand records itself
 reset; live ttyo1 801 "$H" "$S1"; live ttyo2 802 "$H" "$S2"
 printf 801 > "$TERM_FAKE_DIR/self-pid"

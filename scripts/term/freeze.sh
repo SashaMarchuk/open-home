@@ -399,8 +399,9 @@ cmd_freeze() {
   done <<EOF
 $(printf '%s' "$chosen" | jq -c '.[]')
 EOF
-  jq -n --arg id "$FID" --arg c "$(now_utc)" --arg mode "$mode" --arg sel "$sel" --argjson v "$vals" --argjson rows "$rows" \
-    '{id: $id, created: $c, mode: $mode, selector: {kind: $sel, values: $v}, records: [], entries: $rows}' > "$SNAP.tmp" &&
+  # the rows of all tabs come on stdin: as an argument they can pass the system's limit
+  printf '%s' "$rows" | jq --arg id "$FID" --arg c "$(now_utc)" --arg mode "$mode" --arg sel "$sel" --argjson v "$vals" \
+    '{id: $id, created: $c, mode: $mode, selector: {kind: $sel, values: $v}, records: [], entries: .}' > "$SNAP.tmp" &&
     mv "$SNAP.tmp" "$SNAP" || die 3 "cannot write the snapshot; nothing was typed"
   chmod 600 "$SNAP" 2>/dev/null
   # phase B: the record, read back, before any key

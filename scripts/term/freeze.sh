@@ -395,12 +395,14 @@ cmd_freeze() {
       --arg tail "$(screen_tail "$scr" 20)" \
       '. + [$e + {state: (if $st == "" then null else $st end), question: (if $q == "" then null else $q end), options: $o,
          box: "not probed", screen_tail: $tail, home: (if $h == "" then null else $h end), local: ($e.group_from == "fallback"),
-         recorded: false, outcome: (if $e.plan == "act" then "captured" else $e.plan end)}]')
+         recorded: false, outcome: (if $e.plan == "act" then "captured" else $e.plan end)}]') ||
+      die 3 "the snapshot could not be built; nothing was typed"
   done <<EOF
 $(printf '%s' "$chosen" | jq -c '.[]')
 EOF
-  jq -n --arg id "$FID" --arg c "$(now_utc)" --arg mode "$mode" --arg sel "$sel" --argjson v "$vals" --argjson rows "$rows" \
-    '{id: $id, created: $c, mode: $mode, selector: {kind: $sel, values: $v}, records: [], entries: $rows}' > "$SNAP.tmp" &&
+  # the rows of all tabs come on stdin: as an argument they can pass the system's limit
+  printf '%s' "$rows" | jq --arg id "$FID" --arg c "$(now_utc)" --arg mode "$mode" --arg sel "$sel" --argjson v "$vals" \
+    '{id: $id, created: $c, mode: $mode, selector: {kind: $sel, values: $v}, records: [], entries: .}' > "$SNAP.tmp" &&
     mv "$SNAP.tmp" "$SNAP" || die 3 "cannot write the snapshot; nothing was typed"
   chmod 600 "$SNAP" 2>/dev/null
   # phase B: the record, read back, before any key

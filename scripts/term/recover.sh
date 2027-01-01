@@ -225,10 +225,13 @@ EOF
 # ------------------------------------------------------------------ orchestrator
 
 orch_survey() { # survey_json over a process list read and checked here: a failed read inside the survey makes every tab a shell
-  local procs
+  # SURVEY_PROCS is set on a line of its own: in front of the call it would stand in the environment of every program the
+  # survey runs, and a long process list leaves no room there for their arguments
+  local procs SURVEY_PROCS SURVEY_PROCS_READ=1
   procs=$(be_procs) || die 3 "the process list cannot be read; cannot say whether an orchestrator runs"
   [ -n "$procs" ] || die 3 "the process list is empty; cannot say whether an orchestrator runs"
-  SURVEY_PROCS_READ=1 SURVEY_PROCS=$procs survey_json; return 0
+  SURVEY_PROCS=$procs
+  survey_json || die 3 "the live tabs cannot be read; cannot say whether an orchestrator runs"
 }
 
 cmd_orchestrator() { # orchestrator [--claim]: this home's live orchestrator; read only without --claim

@@ -881,6 +881,9 @@ EOF
   if [ "$sure" = true ] && [ "$reg" = false ] && [ "$tagok" = false ] && machine_on && [ -n "$cwd" ] &&
      [ -f "$cwd/home.config" ] && [ "$(real_dir "$cwd")" != "$(real_dir "$HOME_ROOT")" ]; then sure=false; fi
   [ "$kind" = shell ] && sure=false
+  # a program's arguments have a size limit (Linux: 128 KB for one) and a brief on the command line can pass it; all that
+  # is read from the command stands above, and a reader of the row needs its start only
+  cmd=${cmd:0:30000}
   jq -nc --arg tty "$tty" --arg win "$win" --arg tab "$tab" --arg pid "$pid" --arg kind "$kind" --argjson n "$n" \
     --arg cmd "$cmd" --arg sid "$sid" --arg src "$src" --arg prof "$prof" --arg pdir "$pdir" --arg status "$status" \
     --arg cwd "$cwd" --arg name "$sname" --argjson reg "$reg" --arg issue "$issue" --arg role "$role" \
@@ -920,8 +923,9 @@ retry_read() { # retry_read <reader>: a read that fails while tabs open, close o
 
 placement_rows() { SURVEY_STRICT=1 survey_json; }   # survey_json for choosing a window: rc 4 also when the tags or processes cannot be read
 
-survey_json() { # one JSON line per live tab; rc 4, with no line, when the tabs cannot be read (never "no tabs")
-  local procs tab tty win titles tags tabs
+survey_json() { # one JSON line per live tab; rc 4, with no line, when the tabs cannot be read (never "no tabs"); rc 4 also
+  # when a tab's line could not be made, so a tab is never left out unseen
+  local procs tab tty win titles tags tabs rc=0
   find_caller
   if [ -n "${SURVEY_PROCS_READ:-}" ]; then procs=$SURVEY_PROCS   # the caller read and checked them (orchestrator)
   else
@@ -935,8 +939,10 @@ survey_json() { # one JSON line per live tab; rc 4, with no line, when the tabs 
     tags=""; note "the place tags cannot be read; tabs count by their folders"; }; fi
   while read -r tab tty win; do
     [ -n "$tty" ] || continue
-    tab_json "$tab" "$tty" "${win:-}" "$procs" "$(tab_title "$tab" "$titles")" "$(tab_tag "$tab" "$tags")" "$(tab_tag_by "$tab" "$tags")"
+    tab_json "$tab" "$tty" "${win:-}" "$procs" "$(tab_title "$tab" "$titles")" "$(tab_tag "$tab" "$tags")" "$(tab_tag_by "$tab" "$tags")" ||
+      { note "the tab on $tty could not be read"; rc=4; }
   done <<EOF
 $tabs
 EOF
+  return $rc
 }

@@ -395,7 +395,8 @@ cmd_freeze() {
       --arg tail "$(screen_tail "$scr" 20)" \
       '. + [$e + {state: (if $st == "" then null else $st end), question: (if $q == "" then null else $q end), options: $o,
          box: "not probed", screen_tail: $tail, home: (if $h == "" then null else $h end), local: ($e.group_from == "fallback"),
-         recorded: false, outcome: (if $e.plan == "act" then "captured" else $e.plan end)}]')
+         recorded: false, outcome: (if $e.plan == "act" then "captured" else $e.plan end)}]') ||
+      die 3 "the snapshot could not be built; nothing was typed"
   done <<EOF
 $(printf '%s' "$chosen" | jq -c '.[]')
 EOF

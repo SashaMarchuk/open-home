@@ -1075,7 +1075,7 @@ adopt_target() { # adopt_target <target>: after resolve; verify a tab the owner 
   if [ "$T_KIND" = codex ]; then
     ct=$(codex_thread "$T_TTY" "$pids") ||
       die 3 "the Codex tab on $T_TTY has no thread id (no record that matches the live tab); it is listed only and nothing is typed"
-    T_SID=${ct%%"$US"*}; T_MATCH=$cmd; T_PID=$pids; T_ALIVE=1; T_ADOPTED=1; ADOPT_NEW=1
+    T_SID=${ct%%"$US"*}; T_MATCH=${cmd:0:30000}; T_PID=$pids; T_ALIVE=1; T_ADOPTED=1; ADOPT_NEW=1
     ADOPT_RESUME=$(codex_resume_line "${ct#*"$US"}" "$T_SID")
     return 0
   fi
@@ -1095,6 +1095,7 @@ EOF
   else
     sid=""; T_SID=$(be_uuid); T_MATCH=$cmd   # no session id: the exact command line is the match
   fi
+  T_MATCH=${T_MATCH:0:30000}   # its start is enough, and an argument has a size limit (see tab_json)
   ADOPT_RESUME=$(resume_line "${cwd:-.}" "$cmd" "${prof:-}" "$sid") || ADOPT_RESUME=""
 }
 

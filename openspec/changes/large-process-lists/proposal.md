@@ -5,5 +5,5 @@
 - HOME-621: no list of processes, tabs or rows is passed as an argument or in the environment; a lost line is an error.
 
 ## Impact
-- `scripts/term/sessions.sh`, `scripts/term/recover.sh`, `scripts/term/freeze.sh`. Nothing to do by hand.
-- The `command` of a row in `survey --json` holds at most 16000 characters.
+- `scripts/term/sessions.sh`, `scripts/term/recover.sh`, `scripts/term/freeze.sh`, `scripts/term/term.sh`. Nothing to do by hand.
+- The `command` of a row in `survey --json` holds at most 30000 characters, and so does the command an adopted tab is recognised by. Only a model or session id that stands behind a longer brief is not read from the row.

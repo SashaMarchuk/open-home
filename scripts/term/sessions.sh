@@ -883,7 +883,7 @@ EOF
   [ "$kind" = shell ] && sure=false
   # a program's arguments have a size limit (Linux: 128 KB for one) and a brief on the command line can pass it; all that
   # is read from the command stands above, and a reader of the row needs its start only
-  cmd=${cmd:0:16000}
+  cmd=${cmd:0:30000}
   jq -nc --arg tty "$tty" --arg win "$win" --arg tab "$tab" --arg pid "$pid" --arg kind "$kind" --argjson n "$n" \
     --arg cmd "$cmd" --arg sid "$sid" --arg src "$src" --arg prof "$prof" --arg pdir "$pdir" --arg status "$status" \
     --arg cwd "$cwd" --arg name "$sname" --argjson reg "$reg" --arg issue "$issue" --arg role "$role" \
